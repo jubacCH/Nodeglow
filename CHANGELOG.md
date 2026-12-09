@@ -240,6 +240,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   probe-only.
 
 ### Changed
+- A log volume anomaly is shown, not sent. The `log_anomaly` incident opens
+  with severity `info` (no status colour, no glow) and notifies no channel:
+  not when it opens, not when it times out, not when it is resolved by hand.
+  More log lines than usual is a hint, not an alarm; on a real instance the
+  rule raised 158 incidents in 30 days, none of them a fault, mostly bursts
+  of SSH sessions on hypervisors, backups and cron runs. Errors still reach
+  the channels through their own rules (rising error trend, template
+  diversity, alert rules).
 - The refusal to enrol an already enrolled hostname (`409 agent_exists`) now
   points to "Reinstall agent", and the silent-agent incident names it as the
   way to bring an agent back.

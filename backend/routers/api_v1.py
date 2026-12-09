@@ -1980,6 +1980,7 @@ async def resolve_incident(
         return {"ok": True, "status": "resolved"}
 
     title = incident.title
+    rule = incident.rule
     incident.status = "resolved"
     incident.resolved_at = datetime.utcnow()
     incident.updated_at = datetime.utcnow()
@@ -1996,7 +1997,10 @@ async def resolve_incident(
     # Tell the channels, like an automatic resolve does. Without this an
     # on-call service (PagerDuty, Opsgenie, …) keeps its alert open after
     # the incident was closed by hand. After the commit, and never a
-    # reason to fail the request.
+    # reason to fail the request. A silent rule never told anyone it opened.
+    from services.correlation import is_silent_rule
+    if is_silent_rule(rule):
+        return {"ok": True, "status": "resolved"}
     try:
         from notifications import notify
         await notify(f"✅ Resolved: {title}", f"Resolved by {_key.name}",
