@@ -149,6 +149,25 @@ def affected_host_ids_json(host_ids) -> str | None:
     return json.dumps(clean, separators=(",", ":"))
 
 
+# Rules whose incidents are shown, never sent: no notification when they open,
+# when they time out, or when someone resolves them by hand.
+#
+# log_anomaly: a host sending more log lines than its learned slot is a hint,
+# not an alarm. On the author's instance it opened 158 incidents in the 30
+# days before 2026-12-09, none of them a fault: 119 on the two Proxmox nodes,
+# where every burst of SSH sessions (automation, an admin at work) triples
+# the hourly volume, the rest backups and cron runs. No absolute floor helped
+# (+100/h over the mean still kept 143 of them), because the bursts are real
+# volume, just not a problem. Errors that matter reach the channels through
+# their own rules (severity_trend, content_anomaly, the alert rules).
+SILENT_RULES: frozenset[str] = frozenset({"log_anomaly"})
+
+
+def is_silent_rule(rule: str | None) -> bool:
+    """True for a rule whose incidents never notify (see SILENT_RULES)."""
+    return rule in SILENT_RULES
+
+
 async def _find_or_create_incident(
     db, rule: str, title: str, severity: str,
     host_ids: list[int], event_type: str, summary: str, detail: str = None,
@@ -238,7 +257,7 @@ async def _find_or_create_incident(
     ))
     await _record_evidence(db, incident, rule, summary, confirmed, cause)
 
-    if not send_notification:
+    if not send_notification or is_silent_rule(rule):
         return incident
 
     # Send notification for new incidents
@@ -721,6 +740,9 @@ async def _rule_log_anomaly(db, min_cycles: int = 2):
     hourly rate and compared it with an hourly mean: 25 of 30 incidents on
     the author's instance between 2026-11-15 and 2026-11-18 were that and
     nothing else. A real change in volume still shows within the hour.
+
+    The incident is informational: severity ``info`` (no status colour, no
+    glow) and in SILENT_RULES, so it never reaches a channel.
     """
     from services.log_intelligence import load_effective_baselines
 
@@ -779,7 +801,7 @@ async def _rule_log_anomaly(db, min_cycles: int = 2):
             db,
             rule="log_anomaly",
             title=f"Log volume anomaly: {host_label}",
-            severity="warning",
+            severity="info",
             host_ids=host_ids,
             event_type="syslog_error",
             summary=f"{host_label}: {current_rate}/hr (baseline: {int(bl.avg_rate)}/hr ± {int(bl.std_rate or 0)})",
@@ -1120,16 +1142,19 @@ async def _auto_resolve(db, offline_hosts: list[PingHost] | None = None,
                     event_type="resolved",
                     summary=timeout_reason,
                 ))
-                try:
-                    from notifications import notify
-                    await notify(
-                        f"✅ Resolved: {incident.title}",
-                        timeout_reason,
-                        severity="info",
-                        link_path=f"/incidents/{incident.id}",
-                    )
-                except Exception as exc:
-                    log.warning("Failed to send resolve notification: %s", exc)
+                # A silent rule never announced the incident, so it does not
+                # announce the end either.
+                if not is_silent_rule(incident.rule):
+                    try:
+                        from notifications import notify
+                        await notify(
+                            f"✅ Resolved: {incident.title}",
+                            timeout_reason,
+                            severity="info",
+                            link_path=f"/incidents/{incident.id}",
+                        )
+                    except Exception as exc:
+                        log.warning("Failed to send resolve notification: %s", exc)
                 postmortem_ids.append(incident.id)
             continue
 
