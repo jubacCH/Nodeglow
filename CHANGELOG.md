@@ -574,6 +574,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   as "last seen" for addresses never seen.
 
 ### Security
+- Dependency advisories of 2026-12-09, lockfiles only. Frontend: DOMPurify
+  3.5.1 through isomorphic-dompurify 4.10.0 (GHSA-qm7q-q8h9-jg8q,
+  GHSA-hrxw-jjj6-2g2j, SAFE_FOR_TEMPLATES bypass), cross-spawn and minimatch
+  in the build tooling. Agent: serde_json 1.0.157 (RUSTSEC-2026-0649, -0650,
+  -0659) and curve25519-dalek 5.1.0 (RUSTSEC-2026-0620).
 - The audit log is append-only for the application. On an installation with
   its own app database user (`POSTGRES_APP_USER`, the default of
   `install.sh`), the app role can add and read audit entries but no longer
