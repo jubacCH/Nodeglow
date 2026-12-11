@@ -10,6 +10,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- VMware ESXi integration for a standalone host without vCenter. It reads
+  through the host's SOAP API (`/sdk`) with a user holding the read-only role:
+  host CPU, memory, network and disk throughput, health status, maintenance
+  mode, VMs and datastores. Alerts cover a disconnected host, degraded health,
+  high CPU or memory, a datastore filling up or inaccessible, and degraded
+  VMs; the limits are adjustable. "Verify SSL" can be switched off for
+  self-signed certificates.
 - Metric rollups. Ping, agent and bandwidth metrics are kept at 5-minute
   (90 days), hourly (400 days) and daily (5 years) resolution in nine new
   ClickHouse tables, filled by materialized views and a one-time backfill of
