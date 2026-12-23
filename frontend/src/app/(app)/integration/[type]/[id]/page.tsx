@@ -42,6 +42,7 @@ import { PrometheusDetail } from '@/components/integrations/PrometheusDetail';
 import { DomainDetail } from '@/components/integrations/DomainDetail';
 import { M365Detail } from '@/components/integrations/M365Detail';
 import { VsphereDetail } from '@/components/integrations/VsphereDetail';
+import { EsxiDetail } from '@/components/integrations/EsxiDetail';
 import { FortigateDetail } from '@/components/integrations/FortigateDetail';
 import { KubernetesDetail } from '@/components/integrations/KubernetesDetail';
 import { NetboxDetail } from '@/components/integrations/NetboxDetail';
@@ -78,6 +79,7 @@ const detailComponents: Record<string, React.ComponentType<{ data: any; configId
   domain: DomainDetail,
   m365: M365Detail,
   vsphere: VsphereDetail,
+  esxi: EsxiDetail,
   fortigate: FortigateDetail,
   kubernetes: KubernetesDetail,
   netbox: NetboxDetail,

@@ -292,7 +292,7 @@ _NAV_KEYS = (
     "truenas", "synology", "firewall", "hass", "gitea", "phpipam",
     "speedtest", "ups", "redfish", "swisscom", "cloudflare", "npm",
     "technitium",
-    "pbs", "veeam", "synobackup", "prometheus", "domain", "m365", "vsphere",
+    "pbs", "veeam", "synobackup", "prometheus", "domain", "m365", "vsphere", "esxi",
     "fortigate", "kubernetes", "netbox", "hetzner", "infomaniak", "exoscale",
 )
 

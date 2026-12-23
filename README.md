@@ -127,6 +127,7 @@ source-available under a commercial license (see [Editions](#editions)).
 | **Domain expiry** | Registration expiry and hold status via RDAP (registries without expiry data, such as .ch, are shown as not readable) |
 | **Microsoft 365 / Entra ID** | Service health, licence usage, expiring app secrets and certificates |
 | **VMware vSphere** | Hosts, VMs, datastores, vCenter appliance health |
+| **VMware ESXi** | Standalone host without vCenter: CPU, memory, network and disk throughput, health, VMs, datastores |
 | **FortiGate** | CPU, memory, interfaces, IPsec tunnels, HA, FortiGuard licences |
 | **Kubernetes** | Nodes, failing pods, stalled workloads, pending volume claims |
 | **NetBox** | Sites, devices, VMs, prefixes, optional import into Hosts |
