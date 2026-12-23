@@ -25,7 +25,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
-use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use tokio::sync::Semaphore;
@@ -710,7 +709,7 @@ fn elapsed_ms(started: Instant) -> f64 {
 }
 
 fn now_rfc3339() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+    crate::timefmt::rfc3339_secs(crate::timefmt::now())
 }
 
 /// Log an assignment change so an operator can see what a probe took on.
@@ -806,7 +805,7 @@ mod tests {
     fn timestamps_are_rfc3339_utc() {
         let ts = now_rfc3339();
         assert!(ts.ends_with('Z'), "{ts} should be UTC with a Z suffix");
-        assert!(chrono::DateTime::parse_from_rfc3339(&ts).is_ok());
+        assert!(crate::timefmt::parse_rfc3339(&ts).is_some());
     }
 
     // ── ping argument construction ───────────────────────────────────────────
