@@ -589,6 +589,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   as "last seen" for addresses never seen.
 
 ### Security
+- Frontend image: the runtime stage now applies Alpine package updates
+  (busybox 1.38.0-r13) and no longer ships npm, npx, corepack or yarn, which
+  carried one critical and many high advisories in their own dependencies
+  (cross-spawn, tar and others). Nodeglow never ran them; the image now scans
+  clean and passes the release Trivy gate again.
 - Dependency advisories of 2026-12-09, lockfiles only. Frontend: DOMPurify
   3.5.1 through isomorphic-dompurify 4.10.0 (GHSA-qm7q-q8h9-jg8q,
   GHSA-hrxw-jjj6-2g2j, SAFE_FOR_TEMPLATES bypass), cross-spawn and minimatch
