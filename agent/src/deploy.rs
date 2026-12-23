@@ -252,11 +252,11 @@ fn valid_host(host: &str) -> bool {
         && host.chars().all(|c| c.is_ascii_alphanumeric() || "._:-[]%".contains(c))
 }
 
-pub fn expired(cmd: &Command, now: chrono::DateTime<chrono::Utc>) -> bool {
+pub fn expired(cmd: &Command, now: jiff::Timestamp) -> bool {
     cmd.expires_at
         .as_deref()
-        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-        .is_some_and(|t| t.with_timezone(&chrono::Utc) <= now)
+        .and_then(crate::timefmt::parse_rfc3339)
+        .is_some_and(|t| t <= now)
 }
 
 /// What the probe needs from its own setup to deploy.
@@ -274,7 +274,7 @@ pub struct ProbeContext {
 /// Run one command and say how it went. Never panics, never returns secrets.
 pub async fn handle(ctx: &ProbeContext, cmd: Command) -> CommandResult {
     let id = cmd.id;
-    if expired(&cmd, chrono::Utc::now()) {
+    if expired(&cmd, crate::timefmt::now()) {
         return CommandResult::failed(id, "The command expired before the probe got to it.");
     }
     let Some(file) = ctx.deploy_file.as_ref().filter(|f| f.enabled()) else {
@@ -901,10 +901,10 @@ mod tests {
 
     #[test]
     fn expiry_is_read_from_the_command() {
-        let now = chrono::Utc::now();
+        let now = crate::timefmt::now();
         let mk = |t: &str| Command { id: 1, op: "x".into(), payload: Value::Null, expires_at: Some(t.into()) };
-        assert!(expired(&mk(&(now - chrono::Duration::seconds(1)).to_rfc3339()), now));
-        assert!(!expired(&mk(&(now + chrono::Duration::seconds(60)).to_rfc3339()), now));
+        assert!(expired(&mk(&crate::timefmt::rfc3339_offset(now - jiff::SignedDuration::from_secs(1))), now));
+        assert!(!expired(&mk(&crate::timefmt::rfc3339_offset(now + jiff::SignedDuration::from_secs(60))), now));
         assert!(!expired(&Command { expires_at: None, ..mk("") }, now));
     }
 

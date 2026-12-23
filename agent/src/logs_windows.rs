@@ -60,7 +60,7 @@ fn is_valid_channel(name: &str) -> bool {
 /// The cursor originates from a prior event's TimeCreated.ToString('o') output,
 /// but we re-validate before use so it can never inject script.
 fn is_valid_timestamp(ts: &str) -> bool {
-    chrono::DateTime::parse_from_rfc3339(ts).is_ok()
+    crate::timefmt::parse_rfc3339(ts).is_some()
 }
 
 async fn collect_channel(channel: &str, levels: &[u8], after: Option<&str>) -> Vec<LogEntry> {

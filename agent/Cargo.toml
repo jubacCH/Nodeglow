@@ -21,7 +21,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 hostname = "0.4"
 clap = { version = "4", features = ["derive", "env"] }
 hex = "0.4"
-chrono = { version = "0.4.38", features = ["serde"] }
+jiff = { version = "1", default-features = false, features = ["std"] }
 anyhow = "1"
 ed25519-dalek = "3"
 # SSH client for deploying agents from a probe (part C). ring, not aws-lc-rs:

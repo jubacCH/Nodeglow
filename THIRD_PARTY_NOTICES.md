@@ -114,7 +114,7 @@ Versions as resolved in `agent/Cargo.lock`.
 | hostname | 0.4.2 | MIT |
 | clap | 4.6.7 | MIT OR Apache-2.0 |
 | hex | 0.4.3 | MIT OR Apache-2.0 |
-| chrono | 0.4.45 | MIT OR Apache-2.0 |
+| jiff | 1.1.1 | Unlicense OR MIT |
 | anyhow | 1.0.104 | MIT OR Apache-2.0 |
 | ed25519-dalek | 3.0.0 | BSD-3-Clause |
 | sysinfo (Windows only) | 0.32.1 | MIT |
