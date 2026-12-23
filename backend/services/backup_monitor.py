@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timedelta
+from statistics import median_low
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -114,6 +115,12 @@ async def source_read_times(db: AsyncSession, jobs: list[BackupJob]) -> dict[tup
     Integrations watching one cluster stand in for each other, so the newest
     reading of the cluster group counts. A source without an integration, or
     one that never delivered anything, is not in the result.
+
+    An integration can deliver data without its backups (``backups_unread``
+    in the snapshot, e.g. a token that may not see them). The backups were
+    then last read around the time of the typical (median) last run: newer
+    ones can come from single-guest tasks, which are always visible, and
+    much older ones belong to jobs that were overdue before.
     """
     from models.integration import IntegrationConfig, Snapshot
 
@@ -124,19 +131,20 @@ async def source_read_times(db: AsyncSession, jobs: list[BackupJob]) -> dict[tup
         select(IntegrationConfig).where(IntegrationConfig.type.in_({t for t, _ in wanted}))
     )).scalars().all()
     by_key = {(c.type, c.id): c for c in configs}
-    newest: dict[int, datetime | None] = {}
+    newest: dict[int, tuple[datetime, int] | None] = {}
 
-    async def read_at(config_id: int) -> datetime | None:
+    async def read_at(config_id: int) -> tuple[datetime, int] | None:
         if config_id not in newest:
             cfg_type = next(c.type for c in configs if c.id == config_id)
             # Newest first and one row: the index answers this without
             # touching the snapshot data.
-            newest[config_id] = (await db.execute(
-                select(Snapshot.timestamp)
+            row = (await db.execute(
+                select(Snapshot.timestamp, Snapshot.id)
                 .where(Snapshot.entity_type == cfg_type, Snapshot.entity_id == config_id,
                        Snapshot.ok == True, Snapshot.data_json.is_not(None))  # noqa: E712
                 .order_by(Snapshot.timestamp.desc()).limit(1)
-            )).scalar_one_or_none()
+            )).first()
+            newest[config_id] = (row[0], row[1]) if row else None
         return newest[config_id]
 
     times: dict[tuple, datetime] = {}
@@ -147,8 +155,18 @@ async def source_read_times(db: AsyncSession, jobs: list[BackupJob]) -> dict[tup
         members = [c.id for c in configs
                    if c.type == cfg.type and cfg.cluster_group and c.cluster_group == cfg.cluster_group]
         read = [t for t in [await read_at(i) for i in (members or [cfg.id])] if t is not None]
-        if read:
-            times[key] = max(read)
+        if not read:
+            continue
+        times[key], snapshot_id = max(read)
+        unread = (await db.execute(
+            select(Snapshot.id).where(Snapshot.id == snapshot_id,
+                                      Snapshot.data_json.contains('"backups_unread": true'))
+        )).scalar_one_or_none()
+        if unread is not None:
+            runs = [j.last_run_at for j in jobs
+                    if (j.source_type, j.source_config_id) == key and j.last_run_at]
+            if runs:
+                times[key] = min(times[key], median_low(runs))
     return times
 
 
@@ -187,6 +205,7 @@ async def sync_proxmox_backups(
     Expected keys in proxmox_data:
       - tasks: list of cluster tasks (already parsed by proxmox.py)
       - backups: dict of {storage_name: [backup_file_entries]} from storage content API
+      - backup_runs: newest run per guest, from the logs of multi-guest vzdump tasks
       - vms / containers: for name lookups
     """
     created = updated = history_added = 0
@@ -278,6 +297,50 @@ async def sync_proxmox_backups(
                     details_json=json.dumps({"volid": info.get("volid", "")}),
                 ))
                 history_added += 1
+
+    # ── 1b. Runs from the logs of jobs that back up many guests ──────────────
+    # The only source that names a guest whose backup failed in such a job,
+    # and the only one at all for a token that may not list backup files.
+    for run in proxmox_data.get("backup_runs") or []:
+        vmid = int(run["vmid"])
+        if _gone(vmid):
+            continue
+        guest_name = vmid_names.get(vmid, f"guest-{vmid}")
+        run_dt = datetime.strptime(run["start"], "%Y-%m-%d %H:%M:%S")
+        job = await _get_or_create_job(
+            db,
+            source_type="proxmox",
+            source_config_id=config_id,
+            target_vmid=vmid,
+            defaults={"name": f"vzdump-{vmid}-{guest_name}", "target_name": guest_name},
+        )
+        if job._is_new:
+            created += 1
+        if job.last_run_at is None or run_dt >= job.last_run_at:
+            # The file list has the exact size; the log only a rounded one.
+            if run_dt != job.last_run_at or job.last_size_bytes is None:
+                job.last_size_bytes = run.get("size_bytes")
+            job.last_run_at = run_dt
+            job.last_status = run["status"]
+            job.last_error = run.get("error")
+            job.last_duration_sec = run.get("duration_sec")
+        exists = await db.execute(
+            select(BackupHistory.id).where(
+                BackupHistory.job_id == job.id,
+                BackupHistory.timestamp == run_dt,
+            ).limit(1)
+        )
+        if not exists.scalar_one_or_none():
+            db.add(BackupHistory(
+                job_id=job.id,
+                timestamp=run_dt,
+                status=run["status"],
+                size_bytes=run.get("size_bytes"),
+                duration_sec=run.get("duration_sec"),
+                error=run.get("error"),
+                details_json=json.dumps({"node": run.get("node", "")}),
+            ))
+            history_added += 1
 
     # ── 2. Process backup tasks from cluster tasks ───────────────────────────
     for task in proxmox_data.get("tasks", []):

@@ -329,6 +329,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   customer's router).
 
 ### Fixed
+- Proxmox backups no longer read as overdue when the API token is read-only
+  (`PVEAuditor`). Proxmox hides backup files from such a token without an
+  error. Nodeglow now also reads the results from the vzdump task logs, which
+  the auditor role may see. If neither can be read, the jobs show as "not
+  checked" instead of overdue, and the integration page names the cause.
+- A guest whose backup fails inside a Proxmox job for many guests is now
+  reported as failed. Before, only its missing file counted, a day later.
 - The update from the UI (git installs) failed at "Build images" with "the
   classic builder doesn't support additional contexts": the updater's Docker
   CLI had no buildx plugin, and the backend image is built with the `ee`

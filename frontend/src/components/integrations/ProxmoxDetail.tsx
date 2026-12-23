@@ -64,6 +64,15 @@ interface BackupFile {
   notes?: string;
 }
 
+/** Newest run of a guest, from the vzdump task log. `start` is naive UTC. */
+interface BackupRun {
+  vmid: number;
+  start: string;
+  status: string;
+  size_bytes?: number | null;
+  node?: string;
+}
+
 interface ProxmoxData {
   totals: ProxmoxTotals;
   nodes: ProxmoxNode[];
@@ -71,6 +80,9 @@ interface ProxmoxData {
   containers: ProxmoxGuest[];
   /** null: the backup storages could not be read (see the page notice). */
   backups?: Record<string, BackupFile[]> | null;
+  backup_runs?: BackupRun[];
+  /** Neither backup files nor task logs could be read. */
+  backups_unread?: boolean;
   tasks?: Array<{ type?: string; status?: string; starttime?: number; node?: string; id?: string }>;
 }
 
@@ -158,6 +170,16 @@ export function ProxmoxDetail({ data, configId }: { data: ProxmoxData; configId?
       }
     }
   }
+
+  // Task logs fill in where the API token may not list the files.
+  for (const run of data.backup_runs ?? []) {
+    const ctime = Date.parse(`${run.start.replace(' ', 'T')}Z`) / 1000;
+    const existing = backupsByVmid[run.vmid];
+    if (run.status === 'ok' && isNum(ctime) && (!existing || ctime > existing.ctime)) {
+      backupsByVmid[run.vmid] = { ctime, size: run.size_bytes ?? 0, storage: '' };
+    }
+  }
+  const backupsUnread = data.backups_unread || (data.backups === null && !data.backup_runs?.length);
 
   const [deploying, setDeploying] = useState(false);
   const [deployResult, setDeployResult] = useState<DeployResult | null>(null);
@@ -271,7 +293,7 @@ export function ProxmoxDetail({ data, configId }: { data: ProxmoxData; configId?
                     </Td>
                     <Td muted>{g.node || '—'}</Td>
                     <Td className="whitespace-nowrap">
-                      {data.backups === null ? (
+                      {backupsUnread ? (
                         <span className="text-meta text-fg-3" title="Backups could not be read">—</span>
                       ) : !bk || !age ? (
                         <span className="text-meta text-fg-3">No backup</span>

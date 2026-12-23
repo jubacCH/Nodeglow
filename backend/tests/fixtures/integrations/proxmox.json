@@ -175,6 +175,10 @@
     {"volid": "pbs01:backup/ct/201/2026-10-11T01:10:00Z", "content": "backup", "format": "pbs-ct",
      "vmid": 201, "ctime": 1791681000, "size": 34359738368, "subtype": "lxc", "notes": "media"}
    ]}
-  }
+  },
+  {"method": "GET", "url": "https://pve01.example.com:8006/api2/json/nodes/pve01/tasks?typefilter=vzdump&limit=50", "status": 200, "headers": {"content-type": "application/json;charset=UTF-8"}, "json": {"data": [{"upid": "UPID:pve01:000A1B2C:01234567:66F0A000:vzdump::root@pam:", "node": "pve01", "pid": 662316, "pstart": 19088743, "starttime": 1791680400, "endtime": 1791681012, "type": "vzdump", "id": "", "user": "root@pam", "status": "OK", "saved": "1"}]}},
+  {"method": "GET", "url": "https://pve01.example.com:8006/api2/json/nodes/pve02/tasks?typefilter=vzdump&limit=50", "status": 200, "headers": {"content-type": "application/json;charset=UTF-8"}, "json": {"data": []}},
+  {"method": "GET", "url": "https://pve01.example.com:8006/api2/json/nodes/pve01/time", "status": 200, "headers": {"content-type": "application/json;charset=UTF-8"}, "json": {"data": {"time": 1791720000, "localtime": 1791727200, "timezone": "Europe/Zurich"}}},
+  {"method": "GET", "url": "https://pve01.example.com:8006/api2/json/nodes/pve01/tasks/UPID:pve01:000A1B2C:01234567:66F0A000:vzdump::root@pam:/log?limit=50000", "status": 200, "headers": {"content-type": "application/json;charset=UTF-8"}, "json": {"data": [{"n": 1, "t": "INFO: starting new backup job: vzdump --all 1 --mode snapshot"}, {"n": 2, "t": "INFO: Starting Backup of VM 200 (lxc)"}, {"n": 3, "t": "INFO: Backup started at 2026-10-11 03:00:02"}, {"n": 4, "t": "INFO: archive file size: 312MB"}, {"n": 5, "t": "INFO: Finished Backup of VM 200 (00:00:41)"}, {"n": 6, "t": "INFO: Starting Backup of VM 202 (lxc)"}, {"n": 7, "t": "INFO: Backup started at 2026-10-11 03:00:43"}, {"n": 8, "t": "ERROR: Backup of VM 202 failed - command 'rsync' failed: exit code 23"}, {"n": 9, "t": "INFO: Failed at 2026-10-11 03:01:10"}, {"n": 10, "t": "TASK ERROR: job errors"}]}}
  ]
 }

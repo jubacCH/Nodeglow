@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import datetime
+from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from utils.net_safety import safe_async_client
 
@@ -30,6 +32,76 @@ def extract_ipv4(net_config: str | None) -> str | None:
         return None
     match = _NET_IP_RE.search(net_config)
     return match.group(1) if match else None
+
+
+# ── Backup task logs ──────────────────────────────────────────────────────────
+
+_BK_BEGIN = re.compile(r"^INFO: Starting Backup of VM (\d+) ")
+_BK_TIME = re.compile(r"^INFO: Backup started at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+_BK_SIZE = re.compile(r"^INFO: archive file size: ([\d.]+) ?([KMGT]?i?B)")
+_BK_DONE = re.compile(r"^INFO: Finished Backup of VM (\d+) \((\d+):(\d\d):(\d\d)\)")
+_BK_FAIL = re.compile(r"^ERROR: Backup of VM (\d+) failed - (.*)")
+_UNITS = {"B": 0, "K": 1, "M": 2, "G": 3, "T": 4}
+
+# Only the newest multi-guest runs of a node are read. A log of this many
+# lines is cut off, so nothing may be concluded from what is missing in it.
+BACKUP_LOGS_PER_NODE = 5
+BACKUP_LOG_LINES = 50_000
+
+HIDDEN_FROM_TOKEN = "(hidden from this API token)"
+
+# A finished task's log never changes: (API base, upid) -> parsed runs.
+_backup_log_cache: OrderedDict[tuple[str, str], list[dict]] = OrderedDict()
+_BACKUP_LOG_CACHE_MAX = 500
+
+
+def _node_clock(info: dict):
+    """tzinfo of a node from ``/nodes/{node}/time``.
+
+    The named zone, so a run before a clock change is converted correctly;
+    the current offset when the name is not known here.
+    """
+    try:
+        return ZoneInfo(info["timezone"])
+    except Exception:  # noqa: BLE001 — missing or unknown zone name
+        return timezone(timedelta(seconds=int(info["localtime"]) - int(info["time"])))
+
+
+def parse_backup_log(lines: list[str], tz, *, complete: bool = True) -> list[dict]:
+    """Runs per guest from the log of a finished vzdump task.
+
+    The start time equals the one in the archive's file name, so a run found
+    here and its file are recognised as the same backup. A guest that was
+    started but neither finished nor failed was interrupted; with
+    ``complete=False`` (log cut off) it is left out instead.
+    """
+    runs: list[dict] = []
+    cur: dict | None = None
+
+    def close(status: str, error: str | None = None, duration: int | None = None) -> None:
+        nonlocal cur
+        if cur and cur["start"]:
+            runs.append({**cur, "status": status, "error": error, "duration_sec": duration})
+        cur = None
+
+    for line in lines:
+        if m := _BK_BEGIN.match(line):
+            close("failed", "interrupted")
+            cur = {"vmid": int(m[1]), "start": None, "size_bytes": None}
+        elif cur is None:
+            continue
+        elif m := _BK_TIME.match(line):
+            local = datetime.strptime(m[1], "%Y-%m-%d %H:%M:%S").replace(tzinfo=tz)
+            cur["start"] = local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        elif m := _BK_SIZE.match(line):
+            cur["size_bytes"] = int(float(m[1]) * 1024 ** _UNITS[m[2][0]])
+        elif (m := _BK_DONE.match(line)) and int(m[1]) == cur["vmid"]:
+            close("ok", duration=int(m[2]) * 3600 + int(m[3]) * 60 + int(m[4]))
+        elif (m := _BK_FAIL.match(line)) and int(m[1]) == cur["vmid"]:
+            close("failed", m[2].strip()[:500] or "failed")
+    if complete:
+        close("failed", "interrupted")
+    return runs
 
 
 class ProxmoxAPI:
@@ -213,7 +285,70 @@ class ProxmoxAPI:
         tasks = [_fetch(node, storage) for node in nodes for storage in backup_storages]
         await asyncio.gather(*tasks)
 
+        if not any(all_backups.values()):
+            for storage in backup_storages:
+                if not await self._may_list_backups(storage):
+                    self.unavailable.add(f"backup files on {storage} {HIDDEN_FROM_TOKEN}")
+
         return all_backups
+
+    async def _may_list_backups(self, storage: str) -> bool:
+        """Whether the token is allowed to see backup files on a storage.
+
+        Proxmox does not refuse a token without the privilege: it answers 200
+        and leaves the files out, so "not allowed" looks like "no backups".
+        The auditor role is such a token.
+        """
+        path = f"/storage/{storage}"
+        try:
+            perms = (await self.get(f"/access/permissions?path={path}") or {}).get(path) or {}
+        except Exception as exc:  # noqa: BLE001
+            # Not known: do not put the blame on the token.
+            logger.debug("Failed to read token permissions on %s: %s", path, exc)
+            return True
+        return "Datastore.Allocate" in perms or "Datastore.AllocateSpace" in perms
+
+    async def fetch_backup_runs(self, resources: list[dict]) -> list[dict]:
+        """The newest backup run of every guest, from the vzdump task logs.
+
+        A scheduled job backs up many guests in one task, and only its log
+        says which of them succeeded. Sys.Audit is enough to read it, unlike
+        the list of backup files. Tasks for a single guest are left out: the
+        task list already names their guest and result.
+        """
+        nodes = [r.get("node") or r.get("name") for r in resources
+                 if r.get("type") == "node" and r.get("status", "online") == "online"]
+
+        async def _node(node: str) -> list[dict]:
+            try:
+                tasks = await self.get(f"/nodes/{node}/tasks?typefilter=vzdump&limit=50")
+                todo = [t["upid"] for t in tasks if t.get("upid") and not t.get("id") and t.get("endtime")]
+                runs: list[dict] = []
+                tz = None
+                for upid in todo[:BACKUP_LOGS_PER_NODE]:
+                    key = (self.base, upid)
+                    if key not in _backup_log_cache:
+                        if tz is None:
+                            tz = _node_clock(await self.get(f"/nodes/{node}/time"))
+                        log = await self.get(f"/nodes/{node}/tasks/{upid}/log?limit={BACKUP_LOG_LINES}")
+                        _backup_log_cache[key] = parse_backup_log(
+                            [str(row.get("t", "")) for row in log], tz,
+                            complete=len(log) < BACKUP_LOG_LINES)
+                        while len(_backup_log_cache) > _BACKUP_LOG_CACHE_MAX:
+                            _backup_log_cache.popitem(last=False)
+                    runs += [{**r, "node": node} for r in _backup_log_cache[key]]
+                return runs
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Failed to read backup logs of node %s: %s", node, exc)
+                self.unavailable.add(f"backup logs ({node})")
+                return []
+
+        newest: dict[int, dict] = {}
+        for runs in await asyncio.gather(*[_node(n) for n in nodes]):
+            for run in runs:
+                if run["vmid"] not in newest or run["start"] > newest[run["vmid"]]["start"]:
+                    newest[run["vmid"]] = run
+        return list(newest.values())
 
     async def health_check(self) -> bool:
         try:
@@ -548,6 +683,15 @@ class ProxmoxIntegration(BaseIntegration):
                 logger.warning("Failed to fetch backup data: %s", bk_exc)
                 data["backups"] = None
                 api.unavailable.add("backups")
+            data["backup_runs"] = await api.fetch_backup_runs(resources)
+            # Neither files nor logs, and a reason for it: whether guests are
+            # backed up is unknown, which must not read as "overdue".
+            if data["backup_runs"]:
+                # The logs stand in for the files; nothing is missing.
+                api.unavailable = {p for p in api.unavailable if not p.endswith(HIDDEN_FROM_TOKEN)}
+            data["backups_unread"] = (
+                not any((data["backups"] or {}).values()) and not data["backup_runs"]
+                and any(part.startswith("backup") for part in api.unavailable))
             data["unavailable"] = sorted(api.unavailable)
 
             return CollectorResult(success=True, data=data)
