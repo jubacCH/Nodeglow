@@ -100,6 +100,14 @@ CLICKHOUSE_SERVICE = "clickhouse"
 CLICKHOUSE_STEP_TIMEOUT = 900
 _CH_TAG_RE = re.compile(r"^(?P<repo>[^@]+):(?P<major>\d+)\.(?P<minor>\d+)(?P<rest>[^:/]*)$")
 _CH_VERSION_RE = re.compile(r"^\s*(\d+)\.(\d+)(?:\.\d+)*\s*$")
+# Progress of a walk, next to the compose file: the newest version that opened
+# the data while the real container is stopped and still has its old image.
+# Written after every step, removed when the walk is complete. install.sh
+# reads and writes the same file.
+CLICKHOUSE_MARKER = ".clickhouse-data-version"
+# Label of the throwaway step containers: the id of the container whose data
+# they open. install.sh uses the same label.
+CLICKHOUSE_STEP_LABEL = "org.nodeglow.clickhouse-step-of"
 
 _SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
 _DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
@@ -685,8 +693,9 @@ def _start_clickhouse_once(ctx: Ctx, container: str, image: str, version) -> Non
     """
     name = f"{ctx.compose_project}-clickhouse-step-{_fmt(version)}"
     ctx.run_cmd(["docker", "rm", "-f", name], timeout=30)
-    run = ctx.run_cmd(["docker", "run", "-d", "--name", name, "--volumes-from", container,
-                       image], timeout=120)
+    run = ctx.run_cmd(["docker", "run", "-d", "--name", name,
+                       "--label", f"{CLICKHOUSE_STEP_LABEL}={container}",
+                       "--volumes-from", container, image], timeout=120)
     if run.returncode != 0:
         raise StepError(f"could not start ClickHouse {_fmt(version)}: "
                         f"{(run.stderr or '')[-MAX_ERROR_CHARS:]}")
@@ -766,16 +775,84 @@ def _recover_clickhouse(ctx: Ctx, compose_image: str, last_good: str) -> str:
     return f"ClickHouse runs again on {last_good}{files}.{note}"
 
 
+def _marker_path(ctx: Ctx) -> str:
+    return os.path.join(os.path.dirname(ctx.compose_file), CLICKHOUSE_MARKER)
+
+
+def read_clickhouse_marker(ctx: Ctx):
+    """Version an interrupted walk got to, or None."""
+    try:
+        with open(_marker_path(ctx)) as fh:
+            text = fh.read()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise StepError(f"cannot read {_marker_path(ctx)}: {exc}") from exc
+    m = _CH_VERSION_RE.match(text)
+    if not m:
+        raise StepError(f"{_marker_path(ctx)} does not hold a ClickHouse version: {text[:40]!r}")
+    return (int(m[1]), int(m[2]))
+
+
+def _write_clickhouse_marker(ctx: Ctx, version) -> None:
+    path = _marker_path(ctx)
+    tmp = f"{path}.tmp"
+    try:
+        with open(tmp, "w") as fh:
+            fh.write(_fmt(version) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except OSError as exc:
+        # Without the record an interruption would be resumed from too old a
+        # version: do not start the next step.
+        raise StepError(f"cannot record the ClickHouse progress in {path}: {exc}") from exc
+
+
+def _clear_clickhouse_marker(ctx: Ctx) -> None:
+    try:
+        os.remove(_marker_path(ctx))
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        ctx.log(f"could not remove {_marker_path(ctx)}: {exc}")
+
+
 def _clickhouse_state(ctx: Ctx):
-    """``(container, old_image, current, target_image, target)``; container "" if none."""
+    """``(container, old_image, current, target_image, target)``; container "" if none.
+
+    ``current`` is the version that last opened the data: the running server
+    if it answers, otherwise the newer of the container's image and the
+    progress record of an interrupted walk (the container keeps its old image
+    while the steps run in throwaway containers).
+    """
     container = _clickhouse_container(ctx)
     if not container:
         return "", "", None, "", None
     target_image = _clickhouse_target_image(ctx)
     target = clickhouse_image_version(target_image)
     old_image = _container_image(ctx, container)
-    current = _clickhouse_server_version(ctx, container) or clickhouse_image_version(old_image)
+    current = _clickhouse_server_version(ctx, container)
+    if current is None:
+        known = [v for v in (clickhouse_image_version(old_image), read_clickhouse_marker(ctx)) if v]
+        current = max(known) if known else None
     return container, old_image, current, target_image, target
+
+
+def _remove_step_containers(ctx: Ctx, container: str) -> None:
+    """Stop and remove step containers an interrupted walk left on the data."""
+    listed = ctx.run_cmd(["docker", "ps", "-a", "-q", "--filter",
+                          f"label={CLICKHOUSE_STEP_LABEL}={container}"], timeout=30)
+    if listed.returncode != 0:
+        raise StepError(f"could not list earlier ClickHouse step containers: "
+                        f"{(listed.stderr or '')[-MAX_ERROR_CHARS:]}")
+    for cid in (listed.stdout or "").split():
+        ctx.log(f"ClickHouse: removing step container {cid} of an interrupted run")
+        ctx.run_cmd(["docker", "stop", "-t", "120", cid], timeout=180)
+        gone = ctx.run_cmd(["docker", "rm", "-f", cid], timeout=30)
+        if gone.returncode != 0:
+            raise StepError(f"could not remove ClickHouse step container {cid}, which may "
+                            f"still use the data: {(gone.stderr or '')[-MAX_ERROR_CHARS:]}")
 
 
 def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, target,
@@ -791,14 +868,18 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
     images = [clickhouse_image_at(target_image, v) for v in steps]
     # The image the compose file names if ClickHouse has to go back.
     compose_image = target_image if catch_up else old_image
+    # The image of the version that last opened the data; newer than the
+    # container's own after an interrupted walk.
+    current_image = (old_image if clickhouse_image_version(old_image) == current
+                     else clickhouse_image_at(target_image, current))
 
     def refuse(message: str) -> StepError:
         if catch_up:
-            if pin_clickhouse_image(ctx.compose_file, target_image, old_image):
-                kept = f"ClickHouse stays on {old_image}, pinned in docker-compose.yml"
+            if pin_clickhouse_image(ctx.compose_file, target_image, current_image):
+                kept = f"ClickHouse stays on {current_image}, pinned in docker-compose.yml"
             else:
-                kept = (f"WARNING: set the clickhouse image in docker-compose.yml to {old_image} "
-                        "by hand")
+                kept = (f"WARNING: set the clickhouse image in docker-compose.yml to "
+                        f"{current_image} by hand")
             return StepError(f"{message}. {kept}. To retry, set it back to {target_image} "
                              "and run `docker compose up -d updater`")
         revert_install(ctx)
@@ -812,16 +893,21 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
                          f"{_fmt(current)} to {_fmt(target)} one LTS at a time: "
                          f"{(pulled.stderr or '')[-200:]}. Offline: `docker load` "
                          f"the ClickHouse images {versions}")
+    try:
+        _remove_step_containers(ctx, container)
+    except StepError as exc:
+        raise refuse(str(exc)) from exc
     stop = ctx.run_cmd(["docker", "stop", "-t", "120", container], timeout=180)
     if stop.returncode != 0:
         raise refuse(f"could not stop ClickHouse: {(stop.stderr or '')[-MAX_ERROR_CHARS:]}")
 
-    last_good = old_image
+    last_good = current_image
     try:
         for version, image in zip(steps, images):
             ctx.log(f"ClickHouse: starting {image} once on the data")
             _start_clickhouse_once(ctx, container, image, version)
             last_good = image
+            _write_clickhouse_marker(ctx, version)
         up = _compose(ctx, "up", "-d", "--no-deps", CLICKHOUSE_SERVICE, timeout=RESTART_TIMEOUT)
         if up.returncode != 0:
             raise StepError(f"docker compose up clickhouse failed: "
@@ -829,9 +915,19 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
         wait_healthy(ctx, services=[CLICKHOUSE_SERVICE])
     except StepError as failure:
         raise StepError(f"{failure}. {_recover_clickhouse(ctx, compose_image, last_good)}") from failure
+    # The real container now runs the target: its image says the rest.
+    _clear_clickhouse_marker(ctx)
     ctx.plan["clickhouse"] = {"from": old_image, "to": target_image}
+    if current == target:
+        return f"ClickHouse {_fmt(target)} started on the data an interrupted run moved there"
     path = " → ".join(_fmt(v) for v in [current, *steps, target])
     return f"ClickHouse {path}"
+
+
+def _needs_walk(old_image, current, target) -> bool:
+    """ClickHouse must move: the data, or only the stopped container, lags the target."""
+    image_version = clickhouse_image_version(old_image)
+    return current < target or (image_version is not None and image_version < target)
 
 
 def step_clickhouse(ctx: Ctx) -> str:
@@ -842,7 +938,11 @@ def step_clickhouse(ctx: Ctx) -> str:
     a jump over several releases that ClickHouse does not support, or a
     downgrade it cannot do at all. Images are pulled before anything stops.
     """
-    container, old_image, current, target_image, target = _clickhouse_state(ctx)
+    try:
+        container, old_image, current, target_image, target = _clickhouse_state(ctx)
+    except StepError as exc:
+        revert_install(ctx)
+        raise StepError(f"{exc}; nothing was changed") from exc
     if not container:
         return "no ClickHouse container yet; it starts on the new version"
     if target is None or current is None or not old_image:
@@ -854,7 +954,7 @@ def step_clickhouse(ctx: Ctx) -> str:
         raise StepError(f"the new release runs ClickHouse {_fmt(target)}, but the data was "
                         f"last opened by {_fmt(current)}. ClickHouse cannot go back to an older "
                         "version; refusing the update, nothing was changed")
-    if target == current:
+    if not _needs_walk(old_image, current, target):
         return f"ClickHouse {_fmt(current)} unchanged"
     return _walk_clickhouse(ctx, container, old_image, current, target_image, target,
                             catch_up=False)
@@ -877,12 +977,14 @@ def clickhouse_behind(ctx: Ctx) -> bool:
     except StepError as exc:
         ctx.log(f"ClickHouse version check skipped: {exc}")
         return False
-    return bool(container and old_image and current and target and current < target)
+    return bool(container and old_image and current and target
+                and _needs_walk(old_image, current, target))
 
 
 def step_clickhouse_catch_up(ctx: Ctx) -> str:
     container, old_image, current, target_image, target = _clickhouse_state(ctx)
-    if not (container and old_image and current and target) or target <= current:
+    if not (container and old_image and current and target) or target < current \
+            or not _needs_walk(old_image, current, target):
         return "ClickHouse already runs the version of the compose file"
     return _walk_clickhouse(ctx, container, old_image, current, target_image, target,
                             catch_up=True)

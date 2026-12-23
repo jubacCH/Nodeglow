@@ -20,7 +20,7 @@ CH_OLD = f"{CH}:24.8-alpine"
 CH_NEW = f"{CH}:26.8-alpine"
 
 FAKE_DOCKER = r'''
-import json, os, re, sys
+import json, os, re, signal, sys
 
 path = os.environ["FAKE_DOCKER_STATE"]
 with open(path) as fh:
@@ -43,6 +43,8 @@ def compose_image():
 if argv[0] == "compose":
     if argv[-4:] == ["ps", "-a", "-q", "clickhouse"]:
         out = "ch1\n" if st["running"] else ""
+    elif argv[-3:] == ["ps", "-q", "clickhouse"]:
+        out = "ch1\n" if st["running"] and not st["stopped"] else ""
     elif "up" in argv and argv[-1] == "clickhouse":
         st["running"] = compose_image()
         st["stopped"] = False
@@ -67,9 +69,23 @@ elif argv[0] == "stop":
         st["stopped"] = True
 elif argv[0] == "start":
     st["stopped"] = False
+elif argv[0] == "ps" and "--filter" in argv:
+    label = argv[argv.index("--filter") + 1].removeprefix("label=")
+    out = "".join(f"{n}\n" for n, lab in sorted(st["left"].items()) if lab == label)
+elif argv[0] == "rm" and argv[-1] in st["left"]:
+    del st["left"][argv[-1]]
 elif argv[0] == "run":
-    st["steps"][argv[argv.index("--name") + 1]] = argv[-1]
+    name = argv[argv.index("--name") + 1]
+    st["steps"][name] = argv[-1]
+    st["left"][name] = argv[argv.index("--label") + 1]
     st["started"].append(argv[-1])
+    if argv[-1] == st["kill_at"]:
+        # The SSH session drops: install.sh dies while this step runs.
+        st["kill_at"] = None
+        with open(path, "w") as fh:
+            json.dump(st, fh)
+        os.kill(os.getppid(), signal.SIGKILL)
+        sys.exit(137)
 elif argv[0] == "logs":
     err = "Code: 999. DB::Exception: cannot load metadata"
 
@@ -87,7 +103,7 @@ def compose(image):
 
 class Host:
     def __init__(self, tmp_path, running=CH_OLD, release=CH_NEW, fail=(), pull_fail=(),
-                 loaded=(), bundle_images=None):
+                 loaded=(), bundle_images=None, kill_at=None):
         self.tmp = tmp_path
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
@@ -98,7 +114,7 @@ class Host:
         self.state.write_text(json.dumps({
             "running": running, "stopped": False, "fail": list(fail),
             "pull_fail": list(pull_fail), "loaded": list(loaded),
-            "steps": {}, "started": [], "calls": []}))
+            "steps": {}, "left": {}, "started": [], "calls": [], "kill_at": kill_at}))
         self.src = tmp_path / "src"
         self.src.mkdir()
         (self.src / "docker-compose.yml").write_text(compose(release))
@@ -254,3 +270,76 @@ def test_offline_bundle_lists_the_lts_images(tmp_path):
     r = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     assert r.stdout.split() == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+
+
+# ── Walk interrupted (SSH session dropped, host restarted) ───────────────────
+
+def test_interrupted_walk_resumes_after_the_last_version_that_opened_the_data(tmp_path):
+    host = Host(tmp_path, kill_at=f"{CH}:26.3-alpine")
+    r = host.upgrade()
+    assert r.returncode != 0 and "STACK_STARTED" not in r.stdout
+    assert (host.install / ".clickhouse-data-version").read_text() == "25.8\n"
+    d = host.docker
+    assert d["stopped"] and d["running"] == CH_OLD
+    assert "nodeglow-clickhouse-step-26.3" in d["left"]
+
+    # install.sh again: the compose file in place already names 26.8.
+    r = host.upgrade()
+
+    assert r.returncode == 0, r.stderr
+    d = host.docker
+    assert d["started"][-1:] == [f"{CH}:26.3-alpine"]
+    assert d["started"].count(f"{CH}:25.3-alpine") == 1
+    assert "ClickHouse 25.8 -> 26.8" in r.stdout
+    assert not d["left"]
+    assert "STACK_STARTED" in r.stdout
+
+
+def test_interrupted_walk_never_goes_back_when_the_resumed_step_fails(tmp_path):
+    host = Host(tmp_path, kill_at=f"{CH}:26.3-alpine")
+    host.upgrade()
+    st = host.docker
+    st["fail"] = [f"{CH}:26.3-alpine"]
+    host.state.write_text(json.dumps(st))
+
+    r = host.upgrade()
+
+    assert r.returncode != 0
+    assert "ClickHouse 26.3 did not come up on the data" in r.stderr
+    assert f"last opened by {CH}:25.8-alpine" in r.stderr
+    assert host.compose_file() == compose(f"{CH}:25.8-alpine")
+    assert host.docker["running"] == f"{CH}:25.8-alpine"
+
+
+def test_interrupted_walk_with_every_step_done_starts_the_target(tmp_path):
+    host = Host(tmp_path)
+    (host.install / "docker-compose.yml").write_text(compose(CH_NEW))
+    (host.install / ".clickhouse-data-version").write_text("26.3\n")
+    st = host.docker
+    st["stopped"] = True
+    host.state.write_text(json.dumps(st))
+
+    r = host.upgrade(no_start=1)
+
+    assert r.returncode == 0, r.stderr
+    d = host.docker
+    assert d["started"] == []
+    assert d["running"] == CH_NEW and not d["stopped"]
+    assert not (host.install / ".clickhouse-data-version").exists()
+
+
+def test_walk_removes_the_progress_record_when_done(tmp_path):
+    host = Host(tmp_path)
+    r = host.upgrade(no_start=1)
+    assert r.returncode == 0, r.stderr
+    assert not (host.install / ".clickhouse-data-version").exists()
+
+
+def test_failure_message_does_not_claim_a_pin_that_failed(tmp_path):
+    """The compose file names ClickHouse in a form the pin cannot rewrite."""
+    host = Host(tmp_path, fail={f"{CH}:25.8-alpine"})
+    (host.install / "docker-compose.yml").write_text(compose("${CH:-" + CH_NEW + "}"))
+    r = host.run("clickhouse_plan\nclickhouse_pull\nstart_or_prepare\n")
+    assert r.returncode != 0
+    assert "could not be changed" in r.stderr
+    assert "now pins it" not in r.stderr

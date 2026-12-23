@@ -248,6 +248,13 @@ carry these images. A release whose ClickHouse is older than the data is
 refused before anything changes. With `--no-start` this happens too, and
 ClickHouse is left running on the new version; nothing else is started.
 
+While the data is moved, `.clickhouse-data-version` in the installation
+directory records the newest version that has opened it. If the move is
+interrupted (lost SSH session, host restart), run `install.sh` again: it
+removes step containers left behind, continues after that version and never
+starts an older one on the data. The updater reads and writes the same file.
+The file is removed when ClickHouse runs on the new version.
+
 ### Customising the compose file
 
 `docker-compose.yml` in the installation directory belongs to the release and

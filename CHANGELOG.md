@@ -304,6 +304,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   refused before anything changes. If a step fails, the previous release
   files come back and ClickHouse keeps running on the newest version that
   already opened the data, pinned in the restored compose file.
+  Progress is recorded after every step in `.clickhouse-data-version` in the
+  installation directory, so a move that is interrupted (updater restarted,
+  host rebooted, SSH session lost) continues after the last version that
+  opened the data, removes step containers left behind, and never falls back
+  to an older version.
   An update from 2.0.0 runs 2.0.0's updater, which has no such step: it
   installs the 26.8 compose file but leaves ClickHouse on 24.8. The new
   updater notices this when it starts and moves ClickHouse up as an update
