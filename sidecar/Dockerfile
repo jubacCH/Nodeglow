@@ -3,7 +3,7 @@
 # cosign verifies release image signatures in image update mode
 # (NODEGLOW_UPDATE_MODE=image, see image_update.py). Taken from the official,
 # multi-arch Sigstore image at a pinned version; bump deliberately.
-FROM gcr.io/projectsigstore/cosign:v3.1.4 AS cosign
+FROM gcr.io/projectsigstore/cosign:v3.1.7 AS cosign
 
 # ── Release deploy files ─────────────────────────────────────────────────────
 # The release workflow passes a named build context "deploy" holding
@@ -20,17 +20,21 @@ FROM python:3.15-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git ca-certificates curl \
     && ARCH=$(dpkg --print-architecture) \
-    && curl -fsSL "https://download.docker.com/linux/static/stable/$(uname -m)/docker-29.8.1.tgz" \
+    && curl -fsSL "https://download.docker.com/linux/static/stable/$(uname -m)/docker-29.10.2.tgz" \
        | tar xz --strip-components=1 -C /usr/local/bin docker/docker \
     && mkdir -p /usr/local/lib/docker/cli-plugins \
-    && curl -fsSL "https://github.com/docker/compose/releases/download/v5.5.1/docker-compose-linux-$(uname -m)" \
+    && curl -fsSL "https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-$(uname -m)" \
        -o /usr/local/lib/docker/cli-plugins/docker-compose \
     && chmod +x /usr/local/lib/docker/cli-plugins/docker-compose \
-    && curl -fsSL "https://github.com/docker/buildx/releases/download/v0.38.2/buildx-v0.38.2.linux-${ARCH}" \
+    && curl -fsSL "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-${ARCH}" \
        -o /usr/local/lib/docker/cli-plugins/docker-buildx \
     && chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx \
     && apt-get purge -y curl && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
+
+# The updater uses only the Python standard library. pip and its vendored
+# packages (an old setuptools) are not needed at runtime and only add findings.
+RUN python -m pip uninstall -y --root-user-action=ignore pip
 
 # buildx: the backend image uses a named build context (ee/), which the
 # classic builder rejects. Fail the image build, not the first update.
