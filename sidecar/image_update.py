@@ -693,7 +693,9 @@ def _start_clickhouse_once(ctx: Ctx, container: str, image: str, version) -> Non
     """
     name = f"{ctx.compose_project}-clickhouse-step-{_fmt(version)}"
     ctx.run_cmd(["docker", "rm", "-f", name], timeout=30)
-    run = ctx.run_cmd(["docker", "run", "-d", "--name", name,
+    # No network: the step is driven through `docker exec` only, and the
+    # throwaway server must not serve the data to anything on a bridge.
+    run = ctx.run_cmd(["docker", "run", "-d", "--name", name, "--network", "none",
                        "--label", f"{CLICKHOUSE_STEP_LABEL}={container}",
                        "--volumes-from", container, image], timeout=120)
     if run.returncode != 0:
@@ -740,10 +742,67 @@ def pin_clickhouse_image(path: str, old: str, new: str) -> bool:
     return True
 
 
-def _keep_clickhouse_on(ctx: Ctx, old_image: str, image: str) -> str:
-    """After the previous compose file came back: keep ClickHouse on ``image``."""
+def _newest_clickhouse_now(ctx: Ctx, container: str, own_up: bool):
+    """Re-read before a pin: the newest version that may have opened the data since.
+
+    The version a walk works with comes from a snapshot. Before the compose
+    file is pinned to an older image, look again: a server of the project
+    that answers has opened the data. If the container of the snapshot is gone
+    or another one exists and this run did not start it (``own_up``),
+    someone else (a parallel ``docker compose up``) recreated ClickHouse; its
+    image may have opened the data too. Returns ``(version or None, reason)``;
+    version None with a reason means the state cannot be read.
+    """
+    ps = _compose(ctx, "ps", "-a", "-q", CLICKHOUSE_SERVICE, timeout=60)
+    if ps.returncode != 0:
+        return None, f"cannot list the ClickHouse containers: {(ps.stderr or '')[-200:]}"
+    ids = (ps.stdout or "").split()
+    replaced = not own_up and ids != [container]
+    seen, why = [], ""
+    for cid in ids:
+        answered = _clickhouse_server_version(ctx, cid)
+        if answered:
+            seen.append(answered)
+            why = f"ClickHouse {_fmt(answered)} answers on the data"
+        elif replaced:
+            image_version = clickhouse_image_version(_container_image(ctx, cid))
+            if image_version:
+                seen.append(image_version)
+    if replaced and not why:
+        why = "the ClickHouse container was recreated while this step ran"
+    return (max(seen) if seen else ()), why
+
+
+def _pin_floor(ctx: Ctx, image: str, container: str, own_up: bool):
+    """``image``, or the image of a newer version that may have opened the data since.
+
+    Returns ``(image, reason)``; ``image`` is None if the state cannot be read
+    (then nothing may be pinned).
+    """
+    newest, why = _newest_clickhouse_now(ctx, container, own_up)
+    if newest is None:
+        return None, why
+    want = clickhouse_image_version(image)
+    if newest and want and newest > want:
+        return clickhouse_image_at(image, newest), why
+    return image, ""
+
+
+def _keep_clickhouse_on(ctx: Ctx, old_image: str, image: str, container: str = "",
+                        own_up: bool = True) -> str:
+    """After the previous compose file came back: keep ClickHouse on ``image``.
+
+    Never on less than what answers on the data now (``_pin_floor``).
+    """
+    floor, why = _pin_floor(ctx, image, container, own_up)
+    if floor is None:
+        return (f" WARNING: {why}; make sure the clickhouse image in docker-compose.yml is "
+                f"at least the version that runs on the data, never older than {image}.")
+    if floor != image:
+        ctx.log(f"not pinning {image}: {why}")
+        image = floor
     if image == old_image:
-        return ""
+        return f" docker-compose.yml stays at {image}: {why}." if why else ""
     if pin_clickhouse_image(ctx.compose_file, old_image, image):
         return f" docker-compose.yml now pins {image}, the newest version that opened the data."
     ctx.log(f"could not pin {image} in {ctx.compose_file}")
@@ -751,7 +810,8 @@ def _keep_clickhouse_on(ctx: Ctx, old_image: str, image: str) -> str:
             f"{old_image} must not start on the data.")
 
 
-def _recover_clickhouse(ctx: Ctx, compose_image: str, last_good: str) -> str:
+def _recover_clickhouse(ctx: Ctx, compose_image: str, last_good: str, container: str,
+                        own_up: bool) -> str:
     """Release files back, ClickHouse running again on the newest image that opened the data.
 
     ``compose_image`` is the ClickHouse image the compose file names once the
@@ -762,7 +822,7 @@ def _recover_clickhouse(ctx: Ctx, compose_image: str, last_good: str) -> str:
     previous = ctx.plan.get("previous")
     if previous:
         ctx.compose_env[VERSION_KEY] = previous
-    note = _keep_clickhouse_on(ctx, compose_image, last_good)
+    note = _keep_clickhouse_on(ctx, compose_image, last_good, container, own_up)
     up = _compose(ctx, "up", "-d", "--no-deps", CLICKHOUSE_SERVICE, timeout=RESTART_TIMEOUT)
     try:
         if up.returncode != 0:
@@ -875,15 +935,26 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
 
     def refuse(message: str) -> StepError:
         if catch_up:
-            if pin_clickhouse_image(ctx.compose_file, target_image, current_image):
-                kept = f"ClickHouse stays on {current_image}, pinned in docker-compose.yml"
+            # The compose file goes down to the version of the snapshot only if
+            # nothing newer has opened the data in the meantime.
+            keep, why = _pin_floor(ctx, current_image, container, own_up=False)
+            if keep is None:
+                kept = (f"WARNING: {why}. Check which ClickHouse runs "
+                        "(`docker compose exec clickhouse clickhouse-client --query "
+                        "'SELECT version()'`) and make docker-compose.yml name at least that "
+                        f"version, never older than {current_image}")
+            elif keep == target_image:
+                return StepError(f"{message}. docker-compose.yml stays at {target_image}: "
+                                 f"{why}")
+            elif pin_clickhouse_image(ctx.compose_file, target_image, keep):
+                kept = f"ClickHouse stays on {keep}, pinned in docker-compose.yml"
             else:
                 kept = (f"WARNING: set the clickhouse image in docker-compose.yml to "
-                        f"{current_image} by hand")
+                        f"{keep} by hand")
             return StepError(f"{message}. {kept}. To retry, set it back to {target_image} "
                              "and run `docker compose up -d updater`")
         revert_install(ctx)
-        return StepError(f"{message} — nothing was changed")
+        return StepError(f"{message} — {MIGRATED_ONLY}")
 
     for image in [*images, target_image]:
         pulled = ctx.run_cmd(["docker", "pull", image], timeout=PULL_TIMEOUT)
@@ -902,19 +973,21 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
         raise refuse(f"could not stop ClickHouse: {(stop.stderr or '')[-MAX_ERROR_CHARS:]}")
 
     last_good = current_image
+    own_up = False  # this run has recreated the ClickHouse container itself
     try:
         for version, image in zip(steps, images):
             ctx.log(f"ClickHouse: starting {image} once on the data")
             _start_clickhouse_once(ctx, container, image, version)
             last_good = image
             _write_clickhouse_marker(ctx, version)
+        own_up = True
         up = _compose(ctx, "up", "-d", "--no-deps", CLICKHOUSE_SERVICE, timeout=RESTART_TIMEOUT)
         if up.returncode != 0:
             raise StepError(f"docker compose up clickhouse failed: "
                             f"{(up.stderr or '')[-MAX_ERROR_CHARS:]}")
         wait_healthy(ctx, services=[CLICKHOUSE_SERVICE])
     except StepError as failure:
-        raise StepError(f"{failure}. {_recover_clickhouse(ctx, compose_image, last_good)}") from failure
+        raise StepError(f"{failure}. {_recover_clickhouse(ctx, compose_image, last_good, container, own_up)}") from failure
     # The real container now runs the target: its image says the rest.
     _clear_clickhouse_marker(ctx)
     ctx.plan["clickhouse"] = {"from": old_image, "to": target_image}
@@ -922,6 +995,12 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
         return f"ClickHouse {_fmt(target)} started on the data an interrupted run moved there"
     path = " → ".join(_fmt(v) for v in [current, *steps, target])
     return f"ClickHouse {path}"
+
+
+# The clickhouse step runs after `migrate`: what is left as it was is
+# ClickHouse and the release files, not the database schema.
+MIGRATED_ONLY = ("ClickHouse and the previous release files are as before; the database stays "
+                 "at the new schema, which the previous release runs against")
 
 
 def _needs_walk(old_image, current, target) -> bool:
@@ -942,18 +1021,18 @@ def step_clickhouse(ctx: Ctx) -> str:
         container, old_image, current, target_image, target = _clickhouse_state(ctx)
     except StepError as exc:
         revert_install(ctx)
-        raise StepError(f"{exc}; nothing was changed") from exc
+        raise StepError(f"{exc}; {MIGRATED_ONLY}") from exc
     if not container:
         return "no ClickHouse container yet; it starts on the new version"
     if target is None or current is None or not old_image:
         revert_install(ctx)
         raise StepError(f"cannot tell the ClickHouse versions (running {old_image or 'unknown'}, "
-                        f"new {target_image or 'unknown'}); nothing was changed")
+                        f"new {target_image or 'unknown'}); {MIGRATED_ONLY}")
     if target < current:
         revert_install(ctx)
         raise StepError(f"the new release runs ClickHouse {_fmt(target)}, but the data was "
                         f"last opened by {_fmt(current)}. ClickHouse cannot go back to an older "
-                        "version; refusing the update, nothing was changed")
+                        f"version; refusing the update: {MIGRATED_ONLY}")
     if not _needs_walk(old_image, current, target):
         return f"ClickHouse {_fmt(current)} unchanged"
     return _walk_clickhouse(ctx, container, old_image, current, target_image, target,

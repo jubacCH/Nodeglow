@@ -314,8 +314,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   updater notices this when it starts and moves ClickHouse up as an update
   run of its own, visible on the update page. If that run cannot finish, it
   pins the compose file to the version the data is on, so a later
-  `docker compose up -d` cannot make the jump. `install.sh --no-start` moves
-  ClickHouse as well and starts only ClickHouse.
+  `docker compose up -d` cannot make the jump. Before such a pin, the
+  updater and `install.sh` look again: if a newer ClickHouse already answers
+  on the data or the container was recreated in the meantime, the compose
+  file stays as it is. `install.sh --no-start` moves ClickHouse as well,
+  starts only ClickHouse and waits until it answers on the new version. The
+  servers started for the steps in between run without a network.
 - Updates wait until the new version runs and reports healthy (new step
   `health`). A release that does not come up is rolled back: the updater
   restores the previous compose file and `.env` and starts the previous

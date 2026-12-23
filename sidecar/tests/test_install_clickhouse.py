@@ -34,27 +34,35 @@ def version(image):
     return image.rsplit(":", 1)[1].split("-")[0]
 
 
-def compose_image():
-    install = argv[argv.index("--project-directory") + 1]
+def compose_image_of(install):
     with open(os.path.join(install, "docker-compose.yml")) as fh:
         return re.search(r"image:\s*(\S*clickhouse-server\S*)", fh.read())[1]
 
 
+def compose_image():
+    return compose_image_of(argv[argv.index("--project-directory") + 1])
+
+
 if argv[0] == "compose":
     if argv[-4:] == ["ps", "-a", "-q", "clickhouse"]:
-        out = "ch1\n" if st["running"] else ""
+        out = st["id"] + "\n" if st["running"] else ""
     elif argv[-3:] == ["ps", "-q", "clickhouse"]:
-        out = "ch1\n" if st["running"] and not st["stopped"] else ""
+        out = st["id"] + "\n" if st["running"] and not st["stopped"] else ""
     elif "up" in argv and argv[-1] == "clickhouse":
         st["running"] = compose_image()
         st["stopped"] = False
+        # A real server needs a while before it answers.
+        st["silent"] = st["slow_start"]
 elif argv[0] == "inspect" and argv[2] == "{{.Config.Image}}":
     out = st["running"] or ""
 elif argv[0] == "inspect" and argv[2] == "{{.State.Status}}":
     out = "exited" if st["steps"].get(argv[3]) in st["fail"] else "running"
 elif argv[0] == "exec":
     name = argv[1]
-    image = st["running"] if name == "ch1" and not st["stopped"] else st["steps"].get(name)
+    image = st["running"] if name == st["id"] and not st["stopped"] else st["steps"].get(name)
+    if name == st["id"] and st["silent"] > 0:
+        st["silent"] -= 1
+        image = None
     if not image or image in st["fail"]:
         rc, err = 1, "Connection refused"
     else:
@@ -79,6 +87,11 @@ elif argv[0] == "run":
     st["steps"][name] = argv[-1]
     st["left"][name] = argv[argv.index("--label") + 1]
     st["started"].append(argv[-1])
+    if argv[-1] == st["recreate_at"]:
+        # A parallel `docker compose up -d` replaces the stopped container
+        # with one on the compose file's image while this step runs.
+        st["id"], st["stopped"] = "ch2", False
+        st["running"] = compose_image_of(st["install"])
     if argv[-1] == st["kill_at"]:
         # The SSH session drops: install.sh dies while this step runs.
         st["kill_at"] = None
@@ -103,7 +116,7 @@ def compose(image):
 
 class Host:
     def __init__(self, tmp_path, running=CH_OLD, release=CH_NEW, fail=(), pull_fail=(),
-                 loaded=(), bundle_images=None, kill_at=None):
+                 loaded=(), bundle_images=None, kill_at=None, slow_start=0, recreate_at=None):
         self.tmp = tmp_path
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
@@ -114,7 +127,9 @@ class Host:
         self.state.write_text(json.dumps({
             "running": running, "stopped": False, "fail": list(fail),
             "pull_fail": list(pull_fail), "loaded": list(loaded),
-            "steps": {}, "left": {}, "started": [], "calls": [], "kill_at": kill_at}))
+            "steps": {}, "left": {}, "started": [], "calls": [], "kill_at": kill_at,
+            "id": "ch1", "slow_start": slow_start, "silent": 0, "recreate_at": recreate_at,
+            "install": str(tmp_path / "install")}))
         self.src = tmp_path / "src"
         self.src.mkdir()
         (self.src / "docker-compose.yml").write_text(compose(release))
@@ -143,7 +158,9 @@ class Host:
         """What main() does for an upgrade around the ClickHouse functions."""
         return self.run('clickhouse_plan\nclickhouse_pull\n'
                         'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
-                        'start_stack() { echo STACK_STARTED; }\nprint_summary() { :; }\n'
+                        # like the real one, `docker compose up -d` starts ClickHouse
+                        'start_stack() { echo STACK_STARTED; dc up -d --no-deps clickhouse; }\n'
+                        'print_summary() { :; }\n'
                         'start_or_prepare\n', **kw)
 
     @property
@@ -343,3 +360,43 @@ def test_failure_message_does_not_claim_a_pin_that_failed(tmp_path):
     assert r.returncode != 0
     assert "could not be changed" in r.stderr
     assert "now pins it" not in r.stderr
+
+
+def test_no_start_waits_for_clickhouse_before_removing_the_record(tmp_path):
+    """ClickHouse needs a few seconds before it answers on the new version."""
+    host = Host(tmp_path, slow_start=3)
+    r = host.upgrade(no_start=1)
+    assert r.returncode == 0, r.stderr
+    assert not (host.install / ".clickhouse-data-version").exists()
+    assert "ClickHouse moved to 26.8 and running" in r.stdout
+
+
+def test_no_start_fails_when_clickhouse_never_answers(tmp_path):
+    host = Host(tmp_path, slow_start=10_000)
+    r = host.run('CH_WAIT_TRIES=5\nclickhouse_plan\nclickhouse_pull\n'
+                 'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+                 'start_or_prepare\n', no_start=1)
+    assert r.returncode != 0
+    assert "does not answer" in r.stderr
+    assert "prepared; start with" not in r.stdout
+    # the record stays: it still says how far the data got
+    assert (host.install / ".clickhouse-data-version").read_text() == "26.3\n"
+
+
+def test_failed_step_never_pins_below_a_clickhouse_started_meanwhile(tmp_path):
+    """While 25.8 fails, a parallel compose up has started 26.8 on the data."""
+    host = Host(tmp_path, fail={f"{CH}:25.8-alpine"}, recreate_at=f"{CH}:25.8-alpine")
+    r = host.run('clickhouse_plan\nclickhouse_pull\n'
+                 'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+                 'start_or_prepare\n')
+    assert r.returncode != 0
+    assert "ClickHouse 26.8 was started on it in the meantime" in r.stderr
+    assert host.compose_file() == compose(CH_NEW)
+
+
+def test_step_containers_have_no_network(tmp_path):
+    host = Host(tmp_path)
+    r = host.upgrade()
+    assert r.returncode == 0, r.stderr
+    runs = [c for c in host.docker["calls"] if c[0] == "run"]
+    assert runs and all(c[c.index("--network") + 1] == "none" for c in runs)

@@ -219,6 +219,13 @@ the compose file names, runs the `clickhouse` step as an update run of its own
 the version the data is on, so `docker compose up -d` cannot start the new
 version on it; the error says how to retry.
 
+Before the updater or `install.sh` pins the compose file to an older
+ClickHouse, they check again which ClickHouse runs. If a newer one answers on
+the data, or the ClickHouse container was recreated in the meantime (for
+example by a `docker compose up -d` running in parallel), the compose file is
+left as it is and the error says so. The servers started for the steps in
+between have no network; they are only reached with `docker exec`.
+
 `NODEGLOW_VERIFY_SIGNATURES=0` disables the signature check (for images you
 re-built yourself); without it a missing or invalid signature always stops the
 update.
@@ -247,6 +254,8 @@ syslog messages arriving while ClickHouse is stopped are lost. Offline bundles
 carry these images. A release whose ClickHouse is older than the data is
 refused before anything changes. With `--no-start` this happens too, and
 ClickHouse is left running on the new version; nothing else is started.
+`install.sh` waits until ClickHouse answers on the new version and fails if it
+does not.
 
 While the data is moved, `.clickhouse-data-version` in the installation
 directory records the newest version that has opened it. If the move is
