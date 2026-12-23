@@ -180,8 +180,17 @@ async def test_scenario_dashboard_sections():
         assert [i["id"] for i in inc["items"]] == [ids["inc"], ids["warn"]]
         assert inc["items"][0]["host_count"] == 4
         assert inc["items"][1]["acknowledged"] is True
-        assert len(inc["per_day"]) == 14 and inc["per_day"][-1]["count"] == 3
-        assert [r["title"] for r in inc["resolved_today"]] == ["HTTP 503 on intranet"]
+        # The scenario's incidents opened 6, 25 and 50 minutes ago and one was
+        # resolved 5 minutes ago. Shortly after midnight some of that was
+        # yesterday (the weekly Dependabot runs start at 00:02 UTC).
+        day_start = datetime.fromisoformat(inc["day_starts_at"].replace("Z", "+00:00")).replace(tzinfo=None)
+        today = minute - day_start
+        opened_today = sum(today >= timedelta(minutes=m) for m in (6, 25, 50))
+        assert len(inc["per_day"]) == 14
+        assert inc["per_day"][-1]["count"] == opened_today
+        assert sum(d["count"] for d in inc["per_day"]) == 3
+        assert [r["title"] for r in inc["resolved_today"]] == (
+            ["HTTP 503 on intranet"] if today >= timedelta(minutes=5) else [])
 
         topo = data["topology"]
         sw = next(p for p in topo["parents"] if p["id"] == ids["sw"])

@@ -82,6 +82,14 @@ describe('integration detail views', () => {
     expect(text(ProxmoxDetail, { ...proxmox, backups: null })).not.toContain('No backup');
   });
 
+  it('proxmox shows backups known only from the task logs', () => {
+    const guests = [...proxmox.vms, ...proxmox.containers];
+    const backup_runs = guests.map((g) => ({ vmid: g.id, start: '2026-01-01 20:00:00', status: 'ok', size_bytes: 1024 }));
+    expect(text(ProxmoxDetail, { ...proxmox, backups: {}, backup_runs })).not.toContain('No backup');
+    expect(text(ProxmoxDetail, { ...proxmox, backups: {}, backups_unread: true })).not.toContain('No backup');
+    expect(text(ProxmoxDetail, { ...proxmox, backups: {} })).toContain('No backup');
+  });
+
   it('unifi takes client totals from the controller, not from summing devices', () => {
     const t = text(UnifiDetail, unifi);
     expect(t).toContain(`${unifi.totals.clients_wifi} | WiFi clients`);

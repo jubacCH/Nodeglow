@@ -1,4 +1,24 @@
 {
+ "backup_runs": [
+  {
+   "duration_sec": 41,
+   "error": null,
+   "node": "pve01",
+   "size_bytes": 327155712,
+   "start": "2026-10-11 01:00:02",
+   "status": "ok",
+   "vmid": 200
+  },
+  {
+   "duration_sec": null,
+   "error": "command 'rsync' failed: exit code 23",
+   "node": "pve01",
+   "size_bytes": null,
+   "start": "2026-10-11 01:00:43",
+   "status": "failed",
+   "vmid": 202
+  }
+ ],
  "backups": {
   "local": [
    {
@@ -44,6 +64,7 @@
    }
   ]
  },
+ "backups_unread": false,
  "cluster_name": "lab-cluster",
  "containers": [
   {
