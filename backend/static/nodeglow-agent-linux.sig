@@ -1,1 +1,0 @@
-{"format":"nodeglow-agent-signature-v1","alg":"ed25519","platform":"linux","key_id":"076473131abe1bba","sha256":"fd0a461fc6190cbc841e63cfaf36acd5660463aa6fb7b5262b34a6791599b47c","signature":"207178392c234c398c86bfa13475246ca335015aa56030ab7db9ab5b98a7652b641b89bdc557b07d9bacbe67d677dffc2c9cbd30b0c7279692fc45fcd0b17b0b"}
