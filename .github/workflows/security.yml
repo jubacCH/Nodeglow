@@ -116,9 +116,10 @@ jobs:
           # shellcheck disable=SC2086
           docker build -t "nodeglow-$NAME:ci" $BUILD_CONTEXTS "./$CONTEXT"
 
-      # Trivy is run from its container image at a pinned version rather than
-      # through a floating action tag. Bump deliberately, together with
-      # TRIVY_IMAGE in release.yml.
+      # Trivy is run from its container image, pinned by tag and digest
+      # (tags on Docker Hub are mutable), rather than through a floating
+      # action tag. Dependabot does not update this reference: bump the tag
+      # and the digest together, and keep TRIVY_IMAGE in release.yml equal.
       - name: Scan image (HIGH/CRITICAL, fixable only)
         env:
           NAME: ${{ matrix.image.name }}
@@ -129,7 +130,7 @@ jobs:
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$PWD:/src:ro" \
-            aquasec/trivy:0.77.0 image \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 image \
             --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
             --scanners vuln $ignore \
             "nodeglow-$NAME:ci"
