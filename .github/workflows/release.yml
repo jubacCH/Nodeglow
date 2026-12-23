@@ -44,7 +44,7 @@ concurrency:
 env:
   IMAGE_PREFIX: ghcr.io/jubacch
   # Pinned like in security.yml; bump deliberately.
-  TRIVY_IMAGE: aquasec/trivy:0.58.1
+  TRIVY_IMAGE: aquasec/trivy:0.77.0
   COSIGN_VERSION: v3.1.3
 
 jobs:

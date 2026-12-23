@@ -2,11 +2,12 @@ name: Security
 
 # Dependency and image vulnerability scans.
 #
-# All jobs are NON-BLOCKING for now (continue-on-error): every scanner reports
-# a backlog of findings on the current dependency set, and failing every PR on
-# that backlog would only teach people to ignore the check. The findings show
-# up in the job logs and the run summary. Once the backlog is worked off, drop
-# `continue-on-error` job by job to turn each scan into a gate.
+# pip-audit, npm audit and cargo audit are gates: their dependency sets are
+# clean, so a new finding fails the run. The Trivy image scans are still
+# NON-BLOCKING (continue-on-error): the frontend and updater images carry a
+# backlog of fixable HIGH findings from their base images. The findings show up
+# in the job logs. Once that backlog is worked off, drop `continue-on-error`
+# from the trivy job to turn it into a gate as well.
 
 on:
   push:
@@ -28,7 +29,6 @@ jobs:
   pip-audit:
     name: pip-audit (backend)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
 
@@ -46,7 +46,6 @@ jobs:
   npm-audit:
     name: npm audit (frontend)
     runs-on: ubuntu-latest
-    continue-on-error: true
     defaults:
       run:
         working-directory: frontend
@@ -69,7 +68,6 @@ jobs:
   cargo-audit:
     name: cargo audit (agent)
     runs-on: ubuntu-latest
-    continue-on-error: true
     defaults:
       run:
         working-directory: agent
@@ -85,22 +83,53 @@ jobs:
         run: cargo audit
 
   trivy:
-    name: Trivy (backend image)
+    name: Trivy (${{ matrix.image.name }} image)
     runs-on: ubuntu-latest
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same images the release workflow publishes. The backend is built
+        # with the ee/ named context like the default release image (the
+        # community build is the same image minus ee/, so it adds nothing to
+        # scan). The updater is built without the "deploy" context: that only
+        # adds the release compose file and ClickHouse config, no packages.
+        image:
+          - name: backend
+            context: backend
+            build-contexts: --build-context ee=ee
+          - name: frontend
+            context: frontend
+            build-contexts: ""
+          - name: updater
+            context: sidecar
+            build-contexts: ""
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build backend image
-        run: docker build -t nodeglow-backend:ci ./backend
+      - name: Build ${{ matrix.image.name }} image
+        env:
+          NAME: ${{ matrix.image.name }}
+          CONTEXT: ${{ matrix.image.context }}
+          BUILD_CONTEXTS: ${{ matrix.image.build-contexts }}
+        run: |
+          # shellcheck disable=SC2086
+          docker build -t "nodeglow-$NAME:ci" $BUILD_CONTEXTS "./$CONTEXT"
 
       # Trivy is run from its container image at a pinned version rather than
-      # through a floating action tag. Bump deliberately.
+      # through a floating action tag. Bump deliberately, together with
+      # TRIVY_IMAGE in release.yml.
       - name: Scan image (HIGH/CRITICAL, fixable only)
+        env:
+          NAME: ${{ matrix.image.name }}
         run: |
+          ignore=""
+          if [ -f .trivyignore ]; then ignore="--ignorefile /src/.trivyignore"; fi
+          # shellcheck disable=SC2086
           docker run --rm \
             -v /var/run/docker.sock:/var/run/docker.sock \
-            aquasec/trivy:0.58.1 image \
+            -v "$PWD:/src:ro" \
+            aquasec/trivy:0.77.0 image \
             --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 \
-            --scanners vuln \
-            nodeglow-backend:ci
+            --scanners vuln $ignore \
+            "nodeglow-$NAME:ci"
