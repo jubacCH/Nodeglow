@@ -73,6 +73,12 @@ RUN set -eux; \
 
 COPY --from=builder /install /usr/local
 
+# Dependencies are installed in the builder stage; nothing in the running image
+# calls pip. The copy from python:3.12-slim lags behind pip releases and only
+# adds installation-time findings to the image scan, so remove it.
+RUN python -m pip uninstall -y --root-user-action=ignore pip \
+    && ! python -c "import pip" 2>/dev/null
+
 # Non-root user
 RUN groupadd -r nodeglow && useradd -r -g nodeglow -d /app -s /sbin/nologin nodeglow
 
