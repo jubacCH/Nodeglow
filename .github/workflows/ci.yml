@@ -132,6 +132,15 @@ jobs:
             printf 'source:\n%s\nrelease:\n%s\n' "$src" "$rel"
             exit 1
           fi
+          # Source and release installs run the same ClickHouse, and the live
+          # ClickHouse job below tests exactly that version. A checkout moved
+          # to release images must never meet an older ClickHouse.
+          src_ch=$(docker compose -f docker-compose.yml config --images | grep clickhouse-server)
+          rel_ch=$(docker compose -f docker-compose.release.yml config --images | grep clickhouse-server)
+          if [ "$src_ch" != "$rel_ch" ] || ! grep -qF "            $src_ch" .github/workflows/ci.yml; then
+            echo "::error::ClickHouse differs: docker-compose.yml $src_ch, docker-compose.release.yml $rel_ch, or not the one the live ClickHouse job runs"
+            exit 1
+          fi
 
       # install.sh runs on customer hosts with whatever /bin/sh they have.
       - name: shellcheck (scripts)

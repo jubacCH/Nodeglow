@@ -11,7 +11,8 @@
 #
 # The offline bundle contains everything an installation without network
 # access needs: `docker save` of all images (Nodeglow's and the pinned
-# Postgres/ClickHouse), the release compose file, the ClickHouse config,
+# Postgres/ClickHouse, plus the ClickHouse LTS images an upgrade from 24.8
+# passes through), the release compose file, the ClickHouse config,
 # install.sh, a SHA256SUMS of its contents and VERIFY.md. Install with
 #   sh install.sh --offline nodeglow-1.2.0-offline-amd64.tar.gz
 #
@@ -41,7 +42,7 @@ info() { printf '==> %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 usage() {
-    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 sha256_line() {
@@ -122,6 +123,29 @@ images=$(cd "$stage" && NODEGLOW_VERSION="$VERSION" NODEGLOW_REGISTRY="$REGISTRY
     NODEGLOW_BACKEND_IMAGE="$BACKEND_IMAGE" POSTGRES_PASSWORD=bundle UPDATE_SIDECAR_TOKEN=bundle \
     docker compose -f docker-compose.yml config --images | sort -u)
 [ -n "$images" ] || die "docker compose config --images returned nothing"
+
+# An air-gapped installation on an older ClickHouse cannot pull the LTS
+# releases its data has to pass through (install.sh starts each once), so the
+# bundle carries every LTS from the oldest one a release shipped (24.8) up to
+# the compose file's version.
+CLICKHOUSE_OLDEST_LTS=24.8
+ch_image=$(printf '%s\n' "$images" | grep '/clickhouse-server:' | head -n1)
+ch_tag=${ch_image##*:}
+ch_ver=${ch_tag%%-*}
+ch_rest=${ch_tag#"$ch_ver"}
+ch_from=$(( ${CLICKHOUSE_OLDEST_LTS%%.*} * 100 + ${CLICKHOUSE_OLDEST_LTS#*.} ))
+ch_to=$(( ${ch_ver%%.*} * 100 + ${ch_ver#*.} ))
+year=${CLICKHOUSE_OLDEST_LTS%%.*}
+while [ "$year" -le "${ch_ver%%.*}" ]; do
+    for minor in 3 8; do
+        code=$((year * 100 + minor))
+        if [ "$code" -gt "$ch_from" ] && [ "$code" -lt "$ch_to" ]; then
+            images="$images
+${ch_image%:*}:$year.$minor$ch_rest"
+        fi
+    done
+    year=$((year + 1))
+done
 
 info "Pulling images for $PLATFORM"
 for image in $images; do

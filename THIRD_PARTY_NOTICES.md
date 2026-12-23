@@ -124,8 +124,10 @@ Versions as resolved in `agent/Cargo.lock`.
 
 Pulled by the operator from their publishers by `docker-compose.yml` and
 `docker-compose.release.yml`: `postgres:16-alpine` (PostgreSQL License),
-`clickhouse/clickhouse-server:24.8-alpine` (Apache-2.0). The offline bundle
-(`scripts/make-offline-bundle.sh`) contains saved copies of both, so whoever
+`clickhouse/clickhouse-server:26.8-alpine` (Apache-2.0). The offline bundle
+(`scripts/make-offline-bundle.sh`) contains saved copies of both, plus the
+ClickHouse LTS images an upgrade from 24.8 passes through (25.3, 25.8 and
+26.3, Apache-2.0), so whoever
 hands out a bundle redistributes them under those licenses. The Nodeglow images build on `python:3.12-slim` and
 `node:22-alpine`, which contain Debian/Alpine packages under their own
 licenses (including GPL components); anyone redistributing built images must

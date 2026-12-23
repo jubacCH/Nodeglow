@@ -5,6 +5,7 @@ injected, cosign's presence is a lambda.
 """
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -111,7 +112,7 @@ class Docker:
         if "compose" in argv and argv[-2:] == ["-q", "clickhouse"]:
             return CmdResult(0, "ch1\n" if self.ch_running else "", "")
         if "compose" in argv and "up" in argv and argv[-1] == "clickhouse":
-            self.ch_running = self.ch_target if not self.reverted() else self.compose_ch_image()
+            self.ch_running = self._compose_clickhouse_image() or self.ch_target
             self.ch_stopped = False
             return CmdResult(0, "", "")
         if argv[:2] == ["docker", "pull"]:
@@ -141,10 +142,16 @@ class Docker:
             return CmdResult(0, "", "Code: 999. DB::Exception: cannot load metadata")
         return None
 
-    # Set by the tests that look at the compose file: which ClickHouse image a
-    # compose up of the *restored* (previous) compose file starts.
-    reverted = staticmethod(lambda: False)
-    compose_ch_image = staticmethod(lambda: CH_OLD)
+    # Set by the tests that look at the compose file: a compose up of
+    # ClickHouse starts the image that file names.
+    compose_path = None
+
+    def _compose_clickhouse_image(self):
+        if not self.compose_path:
+            return None
+        with open(self.compose_path) as fh:
+            m = re.search(r"image:\s*(\S*clickhouse-server\S*)", fh.read())
+        return m[1] if m else None
 
     def __call__(self, argv, timeout=60, cwd=None):
         self.calls.append(argv)
@@ -590,3 +597,131 @@ def test_a_healthy_release_passes_the_health_step(tmp_path):
     state = run_update(ctx, steps=steps())
     assert state.status == "done", state.error
     assert "healthy" in state.by_name("health").detail
+
+
+# ── ClickHouse versions ──────────────────────────────────────────────────────
+
+CH = "clickhouse/clickhouse-server"
+
+
+def ch_compose(image):
+    return ("services:\n  clickhouse:\n"
+            f"    image: {image}\n    container_name: nodeglow-ch\n")
+
+
+def ch_ctx(tmp_path, docker, old_image=CH_OLD, new_image=CH_NEW):
+    """An installation whose compose file pins ``old_image``; the release pins ``new_image``."""
+    docker.deploy_files = {**NEW_DEPLOY, "docker-compose.yml": ch_compose(new_image)}
+    ctx = make_ctx(tmp_path, docker, sleep=lambda seconds: None)
+    with open(ctx.compose_file, "w") as fh:
+        fh.write(ch_compose(old_image))
+    docker.compose_path = ctx.compose_file
+    return ctx
+
+
+def test_clickhouse_versions_from_image_tags():
+    assert iu.clickhouse_image_version(CH_NEW) == (26, 8)
+    assert iu.clickhouse_image_version(f"{CH}:24.8") == (24, 8)
+    assert iu.clickhouse_image_version(f"{CH}:latest") is None
+    assert iu.clickhouse_image_at(CH_NEW, (25, 3)) == f"{CH}:25.3-alpine"
+    assert iu.clickhouse_lts_between((24, 8), (26, 8)) == [(25, 3), (25, 8), (26, 3)]
+    assert iu.clickhouse_lts_between((26, 3), (26, 8)) == []
+
+
+def test_clickhouse_is_moved_one_lts_at_a_time(tmp_path):
+    """24.8 data must be opened by 25.3, 25.8 and 26.3 before 26.8 starts on it."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "done", state.error
+    assert state.by_name("clickhouse").detail == "ClickHouse 24.8 → 25.3 → 25.8 → 26.3 → 26.8"
+    started = [c[-1] for c in docker.calls if c[:2] == ["docker", "run"] and "--volumes-from" in c]
+    assert started == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert all(c[c.index("--volumes-from") + 1] == "ch1"
+               for c in docker.calls if "--volumes-from" in c)
+    # every image is pulled before ClickHouse is stopped
+    pulls = [i for i, c in enumerate(docker.calls) if c[:2] == ["docker", "pull"]]
+    stop = docker.calls.index(["docker", "stop", "-t", "120", "ch1"])
+    assert len(pulls) == 4 and max(pulls) < stop
+    assert docker.ch_running == CH_NEW
+    # ClickHouse is on the new version before the Nodeglow containers restart
+    names = [s.name for s in state.steps]
+    assert names.index("clickhouse") < names.index("restart")
+
+
+def test_clickhouse_unchanged_is_left_alone(tmp_path):
+    docker = Docker(ch_running=CH_NEW, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker, old_image=CH_NEW)
+    state = run_update(ctx, steps=steps())
+    assert state.status == "done", state.error
+    assert state.by_name("clickhouse").detail == "ClickHouse 26.8 unchanged"
+    assert not any(c[:2] in (["docker", "pull"], ["docker", "stop"]) for c in docker.calls)
+
+
+def test_clickhouse_downgrade_is_refused_and_nothing_changes(tmp_path):
+    """A checkout on 26.8 moved to a release that still pins 24.8."""
+    docker = Docker(ch_running=CH_NEW, ch_target=CH_OLD)
+    ctx = ch_ctx(tmp_path, docker, old_image=CH_NEW, new_image=CH_OLD)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert state.by_name("clickhouse").status == "failed"
+    assert "cannot go back to an older version" in state.error
+    assert "last opened by 26.8" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert not any(c[:2] == ["docker", "stop"] for c in docker.calls)
+    assert not any("compose" in c and "up" in c for c in docker.calls)
+
+
+def test_clickhouse_image_that_cannot_be_pulled_stops_before_anything_stops(tmp_path):
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, ch_pull_fail={f"{CH}:25.8-alpine"})
+    ctx = ch_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert f"could not pull {CH}:25.8-alpine" in state.error
+    assert "docker load" in state.error
+    assert not any(c[:2] == ["docker", "stop"] for c in docker.calls)
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+    assert docker.ch_running == CH_OLD
+
+
+def test_failed_clickhouse_step_restarts_on_the_last_version_that_opened_the_data(tmp_path):
+    """25.3 opened the data, 25.8 does not come up: 24.8 cannot open it any more."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, ch_fail={f"{CH}:25.8-alpine"})
+    ctx = ch_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert state.by_name("clickhouse").status == "failed"
+    assert "ClickHouse 25.8 did not come up on the data" in state.error
+    assert "cannot load metadata" in state.error
+    assert f"ClickHouse runs again on {CH}:25.3-alpine" in state.error
+    # previous release files are back, with ClickHouse pinned where the data is
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.3-alpine")
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert docker.ch_running == f"{CH}:25.3-alpine"
+    # the throwaway step containers are removed
+    assert ["docker", "rm", "-f", "nodeglow-clickhouse-step-25.8"] in docker.calls
+    assert state.by_name("restart").status == "pending"
+
+
+def test_rollback_after_clickhouse_upgrade_keeps_clickhouse_on_the_new_version(tmp_path):
+    """The new Nodeglow does not come up; the data is on 26.8 already."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, health={"1.1.0": "unhealthy"})
+    ctx = ch_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert state.by_name("clickhouse").status == "ok"
+    assert "Rolled back to 1.0.0" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert docker.ch_running == CH_NEW

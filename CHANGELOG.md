@@ -294,7 +294,16 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   must not jump in one step**: set the image to 25.3, start, then 25.8,
   26.3 and 26.8, one start each, and only then pull this change. Each step
   takes a few seconds; syslog messages arriving during a restart are lost.
-  `docker-compose.release.yml` and the CI stay on 24.8 for now.
+- Release installations run ClickHouse 26.8 LTS as well
+  (`docker-compose.release.yml`), and the CI tests against 26.8. The
+  updater moves an installation on 24.8 there by itself: a new step
+  `clickhouse` pulls the images first, then starts 25.3, 25.8 and 26.3 once
+  each on the data before 26.8 runs. `install.sh` does the same, and offline
+  bundles carry the images it needs. A release whose ClickHouse is older than
+  the data (for example a checkout on 26.8 moved to an older release) is
+  refused before anything changes. If a step fails, the previous release
+  files come back and ClickHouse keeps running on the newest version that
+  already opened the data, pinned in the restored compose file.
 - Updates wait until the new version runs and reports healthy (new step
   `health`). A release that does not come up is rolled back: the updater
   restores the previous compose file and `.env` and starts the previous

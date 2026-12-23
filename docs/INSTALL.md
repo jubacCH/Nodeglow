@@ -207,6 +207,7 @@ runs, observable step by step:
 | `stage` | Copies the release's compose file and ClickHouse config out of the new (verified) updater image | Old containers keep serving |
 | `install` | Puts them in place and sets `NODEGLOW_VERSION` in `.env`; previous files kept as `*.bak-<run>` | Files restored |
 | `migrate` | Applies migrations with the new backend image | Files restored, old containers keep serving |
+| `clickhouse` | If the release moves ClickHouse to a newer version: pulls the images, then starts every LTS release in between once on the data (24.8 → 25.3 → 25.8 → 26.3 → 26.8) and ClickHouse on the new version. Refuses a release whose ClickHouse is older than the data | Files restored; ClickHouse runs on the newest version that opened the data, and the restored compose file pins it |
 | `restart` | Recreates backend and frontend | Shown as failed; the backup is listed |
 | `handoff` | A short-lived helper recreates the updater itself on the new version | Reported; run `docker compose up -d updater` |
 
@@ -229,6 +230,14 @@ first, keeps `.env` (only `NODEGLOW_VERSION` changes), replaces the compose file
 and ClickHouse config (old copies kept as `*.bak-<time>`), loads or pulls the
 images and recreates the containers. The backend applies migrations on start
 and refuses to start if they fail.
+
+If the release runs a newer ClickHouse, `install.sh` moves the data one LTS
+release at a time, as the `clickhouse` step of the updater does: ClickHouse
+does not support a jump over several releases and cannot go back to an older
+one. From 24.8 to 26.8 that is three short extra starts (25.3, 25.8, 26.3);
+syslog messages arriving while ClickHouse is stopped are lost. Offline bundles
+carry these images. A release whose ClickHouse is older than the data is
+refused before anything changes.
 
 ### Customising the compose file
 

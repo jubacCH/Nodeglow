@@ -50,7 +50,9 @@ services:
     logging: *default-logging
 
   clickhouse:
-    image: clickhouse/clickhouse-server:24.8-alpine
+    # 26.8 LTS. The updater and install.sh move older data one LTS release
+    # at a time (24.8 -> 25.3 -> 25.8 -> 26.3 -> 26.8) and refuse to go back.
+    image: clickhouse/clickhouse-server:26.8-alpine
     container_name: nodeglow-ch
     volumes:
       - chdata:/var/lib/clickhouse
