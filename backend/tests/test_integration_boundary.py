@@ -43,7 +43,10 @@ MODULES = sorted(p for p in INTEGRATIONS.glob("*.py"))
 
 
 def _stdlib(root: str) -> bool:
-    return root in sys.stdlib_module_names or root == "__future__"
+    # _sysconfigdata_<platform> is generated when Python is built, so its name
+    # is not in the list. On Linux zoneinfo loads it through sysconfig.
+    return (root in sys.stdlib_module_names or root == "__future__"
+            or root.startswith("_sysconfigdata_"))
 
 
 def _allowed_in_pack(module: str) -> bool:
