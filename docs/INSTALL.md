@@ -252,10 +252,11 @@ does not support a jump over several releases and cannot go back to an older
 one. From 24.8 to 26.8 that is three short extra starts (25.3, 25.8, 26.3);
 syslog messages arriving while ClickHouse is stopped are lost. Offline bundles
 carry these images. A release whose ClickHouse is older than the data is
-refused before anything changes. With `--no-start` this happens too, and
-ClickHouse is left running on the new version; nothing else is started.
-`install.sh` waits until ClickHouse answers on the new version and fails if it
-does not.
+refused before anything changes. `install.sh` then starts ClickHouse alone and
+waits until it answers on the new version before it starts the rest; if it
+never answers, it stops there with a message and starts nothing else. With
+`--no-start` the move happens too, and ClickHouse is left running on the new
+version; nothing else is started.
 
 While the data is moved, `.clickhouse-data-version` in the installation
 directory records the newest version that has opened it. If the move is

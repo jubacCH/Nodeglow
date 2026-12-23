@@ -182,9 +182,11 @@ def test_version_helpers(tmp_path):
     r = host.run(f'ch_version {CH_NEW}; ch_version {CH}:latest; ch_version nonsense\n'
                  'ch_lts_between 24.8 26.8 | tr "\\n" " "; echo\n'
                  'ch_lts_between 26.3 26.8 | wc -l | tr -d " "\n'
-                 f'ch_image_at {CH_NEW} 25.3\n')
+                 f'ch_image_at {CH_NEW} 25.3\n'
+                 f'ch_image_at {CH}:26.8.3.1-alpine 25.3; ch_image_at {CH}:26.8.3.1 25.3\n')
     assert r.returncode == 0, r.stderr
-    assert r.stdout.split("\n")[:4] == ["26.8", "25.3 25.8 26.3 ", "0", f"{CH}:25.3-alpine"]
+    assert r.stdout.split("\n")[:6] == ["26.8", "25.3 25.8 26.3 ", "0", f"{CH}:25.3-alpine",
+                                        f"{CH}:25.3-alpine", f"{CH}:25.3"]
 
 
 def test_upgrade_walks_every_lts_before_the_stack_starts(tmp_path):
@@ -400,3 +402,35 @@ def test_step_containers_have_no_network(tmp_path):
     assert r.returncode == 0, r.stderr
     runs = [c for c in host.docker["calls"] if c[0] == "run"]
     assert runs and all(c[c.index("--network") + 1] == "none" for c in runs)
+
+
+def test_moving_upgrade_has_clickhouse_on_the_target_before_the_stack_starts(tmp_path):
+    """The full `docker compose up` also starts the new updater, whose
+    start-up catch-up must not find ClickHouse still stopped on its old image."""
+    host = Host(tmp_path, slow_start=3)
+    r = host.run('clickhouse_plan\nclickhouse_pull\n'
+                 'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+                 'start_stack() {\n'
+                 '  id=$(dc ps -q clickhouse)\n'
+                 '  echo "STACK_STARTED on $(docker exec "$id" clickhouse-client'
+                 ' --query "SELECT version()")"\n'
+                 '  [ -e "$INSTALL_DIR/.clickhouse-data-version" ] && echo RECORD_LEFT\n'
+                 '  return 0\n'
+                 '}\n'
+                 'print_summary() { :; }\n'
+                 'start_or_prepare\n')
+    assert r.returncode == 0, r.stderr
+    assert "STACK_STARTED on 26.8." in r.stdout
+    assert "RECORD_LEFT" not in r.stdout
+
+
+def test_moving_upgrade_does_not_start_the_stack_when_clickhouse_never_answers(tmp_path):
+    host = Host(tmp_path, slow_start=10_000)
+    r = host.run('CH_WAIT_TRIES=5\nclickhouse_plan\nclickhouse_pull\n'
+                 'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+                 'start_stack() { echo STACK_STARTED; }\nprint_summary() { :; }\n'
+                 'start_or_prepare\n')
+    assert r.returncode != 0
+    assert "does not answer" in r.stderr
+    assert "STACK_STARTED" not in r.stdout
+    assert (host.install / ".clickhouse-data-version").read_text() == "26.3\n"

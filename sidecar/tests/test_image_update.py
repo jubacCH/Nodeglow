@@ -658,6 +658,8 @@ def test_clickhouse_versions_from_image_tags():
     assert iu.clickhouse_image_version(f"{CH}:24.8") == (24, 8)
     assert iu.clickhouse_image_version(f"{CH}:latest") is None
     assert iu.clickhouse_image_at(CH_NEW, (25, 3)) == f"{CH}:25.3-alpine"
+    assert iu.clickhouse_image_at(f"{CH}:26.8.3.1-alpine", (25, 3)) == f"{CH}:25.3-alpine"
+    assert iu.clickhouse_image_at(f"{CH}:26.8.3.1", (25, 3)) == f"{CH}:25.3"
     assert iu.clickhouse_lts_between((24, 8), (26, 8)) == [(25, 3), (25, 8), (26, 3)]
     assert iu.clickhouse_lts_between((26, 3), (26, 8)) == []
 
@@ -878,6 +880,34 @@ def test_catch_up_never_pins_below_a_clickhouse_that_compose_started_meanwhile(t
     assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
     assert docker.ch_running == CH_NEW
     assert step_starts(docker) == []
+
+
+def test_catch_up_never_pins_below_a_clickhouse_that_replaced_it_when_its_own_up_failed(tmp_path):
+    """The catch-up's `compose up` conflicts with a parallel one, which wins.
+
+    The container that now exists runs 26.8 but is still loading its tables
+    and does not answer yet. It is not the catch-up's own, so its image counts:
+    pinning 26.3 would start 26.3 on data 26.8 may have opened.
+    """
+    docker, ctx = updated_by_old_updater(tmp_path, ch_fail={CH_NEW})
+    plain = docker._clickhouse
+    ups = []
+
+    def conflicting(argv):
+        if "compose" in argv and "up" in argv and argv[-1] == "clickhouse" and not ups:
+            ups.append(argv)
+            docker.ch_id, docker.ch_running, docker.ch_stopped = "ch2", CH_NEW, False
+            return CmdResult(1, "", "Conflict. The container name is already in use")
+        return plain(argv)
+
+    docker._clickhouse = conflicting
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert "docker compose up clickhouse failed" in state.error
+    assert f"docker-compose.yml stays at {CH_NEW}" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert docker.ch_running == CH_NEW
 
 
 def test_catch_up_does_not_pin_down_when_the_containers_cannot_be_listed(tmp_path):

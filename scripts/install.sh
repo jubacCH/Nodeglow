@@ -231,10 +231,17 @@ ch_code() {
 }
 
 ch_image_at() {
-    # ch_image_at IMAGE 25.3 → the same reference at another version, suffix kept
+    # ch_image_at IMAGE 25.3 → the same reference at another version, suffix
+    # kept; a patch part (26.8.3.1-alpine) belongs to that release only.
     repo=${1%:*}
     tag=${1##*:}
     rest=${tag#"$(ch_version "$1")"}
+    while :; do
+        case "$rest" in
+            .[0-9]*) rest=${rest#.}; rest=${rest#"${rest%%[!0-9]*}"} ;;
+            *) break ;;
+        esac
+    done
     printf '%s:%s%s\n' "$repo" "$2" "$rest"
 }
 
@@ -865,20 +872,25 @@ start_or_prepare() {
     if [ "$UPGRADE" = 1 ]; then
         clickhouse_walk
     fi
-    if [ "$NO_START" = 1 ]; then
-        if [ "$CH_MOVE" = 1 ]; then
-            dc up -d --no-deps clickhouse >/dev/null \
-                || die "could not start ClickHouse $CH_TO on the data; run: cd $INSTALL_DIR && docker compose up -d clickhouse"
-            clickhouse_done \
-                || die "ClickHouse $CH_TO was started on the data but does not answer; check: cd $INSTALL_DIR && docker compose logs clickhouse"
+    # ClickHouse alone first, until it answers on the new version: the full
+    # `up` also starts the new updater, whose start-up check must find
+    # ClickHouse on CH_TO, not still stopped on its old image.
+    if [ "$CH_MOVE" = 1 ]; then
+        dc up -d --no-deps clickhouse >/dev/null \
+            || die "could not start ClickHouse $CH_TO on the data; check: cd $INSTALL_DIR && docker compose logs clickhouse, then run: docker compose up -d"
+        clickhouse_done \
+            || die "ClickHouse $CH_TO was started on the data but does not answer; nothing else was started. Check: cd $INSTALL_DIR && docker compose logs clickhouse, then run: docker compose up -d"
+        if [ "$NO_START" = 1 ]; then
             ok "ClickHouse moved to $CH_TO and running; nothing else was started"
+        else
+            ok "ClickHouse moved to $CH_TO"
         fi
+    fi
+    if [ "$NO_START" = 1 ]; then
         ok "prepared; start with: cd $INSTALL_DIR && docker compose up -d"
         return 0
     fi
     start_stack
-    clickhouse_done \
-        || warn "ClickHouse $CH_TO does not answer — check: docker compose -f $INSTALL_DIR/docker-compose.yml logs clickhouse"
     print_summary
 }
 

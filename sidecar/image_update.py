@@ -633,11 +633,16 @@ def clickhouse_image_version(image: str):
 
 
 def clickhouse_image_at(image: str, version) -> str:
-    """The same image reference at another version: suffix (``-alpine``) kept."""
+    """The same image reference at another version: suffix (``-alpine``) kept.
+
+    A patch part of the tag (``26.8.3.1-alpine``) belongs to that release
+    only and is dropped: ``25.3-alpine``.
+    """
     m = _CH_TAG_RE.match(image)
     if not m:
         raise ValueError(f"not a versioned ClickHouse image: {image}")
-    return f"{m['repo']}:{version[0]}.{version[1]}{m['rest']}"
+    rest = re.sub(r"^(?:\.\d+)+", "", m["rest"])
+    return f"{m['repo']}:{version[0]}.{version[1]}{rest}"
 
 
 def clickhouse_lts_between(current, target) -> list:
@@ -980,11 +985,13 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
             _start_clickhouse_once(ctx, container, image, version)
             last_good = image
             _write_clickhouse_marker(ctx, version)
-        own_up = True
         up = _compose(ctx, "up", "-d", "--no-deps", CLICKHOUSE_SERVICE, timeout=RESTART_TIMEOUT)
         if up.returncode != 0:
+            # Maybe a parallel `docker compose up` got there first: the
+            # container that exists now need not be this run's.
             raise StepError(f"docker compose up clickhouse failed: "
                             f"{(up.stderr or '')[-MAX_ERROR_CHARS:]}")
+        own_up = True
         wait_healthy(ctx, services=[CLICKHOUSE_SERVICE])
     except StepError as failure:
         raise StepError(f"{failure}. {_recover_clickhouse(ctx, compose_image, last_good, container, own_up)}") from failure
