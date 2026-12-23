@@ -589,6 +589,15 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   as "last seen" for addresses never seen.
 
 ### Security
+- Updater image: docker CLI 29.10.2, Compose v5.8.1, buildx v0.39.1 and
+  cosign v3.1.7 replace older builds that carried 41 fixable high advisories
+  in the Go standard library (crypto/x509, crypto/tls, net/http) and in Go
+  modules (containerd, klauspost/compress, golang.org/x/net). pip, which the
+  updater never used, is removed together with the old setuptools it vendored
+  (1 high advisory). Compose and buildx are still built with Go 1.27.4 and
+  cosign with Go 1.27.3 upstream, so 19 high advisories in the Go standard
+  library, golang.org/x/net and moby/go-archive remain until their next
+  releases (none critical).
 - Frontend image: the runtime stage now applies Alpine package updates
   (busybox 1.38.0-r13) and no longer ships npm, npx, corepack or yarn, which
   carried one critical and many high advisories in their own dependencies
