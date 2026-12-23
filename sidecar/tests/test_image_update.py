@@ -40,8 +40,13 @@ def write_env(repo, version="1.0.0", extra=""):
         fh.write(f"POSTGRES_PASSWORD=x\nNODEGLOW_VERSION={version}\n{extra}")
 
 
-def compose_config(version, data="/opt/nodeglow/data"):
+CH_OLD = "clickhouse/clickhouse-server:24.8-alpine"
+CH_NEW = "clickhouse/clickhouse-server:26.8-alpine"
+
+
+def compose_config(version, data="/opt/nodeglow/data", clickhouse=CH_OLD):
     return json.dumps({"services": {
+        "clickhouse": {"image": clickhouse},
         "nodeglow": {"image": f"{REG}/nodeglow-backend:{version}",
                      "volumes": [{"type": "bind", "source": data, "target": "/data"}]},
         "frontend": {"image": f"{REG}/nodeglow-frontend:{version}"},
@@ -71,8 +76,18 @@ class Docker:
 
     def __init__(self, target="1.1.0", cosign_rc=0, pull_digest_override=None,
                  running_data="/opt/nodeglow/data", deploy_files=None, migrate_rc=0,
-                 health=None):
+                 health=None, ch_running=None, ch_target=CH_OLD, ch_fail=(),
+                 ch_pull_fail=()):
         self.calls = []
+        # ClickHouse: the image the container runs (None: no container), the
+        # image the new compose file names, versions that fail to start on the
+        # data and images that cannot be pulled.
+        self.ch_running = ch_running
+        self.ch_target = ch_target
+        self.ch_fail = set(ch_fail)
+        self.ch_pull_fail = set(ch_pull_fail)
+        self.ch_steps = {}  # throwaway step container name -> image
+        self.ch_stopped = False
         # Health a container reports, by the version it was started at.
         self.health = health or {}
         self.running_version = "1.0.0"
@@ -89,14 +104,60 @@ class Docker:
                 return a.split("=", 1)[1]
         return "1.0.0"
 
+    def _clickhouse(self, argv):
+        """Answers for the ClickHouse commands; None when argv is not one."""
+        if "compose" in argv and argv[-4:] == ["ps", "-a", "-q", "clickhouse"]:
+            return CmdResult(0, "ch1\n" if self.ch_running else "", "")
+        if "compose" in argv and argv[-2:] == ["-q", "clickhouse"]:
+            return CmdResult(0, "ch1\n" if self.ch_running else "", "")
+        if "compose" in argv and "up" in argv and argv[-1] == "clickhouse":
+            self.ch_running = self.ch_target if not self.reverted() else self.compose_ch_image()
+            self.ch_stopped = False
+            return CmdResult(0, "", "")
+        if argv[:2] == ["docker", "pull"]:
+            if argv[2] in self.ch_pull_fail:
+                return CmdResult(1, "", "connection refused")
+            return CmdResult(0, "", "")
+        if argv[:2] == ["docker", "stop"]:
+            if argv[-1] == "ch1":
+                self.ch_stopped = True
+            return CmdResult(0, "", "")
+        if argv[:2] == ["docker", "run"] and "--volumes-from" in argv:
+            self.ch_steps[argv[argv.index("--name") + 1]] = argv[-1]
+            return CmdResult(0, "step1", "")
+        if argv[:2] == ["docker", "exec"] and "clickhouse-client" in argv:
+            name = argv[2]
+            image = self.ch_running if name == "ch1" and not self.ch_stopped else self.ch_steps.get(name)
+            if not image or image in self.ch_fail:
+                return CmdResult(1, "", "Connection refused")
+            tag = image.rsplit(":", 1)[1].split("-")[0]
+            return CmdResult(0, f"{tag}.2.1\n", "")
+        if argv[:4] == ["docker", "inspect", "-f", "{{.Config.Image}}"]:
+            return CmdResult(0, self.ch_running or "", "")
+        if argv[:4] == ["docker", "inspect", "-f", "{{.State.Status}}"]:
+            image = self.ch_steps.get(argv[-1])
+            return CmdResult(0, "exited" if image in self.ch_fail else "running", "")
+        if argv[:2] == ["docker", "logs"]:
+            return CmdResult(0, "", "Code: 999. DB::Exception: cannot load metadata")
+        return None
+
+    # Set by the tests that look at the compose file: which ClickHouse image a
+    # compose up of the *restored* (previous) compose file starts.
+    reverted = staticmethod(lambda: False)
+    compose_ch_image = staticmethod(lambda: CH_OLD)
+
     def __call__(self, argv, timeout=60, cwd=None):
         self.calls.append(argv)
+        ch = self._clickhouse(argv)
+        if ch is not None:
+            return ch
         if "compose" in argv and "up" in argv:
             self.running_version = self._version_from(argv)
         if argv[:3] == ["docker", "inspect", "--format"] and ".State.Health" in argv[3]:
             return CmdResult(0, self.health.get(self.running_version, "healthy"), "")
         if "config" in argv and "json" in argv:
-            return CmdResult(0, compose_config(self._version_from(argv)), "")
+            return CmdResult(0, compose_config(self._version_from(argv),
+                                               clickhouse=self.ch_target), "")
         if argv[:3] == ["docker", "inspect", "-f"] and argv[3] == "{{.State.Running}}":
             return CmdResult(0, "true", "")
         if argv[:3] == ["docker", "inspect", "-f"] and argv[3] == "{{json .Mounts}}":

@@ -182,7 +182,7 @@ jobs:
             -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
             -v "$PWD/clickhouse/config.xml:/etc/clickhouse-server/config.d/nodeglow.xml:ro" \
             -v "$PWD/clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro" \
-            clickhouse/clickhouse-server:24.8
+            clickhouse/clickhouse-server:26.8-alpine
 
       - uses: actions/setup-python@v7
         with:

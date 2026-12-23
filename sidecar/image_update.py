@@ -24,6 +24,11 @@ Steps:
                files kept as ``*.bak-<run id>``; /data mount re-checked
 ``migrate``    shared with git mode, run from the new backend image; on failure
                the files of ``install`` are restored
+``clickhouse`` when the release moves ClickHouse to a newer version, start
+               every LTS in between once (24.8 -> 25.3 -> 25.8 -> ...), then
+               the new one; refuse a downgrade. On failure the files of
+               ``install`` are restored and ClickHouse is started on the
+               newest version that already opened the data
 ``restart``    shared with git mode
 ``health``     wait until the new version runs and reports healthy; otherwise
                the files of ``install`` are restored and the previous version
@@ -49,8 +54,10 @@ import urllib.request
 
 from orchestrator import (
     DOCKER_SOCKET,
+    HEALTH_POLL,
     MAX_ERROR_CHARS,
     MIN_FREE_BYTES,
+    RESTART_TIMEOUT,
     Ctx,
     StepError,
     _compose,
@@ -62,7 +69,7 @@ from orchestrator import (
 )
 
 IMAGE_STEP_NAMES = ["preflight", "resolve", "verify", "backup", "pull", "stage",
-                    "install", "migrate", "restart", "health", "handoff"]
+                    "install", "migrate", "clickhouse", "restart", "health", "handoff"]
 
 # Release-owned files of an installation directory. The release workflow bakes
 # them into the updater image at DEPLOY_DIR_IN_IMAGE (sidecar/Dockerfile).
@@ -85,6 +92,14 @@ SIGNED_SERVICES = ["nodeglow", "frontend", "updater"]
 PULL_SERVICES = ["nodeglow", "frontend", "updater"]
 VERIFY_TIMEOUT = 180
 PULL_TIMEOUT = 1800
+
+# ClickHouse supports upgrades from one LTS release to the next; a data
+# directory last opened by 24.8 must be opened by 25.3, 25.8 and 26.3 before
+# 26.8 starts on it. Releases are YY.3 and YY.8 (see ClickHouse's changelog).
+CLICKHOUSE_SERVICE = "clickhouse"
+CLICKHOUSE_STEP_TIMEOUT = 900
+_CH_TAG_RE = re.compile(r"^(?P<repo>[^@]+):(?P<major>\d+)\.(?P<minor>\d+)(?P<rest>[^:/]*)$")
+_CH_VERSION_RE = re.compile(r"^\s*(\d+)\.(\d+)(?:\.\d+)*\s*$")
 
 _SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
 _DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
@@ -542,6 +557,11 @@ def step_image_health(ctx: Ctx) -> str:
                             "restore the pre-update database dump (docs/OPERATIONS.md)") from failure
         ctx.log(f"{target} did not come up ({failure}); rolling back to {previous}")
         revert_install(ctx)
+        upgraded = ctx.plan.get("clickhouse")
+        if upgraded:
+            # ClickHouse keeps running on the new version (restart touches only
+            # the Nodeglow containers); the restored compose file must say so.
+            _keep_clickhouse_on(ctx, upgraded["from"], upgraded["to"])
         # The shell environment overrides .env in compose: without this the
         # restored .env would still be started at the new version.
         ctx.compose_env[VERSION_KEY] = previous
@@ -593,6 +613,212 @@ def step_handoff(ctx: Ctx) -> str:
     return "updater will be recreated on the new version in a few seconds"
 
 
+# ── ClickHouse version steps ─────────────────────────────────────────────────
+
+
+def clickhouse_image_version(image: str):
+    """``(major, minor)`` of a ClickHouse image tag such as ``...:26.8-alpine``."""
+    m = _CH_TAG_RE.match(image or "")
+    return (int(m["major"]), int(m["minor"])) if m else None
+
+
+def clickhouse_image_at(image: str, version) -> str:
+    """The same image reference at another version: suffix (``-alpine``) kept."""
+    m = _CH_TAG_RE.match(image)
+    if not m:
+        raise ValueError(f"not a versioned ClickHouse image: {image}")
+    return f"{m['repo']}:{version[0]}.{version[1]}{m['rest']}"
+
+
+def clickhouse_lts_between(current, target) -> list:
+    """LTS releases strictly between ``current`` and ``target``, oldest first."""
+    steps = []
+    for year in range(current[0], target[0] + 1):
+        for minor in (3, 8):
+            if current < (year, minor) < target:
+                steps.append((year, minor))
+    return steps
+
+
+def _fmt(version) -> str:
+    return f"{version[0]}.{version[1]}"
+
+
+def _clickhouse_container(ctx: Ctx) -> str:
+    ps = _compose(ctx, "ps", "-a", "-q", CLICKHOUSE_SERVICE, timeout=60)
+    ids = (ps.stdout or "").split() if ps.returncode == 0 else []
+    return ids[0] if ids else ""
+
+
+def _clickhouse_target_image(ctx: Ctx) -> str:
+    cfg = _compose(ctx, "config", "--format", "json", timeout=60)
+    try:
+        services = json.loads(cfg.stdout).get("services", {}) if cfg.returncode == 0 else None
+    except ValueError:
+        services = None
+    if services is None:
+        raise StepError(f"docker compose config failed: {(cfg.stderr or '')[-MAX_ERROR_CHARS:]}")
+    return (services.get(CLICKHOUSE_SERVICE) or {}).get("image", "")
+
+
+def _clickhouse_server_version(ctx: Ctx, container: str):
+    """Version of the server that runs in ``container``; None if it does not answer."""
+    out = ctx.run_cmd(["docker", "exec", container, "clickhouse-client", "--query",
+                       "SELECT version()"], timeout=30)
+    m = _CH_VERSION_RE.match(out.stdout or "") if out.returncode == 0 else None
+    return (int(m[1]), int(m[2])) if m else None
+
+
+def _container_image(ctx: Ctx, container: str) -> str:
+    out = ctx.run_cmd(["docker", "inspect", "-f", "{{.Config.Image}}", container], timeout=15)
+    return (out.stdout or "").strip() if out.returncode == 0 else ""
+
+
+def _start_clickhouse_once(ctx: Ctx, container: str, image: str, version) -> None:
+    """Start ``image`` on the data of ``container`` (stopped) until it answers.
+
+    ``--volumes-from`` gives the throwaway server exactly the data volume and
+    configuration of the real one. A server that opens the data converts what
+    its successor needs; that is all one step is for.
+    """
+    name = f"{ctx.compose_project}-clickhouse-step-{_fmt(version)}"
+    ctx.run_cmd(["docker", "rm", "-f", name], timeout=30)
+    run = ctx.run_cmd(["docker", "run", "-d", "--name", name, "--volumes-from", container,
+                       image], timeout=120)
+    if run.returncode != 0:
+        raise StepError(f"could not start ClickHouse {_fmt(version)}: "
+                        f"{(run.stderr or '')[-MAX_ERROR_CHARS:]}")
+    try:
+        waited = 0
+        while True:
+            if _clickhouse_server_version(ctx, name) == version:
+                break
+            state = ctx.run_cmd(["docker", "inspect", "-f", "{{.State.Status}}", name], timeout=15)
+            status = (state.stdout or "").strip()
+            if status in ("exited", "dead") or waited >= CLICKHOUSE_STEP_TIMEOUT:
+                logs = ctx.run_cmd(["docker", "logs", "--tail", "15", name], timeout=30)
+                tail = (logs.stderr or logs.stdout or "").strip()[-MAX_ERROR_CHARS:]
+                raise StepError(f"ClickHouse {_fmt(version)} did not come up on the data "
+                                f"({status or 'unknown'} after {waited}s)"
+                                + (f" — last log lines: {tail}" if tail else ""))
+            ctx.sleep(HEALTH_POLL)
+            waited += HEALTH_POLL
+        stop = ctx.run_cmd(["docker", "stop", "-t", "120", name], timeout=180)
+        if stop.returncode != 0:
+            raise StepError(f"could not stop ClickHouse {_fmt(version)}: "
+                            f"{(stop.stderr or '')[-MAX_ERROR_CHARS:]}")
+    finally:
+        ctx.run_cmd(["docker", "rm", "-f", name], timeout=30)
+
+
+def pin_clickhouse_image(path: str, old: str, new: str) -> bool:
+    """Point the ``image:`` line ``old`` of a compose file at ``new``.
+
+    Needed after a ClickHouse upgrade whenever an older compose file comes
+    back (a rollback): its ClickHouse version can no longer open the data.
+    """
+    pattern = re.compile(r"^(\s*image:\s*)([\"']?)" + re.escape(old) + r"\2(\s*(?:#.*)?)$",
+                         re.MULTILINE)
+    with open(path) as fh:
+        text = fh.read()
+    text, count = pattern.subn(lambda m: f"{m[1]}{m[2]}{new}{m[2]}{m[3]}", text)
+    if count != 1:
+        return False
+    with open(path, "w") as fh:
+        fh.write(text)
+    return True
+
+
+def _keep_clickhouse_on(ctx: Ctx, old_image: str, image: str) -> str:
+    """After the previous compose file came back: keep ClickHouse on ``image``."""
+    if image == old_image:
+        return ""
+    if pin_clickhouse_image(ctx.compose_file, old_image, image):
+        return f" The compose file now pins {image}: the data can no longer go back to {old_image}."
+    ctx.log(f"could not pin {image} in {ctx.compose_file}")
+    return (f" WARNING: set the clickhouse image in docker-compose.yml to {image} by hand; "
+            f"{old_image} can no longer open the data.")
+
+
+def _recover_clickhouse(ctx: Ctx, old_image: str, last_good: str) -> str:
+    """Release files back, ClickHouse running again on the newest image that opened the data."""
+    revert_install(ctx)
+    previous = ctx.plan.get("previous")
+    if previous:
+        ctx.compose_env[VERSION_KEY] = previous
+    note = _keep_clickhouse_on(ctx, old_image, last_good)
+    up = _compose(ctx, "up", "-d", "--no-deps", CLICKHOUSE_SERVICE, timeout=RESTART_TIMEOUT)
+    try:
+        if up.returncode != 0:
+            raise StepError((up.stderr or "")[-MAX_ERROR_CHARS:])
+        wait_healthy(ctx, services=[CLICKHOUSE_SERVICE])
+    except StepError as exc:
+        return (f"ClickHouse did not come back on {last_good} either: {exc}. Start it by hand "
+                f"(`docker compose up -d clickhouse`).{note}")
+    return f"ClickHouse runs again on {last_good}; the previous release files are back.{note}"
+
+
+def step_clickhouse(ctx: Ctx) -> str:
+    """Move ClickHouse to the version of the new compose file, one LTS at a time.
+
+    ``restart`` recreates only the Nodeglow containers, so without this step a
+    new ClickHouse version would start at some later ``docker compose up`` —
+    a jump over several releases that ClickHouse does not support, or a
+    downgrade it cannot do at all. Images are pulled before anything stops.
+    """
+    container = _clickhouse_container(ctx)
+    if not container:
+        return "no ClickHouse container yet; it starts on the new version"
+    target_image = _clickhouse_target_image(ctx)
+    target = clickhouse_image_version(target_image)
+    old_image = _container_image(ctx, container)
+    current = _clickhouse_server_version(ctx, container) or clickhouse_image_version(old_image)
+    if target is None or current is None or not old_image:
+        revert_install(ctx)
+        raise StepError(f"cannot tell the ClickHouse versions (running {old_image or 'unknown'}, "
+                        f"new {target_image or 'unknown'}); nothing was changed")
+    if target < current:
+        revert_install(ctx)
+        raise StepError(f"the new release runs ClickHouse {_fmt(target)}, but the data was "
+                        f"last opened by {_fmt(current)}. ClickHouse cannot go back to an older "
+                        "version; refusing the update, nothing was changed")
+    if target == current:
+        return f"ClickHouse {_fmt(current)} unchanged"
+
+    steps = clickhouse_lts_between(current, target)
+    images = [clickhouse_image_at(target_image, v) for v in steps]
+    for image in [*images, target_image]:
+        pulled = ctx.run_cmd(["docker", "pull", image], timeout=PULL_TIMEOUT)
+        if pulled.returncode != 0:
+            revert_install(ctx)
+            raise StepError(f"could not pull {image}, needed to move ClickHouse from "
+                            f"{_fmt(current)} to {_fmt(target)} one LTS at a time: "
+                            f"{(pulled.stderr or '')[-MAX_ERROR_CHARS:]} — nothing was changed. "
+                            f"Offline: `docker load` the images "
+                            f"{', '.join([*images, target_image])} and retry")
+    stop = ctx.run_cmd(["docker", "stop", "-t", "120", container], timeout=180)
+    if stop.returncode != 0:
+        revert_install(ctx)
+        raise StepError(f"could not stop ClickHouse: {(stop.stderr or '')[-MAX_ERROR_CHARS:]}")
+
+    last_good = old_image
+    try:
+        for version, image in zip(steps, images):
+            ctx.log(f"ClickHouse: starting {image} once on the data")
+            _start_clickhouse_once(ctx, container, image, version)
+            last_good = image
+        up = _compose(ctx, "up", "-d", "--no-deps", CLICKHOUSE_SERVICE, timeout=RESTART_TIMEOUT)
+        if up.returncode != 0:
+            raise StepError(f"docker compose up clickhouse failed: "
+                            f"{(up.stderr or '')[-MAX_ERROR_CHARS:]}")
+        wait_healthy(ctx, services=[CLICKHOUSE_SERVICE])
+    except StepError as failure:
+        raise StepError(f"{failure}. {_recover_clickhouse(ctx, old_image, last_good)}") from failure
+    ctx.plan["clickhouse"] = {"from": old_image, "to": target_image}
+    path = " → ".join(_fmt(v) for v in [current, *steps, target])
+    return f"ClickHouse {path}"
+
+
 def image_steps(fetch_json=http_get_json, cfg_fn=settings, which=shutil.which):
     return [
         ("preflight", step_image_preflight),
@@ -603,6 +829,7 @@ def image_steps(fetch_json=http_get_json, cfg_fn=settings, which=shutil.which):
         ("stage", step_stage),
         ("install", step_install),
         ("migrate", step_image_migrate),
+        ("clickhouse", step_clickhouse),
         ("restart", step_restart),
         ("health", step_image_health),
         ("handoff", step_handoff),
