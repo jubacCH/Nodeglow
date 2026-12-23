@@ -381,3 +381,54 @@ def test_version_and_check_in_image_mode(monkeypatch, tmp_path):
     assert check["mode"] == "image"
     assert check["update_available"] is False
     assert check["current_version"] == "1.2.3"
+
+
+# ── ClickHouse catch-up at start ─────────────────────────────────────────────
+
+def test_clickhouse_catch_up_starts_a_run_when_clickhouse_lags(monkeypatch, tmp_path):
+    server = load_server(monkeypatch, tmp_path)
+    monkeypatch.setenv("NODEGLOW_UPDATE_MODE", "image")
+    ran = threading.Event()
+
+    def runner(ctx):
+        ran.set()
+        return None
+
+    code, payload = server.clickhouse_catch_up(behind=lambda ctx: True, runner=runner)
+
+    assert code == 202 and payload["ok"]
+    assert ran.wait(timeout=5)
+
+
+def test_clickhouse_catch_up_does_nothing_when_up_to_date_or_git_mode(monkeypatch, tmp_path):
+    server = load_server(monkeypatch, tmp_path)
+
+    def runner(ctx):
+        raise AssertionError("no run expected")
+
+    monkeypatch.setenv("NODEGLOW_UPDATE_MODE", "git")
+    assert server.clickhouse_catch_up(behind=lambda ctx: True, runner=runner) is None
+    monkeypatch.setenv("NODEGLOW_UPDATE_MODE", "image")
+    assert server.clickhouse_catch_up(behind=lambda ctx: False, runner=runner) is None
+
+    def broken(ctx):
+        raise RuntimeError("docker socket missing")
+
+    assert server.clickhouse_catch_up(behind=broken, runner=runner) is None
+    # nothing overwrote the state of the last update
+    assert server.current_status()["status"] == "idle"
+
+
+def test_clickhouse_catch_up_uses_the_catch_up_steps(monkeypatch, tmp_path):
+    server = load_server(monkeypatch, tmp_path)
+    monkeypatch.setenv("NODEGLOW_UPDATE_MODE", "image")
+    seen = {}
+    monkeypatch.setattr(server, "run_update",
+                        lambda ctx, steps=None: seen.update(steps=steps))
+    code, _ = server.clickhouse_catch_up(behind=lambda ctx: True)
+    assert code == 202
+    for _ in range(50):
+        if "steps" in seen:
+            break
+        time.sleep(0.05)
+    assert [name for name, _ in seen["steps"]] == ["clickhouse"]

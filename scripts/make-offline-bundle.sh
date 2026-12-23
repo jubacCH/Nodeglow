@@ -127,25 +127,25 @@ images=$(cd "$stage" && NODEGLOW_VERSION="$VERSION" NODEGLOW_REGISTRY="$REGISTRY
 # An air-gapped installation on an older ClickHouse cannot pull the LTS
 # releases its data has to pass through (install.sh starts each once), so the
 # bundle carries every LTS from the oldest one a release shipped (24.8) up to
-# the compose file's version.
+# the compose file's version. The version arithmetic is install.sh's own.
 CLICKHOUSE_OLDEST_LTS=24.8
-ch_image=$(printf '%s\n' "$images" | grep '/clickhouse-server:' | head -n1)
-ch_tag=${ch_image##*:}
-ch_ver=${ch_tag%%-*}
-ch_rest=${ch_tag#"$ch_ver"}
-ch_from=$(( ${CLICKHOUSE_OLDEST_LTS%%.*} * 100 + ${CLICKHOUSE_OLDEST_LTS#*.} ))
-ch_to=$(( ${ch_ver%%.*} * 100 + ${ch_ver#*.} ))
-year=${CLICKHOUSE_OLDEST_LTS%%.*}
-while [ "$year" -le "${ch_ver%%.*}" ]; do
-    for minor in 3 8; do
-        code=$((year * 100 + minor))
-        if [ "$code" -gt "$ch_from" ] && [ "$code" -lt "$ch_to" ]; then
-            images="$images
-${ch_image%:*}:$year.$minor$ch_rest"
-        fi
+installer_fn() {
+    # installer_fn FUNCTION ARGS...: run a function of install.sh in a subshell
+    # shellcheck source=/dev/null
+    ( export NODEGLOW_INSTALL_SOURCED=1; . "$SCRIPT_DIR/install.sh"; "$@" )
+}
+clickhouse_bundle_images() {
+    # clickhouse_bundle_images IMAGE → the LTS images between 24.8 and IMAGE
+    ch_ver=$(installer_fn ch_version "$1")
+    [ -n "$ch_ver" ] || die "cannot tell the ClickHouse version of $1"
+    for v in $(installer_fn ch_lts_between "$CLICKHOUSE_OLDEST_LTS" "$ch_ver"); do
+        installer_fn ch_image_at "$1" "$v"
     done
-    year=$((year + 1))
-done
+}
+ch_image=$(printf '%s\n' "$images" | grep '/clickhouse-server:' | head -n1)
+[ -n "$ch_image" ] || die "the compose file names no ClickHouse image"
+images="$images
+$(clickhouse_bundle_images "$ch_image")"
 
 info "Pulling images for $PLATFORM"
 for image in $images; do

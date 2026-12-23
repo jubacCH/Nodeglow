@@ -311,7 +311,10 @@ clickhouse_start_once() {
 }
 
 pin_clickhouse() {
-    # pin_clickhouse IMAGE: point the compose file's ClickHouse image at IMAGE
+    # pin_clickhouse IMAGE: point the compose file's ClickHouse image at IMAGE;
+    # fails if the file does not name CH_TO_IMAGE on an image: line.
+    grep -q "^[[:space:]]*image:[[:space:]]*[\"']\{0,1\}$CH_TO_IMAGE" "$INSTALL_DIR/docker-compose.yml" \
+        || return 1
     sed "s|^\([[:space:]]*image:[[:space:]]*[\"']\{0,1\}\)$CH_TO_IMAGE|\1$1|" \
         "$INSTALL_DIR/docker-compose.yml" > "$WORK_DIR/compose.pinned" \
         && cat "$WORK_DIR/compose.pinned" > "$INSTALL_DIR/docker-compose.yml"
@@ -327,13 +330,13 @@ clickhouse_walk() {
         v=$(ch_version "$image")
         info "ClickHouse: starting $v once on the data"
         if ! clickhouse_start_once "$image" "$v"; then
-            if [ "$last" != "$CH_FROM_IMAGE" ]; then
-                pin_clickhouse "$last"
-                dc up -d --no-deps clickhouse >/dev/null 2>&1 || true
-                die "ClickHouse $v did not come up on the data (logs above). The data was last opened by $last; docker-compose.yml now pins it and ClickHouse runs on it. Report the logs, then run install.sh again"
-            fi
-            docker start "$CH_CONTAINER" >/dev/null 2>&1 || true
-            die "ClickHouse $v did not come up on the data (logs above); ClickHouse runs $CH_FROM again. Report the logs, then run install.sh again"
+            # The compose file in place names CH_TO: pin it to the newest
+            # version that opened the data, so no `docker compose up -d`
+            # can make the jump.
+            pin_clickhouse "$last" \
+                || warn "set the clickhouse image in $INSTALL_DIR/docker-compose.yml to $last by hand"
+            dc up -d --no-deps clickhouse >/dev/null 2>&1 || true
+            die "ClickHouse $v did not come up on the data (logs above). The data was last opened by $last; docker-compose.yml now pins it and ClickHouse runs on it. Report the logs, then run install.sh again"
         fi
         last=$image
         ok "ClickHouse $v opened the data"
@@ -750,12 +753,24 @@ main() {
     write_env
     dc config --quiet || die "the compose file does not render with $INSTALL_DIR/.env"
     load_or_pull_images
-    if [ "$NO_START" = 1 ]; then
-        ok "prepared; start with: cd $INSTALL_DIR && docker compose up -d"
-        return 0
-    fi
+    start_or_prepare
+}
+
+start_or_prepare() {
+    # Also with --no-start: the compose file in place names the new
+    # ClickHouse, and the `docker compose up -d` printed below must not start
+    # it on data an LTS release in between has not opened yet.
     if [ "$UPGRADE" = 1 ]; then
         clickhouse_walk
+    fi
+    if [ "$NO_START" = 1 ]; then
+        if [ -n "$CH_STEPS" ]; then
+            dc up -d --no-deps clickhouse >/dev/null \
+                || die "could not start ClickHouse $CH_TO on the data; run: cd $INSTALL_DIR && docker compose up -d clickhouse"
+            ok "ClickHouse moved to $CH_TO and running; nothing else was started"
+        fi
+        ok "prepared; start with: cd $INSTALL_DIR && docker compose up -d"
+        return 0
     fi
     start_stack
     print_summary

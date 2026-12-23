@@ -483,7 +483,10 @@ def _install_targets(ctx: Ctx):
 
 def revert_install(ctx: Ctx) -> None:
     """Put back the files :func:`step_install` replaced (never the database)."""
-    for src, dst in ctx.plan.get("replaced", []):
+    replaced = ctx.plan.get("replaced") or []
+    if not replaced:
+        return
+    for src, dst in replaced:
         try:
             if src is None:
                 os.remove(dst)
@@ -558,15 +561,14 @@ def step_image_health(ctx: Ctx) -> str:
         ctx.log(f"{target} did not come up ({failure}); rolling back to {previous}")
         revert_install(ctx)
         upgraded = ctx.plan.get("clickhouse")
-        if upgraded:
-            # ClickHouse keeps running on the new version (restart touches only
-            # the Nodeglow containers); the restored compose file must say so.
-            _keep_clickhouse_on(ctx, upgraded["from"], upgraded["to"])
+        # ClickHouse keeps running on the new version (restart touches only
+        # the Nodeglow containers); the restored compose file must say so.
+        note = _keep_clickhouse_on(ctx, upgraded["from"], upgraded["to"]) if upgraded else ""
         # The shell environment overrides .env in compose: without this the
         # restored .env would still be started at the new version.
         ctx.compose_env[VERSION_KEY] = previous
         back = step_restart_previous(ctx)
-        raise StepError(f"{target} did not come up: {failure}. {back}") from failure
+        raise StepError(f"{target} did not come up: {failure}. {back}.{note}") from failure
 
 
 def step_restart_previous(ctx: Ctx) -> str:
@@ -734,19 +736,24 @@ def _keep_clickhouse_on(ctx: Ctx, old_image: str, image: str) -> str:
     if image == old_image:
         return ""
     if pin_clickhouse_image(ctx.compose_file, old_image, image):
-        return f" The compose file now pins {image}: the data can no longer go back to {old_image}."
+        return f" docker-compose.yml now pins {image}, the newest version that opened the data."
     ctx.log(f"could not pin {image} in {ctx.compose_file}")
     return (f" WARNING: set the clickhouse image in docker-compose.yml to {image} by hand; "
-            f"{old_image} can no longer open the data.")
+            f"{old_image} must not start on the data.")
 
 
-def _recover_clickhouse(ctx: Ctx, old_image: str, last_good: str) -> str:
-    """Release files back, ClickHouse running again on the newest image that opened the data."""
+def _recover_clickhouse(ctx: Ctx, compose_image: str, last_good: str) -> str:
+    """Release files back, ClickHouse running again on the newest image that opened the data.
+
+    ``compose_image`` is the ClickHouse image the compose file names once the
+    files of ``install`` are back (the catch-up run has none to restore).
+    """
+    restored = bool(ctx.plan.get("replaced"))
     revert_install(ctx)
     previous = ctx.plan.get("previous")
     if previous:
         ctx.compose_env[VERSION_KEY] = previous
-    note = _keep_clickhouse_on(ctx, old_image, last_good)
+    note = _keep_clickhouse_on(ctx, compose_image, last_good)
     up = _compose(ctx, "up", "-d", "--no-deps", CLICKHOUSE_SERVICE, timeout=RESTART_TIMEOUT)
     try:
         if up.returncode != 0:
@@ -755,51 +762,59 @@ def _recover_clickhouse(ctx: Ctx, old_image: str, last_good: str) -> str:
     except StepError as exc:
         return (f"ClickHouse did not come back on {last_good} either: {exc}. Start it by hand "
                 f"(`docker compose up -d clickhouse`).{note}")
-    return f"ClickHouse runs again on {last_good}; the previous release files are back.{note}"
+    files = "; the previous release files are back" if restored else ""
+    return f"ClickHouse runs again on {last_good}{files}.{note}"
 
 
-def step_clickhouse(ctx: Ctx) -> str:
-    """Move ClickHouse to the version of the new compose file, one LTS at a time.
-
-    ``restart`` recreates only the Nodeglow containers, so without this step a
-    new ClickHouse version would start at some later ``docker compose up`` —
-    a jump over several releases that ClickHouse does not support, or a
-    downgrade it cannot do at all. Images are pulled before anything stops.
-    """
+def _clickhouse_state(ctx: Ctx):
+    """``(container, old_image, current, target_image, target)``; container "" if none."""
     container = _clickhouse_container(ctx)
     if not container:
-        return "no ClickHouse container yet; it starts on the new version"
+        return "", "", None, "", None
     target_image = _clickhouse_target_image(ctx)
     target = clickhouse_image_version(target_image)
     old_image = _container_image(ctx, container)
     current = _clickhouse_server_version(ctx, container) or clickhouse_image_version(old_image)
-    if target is None or current is None or not old_image:
-        revert_install(ctx)
-        raise StepError(f"cannot tell the ClickHouse versions (running {old_image or 'unknown'}, "
-                        f"new {target_image or 'unknown'}); nothing was changed")
-    if target < current:
-        revert_install(ctx)
-        raise StepError(f"the new release runs ClickHouse {_fmt(target)}, but the data was "
-                        f"last opened by {_fmt(current)}. ClickHouse cannot go back to an older "
-                        "version; refusing the update, nothing was changed")
-    if target == current:
-        return f"ClickHouse {_fmt(current)} unchanged"
+    return container, old_image, current, target_image, target
 
+
+def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, target,
+                     catch_up: bool) -> str:
+    """Pull every image, then start each LTS in between once and the target last.
+
+    In an update run a failure before ClickHouse stops puts the release files
+    back (nothing changed). In the catch-up run there is nothing to put back:
+    the compose file is pinned to the running image instead, so that a later
+    ``docker compose up -d`` cannot make the jump this step is there to avoid.
+    """
     steps = clickhouse_lts_between(current, target)
     images = [clickhouse_image_at(target_image, v) for v in steps]
+    # The image the compose file names if ClickHouse has to go back.
+    compose_image = target_image if catch_up else old_image
+
+    def refuse(message: str) -> StepError:
+        if catch_up:
+            if pin_clickhouse_image(ctx.compose_file, target_image, old_image):
+                kept = f"ClickHouse stays on {old_image}, pinned in docker-compose.yml"
+            else:
+                kept = (f"WARNING: set the clickhouse image in docker-compose.yml to {old_image} "
+                        "by hand")
+            return StepError(f"{message}. {kept}. To retry, set it back to {target_image} "
+                             "and run `docker compose up -d updater`")
+        revert_install(ctx)
+        return StepError(f"{message} — nothing was changed")
+
     for image in [*images, target_image]:
         pulled = ctx.run_cmd(["docker", "pull", image], timeout=PULL_TIMEOUT)
         if pulled.returncode != 0:
-            revert_install(ctx)
-            raise StepError(f"could not pull {image}, needed to move ClickHouse from "
-                            f"{_fmt(current)} to {_fmt(target)} one LTS at a time: "
-                            f"{(pulled.stderr or '')[-MAX_ERROR_CHARS:]} — nothing was changed. "
-                            f"Offline: `docker load` the images "
-                            f"{', '.join([*images, target_image])} and retry")
+            versions = ", ".join(_fmt(v) for v in [*steps, target])
+            raise refuse(f"could not pull {image}, needed to move ClickHouse from "
+                         f"{_fmt(current)} to {_fmt(target)} one LTS at a time: "
+                         f"{(pulled.stderr or '')[-200:]}. Offline: `docker load` "
+                         f"the ClickHouse images {versions}")
     stop = ctx.run_cmd(["docker", "stop", "-t", "120", container], timeout=180)
     if stop.returncode != 0:
-        revert_install(ctx)
-        raise StepError(f"could not stop ClickHouse: {(stop.stderr or '')[-MAX_ERROR_CHARS:]}")
+        raise refuse(f"could not stop ClickHouse: {(stop.stderr or '')[-MAX_ERROR_CHARS:]}")
 
     last_good = old_image
     try:
@@ -813,10 +828,67 @@ def step_clickhouse(ctx: Ctx) -> str:
                             f"{(up.stderr or '')[-MAX_ERROR_CHARS:]}")
         wait_healthy(ctx, services=[CLICKHOUSE_SERVICE])
     except StepError as failure:
-        raise StepError(f"{failure}. {_recover_clickhouse(ctx, old_image, last_good)}") from failure
+        raise StepError(f"{failure}. {_recover_clickhouse(ctx, compose_image, last_good)}") from failure
     ctx.plan["clickhouse"] = {"from": old_image, "to": target_image}
     path = " → ".join(_fmt(v) for v in [current, *steps, target])
     return f"ClickHouse {path}"
+
+
+def step_clickhouse(ctx: Ctx) -> str:
+    """Move ClickHouse to the version of the new compose file, one LTS at a time.
+
+    ``restart`` recreates only the Nodeglow containers, so without this step a
+    new ClickHouse version would start at some later ``docker compose up`` —
+    a jump over several releases that ClickHouse does not support, or a
+    downgrade it cannot do at all. Images are pulled before anything stops.
+    """
+    container, old_image, current, target_image, target = _clickhouse_state(ctx)
+    if not container:
+        return "no ClickHouse container yet; it starts on the new version"
+    if target is None or current is None or not old_image:
+        revert_install(ctx)
+        raise StepError(f"cannot tell the ClickHouse versions (running {old_image or 'unknown'}, "
+                        f"new {target_image or 'unknown'}); nothing was changed")
+    if target < current:
+        revert_install(ctx)
+        raise StepError(f"the new release runs ClickHouse {_fmt(target)}, but the data was "
+                        f"last opened by {_fmt(current)}. ClickHouse cannot go back to an older "
+                        "version; refusing the update, nothing was changed")
+    if target == current:
+        return f"ClickHouse {_fmt(current)} unchanged"
+    return _walk_clickhouse(ctx, container, old_image, current, target_image, target,
+                            catch_up=False)
+
+
+# ── ClickHouse catch-up after an update by an older updater ─────────────────
+#
+# An update runs the code of the updater that is already installed; the new
+# updater takes over only in ``handoff``. An updater without the
+# ``clickhouse`` step (2.0.0) installs a compose file with a newer ClickHouse
+# but leaves the running one alone, and the next `docker compose up -d` would
+# start the new version straight on the old data. The new updater checks this
+# once when it starts and walks ClickHouse up as a run of its own.
+
+
+def clickhouse_behind(ctx: Ctx) -> bool:
+    """True if ClickHouse runs an older version than the compose file names."""
+    try:
+        container, old_image, current, _, target = _clickhouse_state(ctx)
+    except StepError as exc:
+        ctx.log(f"ClickHouse version check skipped: {exc}")
+        return False
+    return bool(container and old_image and current and target and current < target)
+
+
+def step_clickhouse_catch_up(ctx: Ctx) -> str:
+    container, old_image, current, target_image, target = _clickhouse_state(ctx)
+    if not (container and old_image and current and target) or target <= current:
+        return "ClickHouse already runs the version of the compose file"
+    return _walk_clickhouse(ctx, container, old_image, current, target_image, target,
+                            catch_up=True)
+
+
+CATCH_UP_STEPS = [("clickhouse", step_clickhouse_catch_up)]
 
 
 def image_steps(fetch_json=http_get_json, cfg_fn=settings, which=shutil.which):

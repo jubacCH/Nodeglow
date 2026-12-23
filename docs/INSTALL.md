@@ -211,6 +211,14 @@ runs, observable step by step:
 | `restart` | Recreates backend and frontend | Shown as failed; the backup is listed |
 | `handoff` | A short-lived helper recreates the updater itself on the new version | Reported; run `docker compose up -d updater` |
 
+An updater older than the `clickhouse` step (2.0.0) installs a compose file
+with a newer ClickHouse but leaves the running one alone. The new updater
+checks this once when it starts and, if ClickHouse runs an older version than
+the compose file names, runs the `clickhouse` step as an update run of its own
+(shown on the update page). If it cannot finish, the compose file is pinned to
+the version the data is on, so `docker compose up -d` cannot start the new
+version on it; the error says how to retry.
+
 `NODEGLOW_VERIFY_SIGNATURES=0` disables the signature check (for images you
 re-built yourself); without it a missing or invalid signature always stops the
 update.
@@ -237,7 +245,8 @@ does not support a jump over several releases and cannot go back to an older
 one. From 24.8 to 26.8 that is three short extra starts (25.3, 25.8, 26.3);
 syslog messages arriving while ClickHouse is stopped are lost. Offline bundles
 carry these images. A release whose ClickHouse is older than the data is
-refused before anything changes.
+refused before anything changes. With `--no-start` this happens too, and
+ClickHouse is left running on the new version; nothing else is started.
 
 ### Customising the compose file
 

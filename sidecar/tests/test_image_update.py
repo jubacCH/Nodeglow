@@ -725,3 +725,94 @@ def test_rollback_after_clickhouse_upgrade_keeps_clickhouse_on_the_new_version(t
     assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
     assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
     assert docker.ch_running == CH_NEW
+
+
+def test_rollback_warns_in_the_error_when_clickhouse_cannot_be_pinned(tmp_path):
+    """The previous compose file names ClickHouse in a form the pin cannot rewrite."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, health={"1.1.0": "unhealthy"})
+    ctx = ch_ctx(tmp_path, docker, old_image="${CH_IMAGE:-" + CH_OLD + "}")
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "Rolled back to 1.0.0" in state.error
+    assert f"set the clickhouse image in docker-compose.yml to {CH_NEW} by hand" in state.error
+
+
+# ── ClickHouse catch-up after an update by an older updater ──────────────────
+
+def old_updater_steps():
+    """The steps of an updater without the clickhouse step (2.0.0)."""
+    return [(name, fn) for name, fn in steps() if name != "clickhouse"]
+
+
+def updated_by_old_updater(tmp_path, **docker_args):
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, **docker_args)
+    ctx = ch_ctx(tmp_path, docker)
+    state = run_update(ctx, steps=old_updater_steps())
+    assert state.status == "done", state.error
+    # The situation the catch-up is for: new compose file, old ClickHouse.
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert docker.ch_running == CH_OLD
+    docker.calls.clear()
+    # The new updater starts the catch-up with a context of its own.
+    ctx.plan = {}
+    return docker, ctx
+
+
+def test_catch_up_walks_clickhouse_after_an_update_by_the_old_updater(tmp_path):
+    docker, ctx = updated_by_old_updater(tmp_path)
+    assert iu.clickhouse_behind(ctx)
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "done", state.error
+    assert state.by_name("clickhouse").detail == "ClickHouse 24.8 → 25.3 → 25.8 → 26.3 → 26.8"
+    started = [c[-1] for c in docker.calls if c[:2] == ["docker", "run"] and "--volumes-from" in c]
+    assert started == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert docker.ch_running == CH_NEW
+    # A later `docker compose up -d` starts what the data was moved to.
+    assert docker._compose_clickhouse_image() == CH_NEW
+    assert not iu.clickhouse_behind(ctx)
+    # Only ClickHouse was touched.
+    ups = [c for c in docker.calls if "compose" in c and "up" in c]
+    assert ups and all(c[-1] == "clickhouse" for c in ups)
+
+
+def test_catch_up_is_not_needed_when_versions_match(tmp_path):
+    docker = Docker(ch_running=CH_NEW, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker, old_image=CH_NEW)
+    assert not iu.clickhouse_behind(ctx)
+    docker = Docker(ch_running=None, ch_target=CH_NEW)
+    assert not iu.clickhouse_behind(ch_ctx(tmp_path, docker, old_image=CH_NEW))
+
+
+def test_catch_up_pull_failure_pins_the_running_clickhouse(tmp_path):
+    docker, ctx = updated_by_old_updater(tmp_path, ch_pull_fail={f"{CH}:25.8-alpine"})
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert f"could not pull {CH}:25.8-alpine" in state.error
+    assert f"ClickHouse stays on {CH_OLD}, pinned in docker-compose.yml" in state.error
+    assert f"set it back to {CH_NEW}" in state.error
+    assert not any(c[:2] == ["docker", "stop"] for c in docker.calls)
+    # `docker compose up -d` now keeps 24.8 instead of jumping to 26.8.
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+    assert docker.ch_running == CH_OLD
+    # The Nodeglow release files of the finished update stay.
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.1.0"
+
+
+def test_catch_up_failed_step_pins_the_last_version_that_opened_the_data(tmp_path):
+    docker, ctx = updated_by_old_updater(tmp_path, ch_fail={f"{CH}:25.8-alpine"})
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert "ClickHouse 25.8 did not come up on the data" in state.error
+    assert f"ClickHouse runs again on {CH}:25.3-alpine." in state.error
+    assert "previous release files" not in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.3-alpine")
+    assert docker.ch_running == f"{CH}:25.3-alpine"
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.1.0"
