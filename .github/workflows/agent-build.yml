@@ -184,11 +184,16 @@ jobs:
     needs: [build, sign]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # main only takes pull requests with green CI. The deploy key in this
+    # environment is the one exception, and only runs on main can read it.
+    environment: agent-binaries
     steps:
       - uses: actions/checkout@v7
         with:
           ref: main
           fetch-depth: 1
+          # Empty in forks: checkout then falls back to the workflow token.
+          ssh-key: ${{ secrets.MAIN_PUSH_KEY }}
 
       - name: Download binaries
         uses: actions/download-artifact@v8
