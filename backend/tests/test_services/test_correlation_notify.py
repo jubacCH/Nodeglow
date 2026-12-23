@@ -2,7 +2,9 @@
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
-from models.incident import Incident
+from sqlalchemy import select
+
+from models.incident import Incident, IncidentEvent
 from services.correlation import (
     _find_or_create_incident,
     _auto_resolve,
@@ -107,11 +109,14 @@ async def test_syslog_spike_auto_resolve(db):
 async def test_timeout_resolve_says_what_ended(db):
     """Each inactivity-resolved rule names its own reason, not the syslog one."""
     stale = datetime.utcnow() - timedelta(minutes=15)
+    incidents = {}
     for rule, title in (("log_anomaly", "Log volume anomaly: paperless"),
                         ("learned_precursor_integration_fail", "Predicted: Integration Fail")):
-        db.add(Incident(rule=rule, title=title, severity="warning",
-                        host_ids_hash=rule, status="open",
-                        created_at=stale, updated_at=stale))
+        inc = Incident(rule=rule, title=title, severity="warning",
+                       host_ids_hash=rule, status="open",
+                       created_at=stale, updated_at=stale)
+        db.add(inc)
+        incidents[rule] = inc
     await db.flush()
 
     with patch("notifications.notify", new_callable=AsyncMock) as mock_notify, \
@@ -119,9 +124,35 @@ async def test_timeout_resolve_says_what_ended(db):
         await _auto_resolve(db)
         await db.commit()
 
+    reasons = {
+        rule: (await db.execute(
+            select(IncidentEvent.summary).where(
+                IncidentEvent.incident_id == inc.id, IncidentEvent.event_type == "resolved")
+        )).scalar_one()
+        for rule, inc in incidents.items()
+    }
+    assert reasons["log_anomaly"] == "Auto-resolved: log volume back within its baseline"
+    assert reasons["learned_precursor_integration_fail"] == \
+        "Auto-resolved: precursor not seen again for 10 minutes"
+
     bodies = {c.args[0]: c.args[1] for c in mock_notify.call_args_list}
-    assert bodies["✅ Resolved: Log volume anomaly: paperless"] == \
-        "Auto-resolved: log volume back within its baseline"
     assert bodies["✅ Resolved: Predicted: Integration Fail"] == \
         "Auto-resolved: precursor not seen again for 10 minutes"
     assert not any("error rate" in b for b in bodies.values())
+    # log_anomaly is silent: resolved, but nobody is told.
+    assert "✅ Resolved: Log volume anomaly: paperless" not in bodies
+
+
+async def test_silent_rule_opens_without_notification(db):
+    """A log volume anomaly is shown, never sent."""
+    with patch("notifications.notify", new_callable=AsyncMock) as mock_notify:
+        incident = await _find_or_create_incident(
+            db, rule="log_anomaly", title="Log volume anomaly: prxmx02",
+            severity="info", host_ids=[1],
+            event_type="syslog_error", summary="prxmx02: 1559/hr (baseline: 586/hr ± 14)",
+        )
+        await db.commit()
+
+    assert incident.id is not None
+    assert incident.status == "open"
+    mock_notify.assert_not_called()

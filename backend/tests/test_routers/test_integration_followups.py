@@ -79,11 +79,12 @@ async def test_a_validator_that_raises_does_not_block_the_save():
 
 # ── Manual resolve notifies ──────────────────────────────────────────────────
 
-async def _incident(sf, status="open") -> int:
+async def _incident(sf, status="open", rule="multi_host_down",
+                    title="Three hosts down", severity="critical") -> int:
     async with sf() as db:
         with tenant_scope(1):
-            inc = Incident(rule="multi_host_down", title="Three hosts down",
-                           severity="critical", status=status, host_ids_hash="h")
+            inc = Incident(rule=rule, title=title,
+                           severity=severity, status=status, host_ids_hash="h")
             db.add(inc)
             await db.commit()
             return inc.id
@@ -117,6 +118,18 @@ async def test_resolving_twice_notifies_once():
             r = await client.post(f"/api/v1/incidents/{incident_id}/resolve")
         assert r.status_code == 200
         assert notify.await_count == 1
+
+
+async def test_manual_resolve_of_a_silent_rule_tells_nobody():
+    """A log volume anomaly never notified when it opened, so closing it by
+    hand sends nothing either."""
+    async with make_client() as (client, sf):
+        incident_id = await _incident(sf, rule="log_anomaly",
+                                      title="Log volume anomaly: prxmx02", severity="info")
+        with patch("notifications.notify", new_callable=AsyncMock) as notify:
+            r = await client.post(f"/api/v1/incidents/{incident_id}/resolve")
+        assert r.status_code == 200 and r.json()["status"] == "resolved"
+        notify.assert_not_awaited()
 
 
 async def test_a_failing_notification_does_not_fail_the_resolve():

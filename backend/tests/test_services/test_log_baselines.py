@@ -284,8 +284,9 @@ async def test_log_anomaly_rule_fires_on_learned_baselines(db):
 
     # 360 messages in the last hour against a ~100/h baseline.
     counts = AsyncMock(return_value={"10.0.0.1": 360})
+    notify = AsyncMock()
     with patch("services.clickhouse_client.count_syslog_received_by_key", new=counts), \
-         patch("notifications.notify", new=AsyncMock()):
+         patch("notifications.notify", new=notify):
         await corr._rule_log_anomaly(db, min_cycles=1)
         await db.commit()
 
@@ -294,6 +295,9 @@ async def test_log_anomaly_rule_fires_on_learned_baselines(db):
     )).scalars().all()
     assert len(incidents) == 1
     assert "10.0.0.1" in incidents[0].title
+    # Shown, not sent: informational and silent.
+    assert incidents[0].severity == "info"
+    notify.assert_not_called()
     # One grouped count for all sources.
     assert counts.await_count == 1
 
