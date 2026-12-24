@@ -5,8 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const require = createRequire(import.meta.url);
-const { DEFAULT_TRUSTED_PROXIES, clientAddress, parseTrusted, peerAddress, setClientAddress } =
-  require('./client-address.cjs');
+const {
+  DEFAULT_TRUSTED_PROXIES,
+  clientAddress,
+  normalize,
+  parseTrusted,
+  peerAddress,
+  setClientAddress,
+} = require('./client-address.cjs');
 
 const PRELOAD = fileURLToPath(new URL('./client-address.cjs', import.meta.url));
 const defaults = parseTrusted(DEFAULT_TRUSTED_PROXIES);
@@ -88,6 +94,13 @@ describe('client address for the backend', () => {
     expect(clientAddress(request('fd00::5', '2001:db8::7'), defaults)).toBe('2001:db8::7');
     expect(clientAddress(request('2001:db8::1', '1.2.3.4'), defaults)).toBe('2001:db8::1');
     expect(clientAddress(request('::ffff:192.168.1.10', '[2001:db8::7]'), defaults)).toBe('2001:db8::7');
+  });
+
+  it('refuses IPv6 zone IDs from a hop, so the forwarded value stays short', () => {
+    expect(normalize('fe80::1%eth0')).toBeNull();
+    expect(clientAddress(request('192.168.1.10', `fe80::1%${'a'.repeat(200)}`), defaults)).toBe('192.168.1.10');
+    // A link-local peer keeps its address, without the zone.
+    expect(peerAddress({ remoteAddress: 'fe80::1%eth0' })).toBe('fe80::1');
   });
 
   it('refuses an unusable TRUSTED_PROXIES entry', () => {

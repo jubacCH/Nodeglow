@@ -31,10 +31,15 @@ const net = require('node:net');
 const DEFAULT_TRUSTED_PROXIES =
   '127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7';
 
-/** Plain address: strip brackets and the IPv4-mapped IPv6 prefix. */
+/**
+ * Plain address: strip brackets and the IPv4-mapped IPv6 prefix. A zone ID
+ * (`fe80::1%eth0`) is refused: net.isIP accepts any text after the `%`, and
+ * the value ends up in the audit log.
+ */
 function normalize(address) {
   if (typeof address !== 'string') return null;
   let value = address.trim();
+  if (value.includes('%')) return null;
   if (value.startsWith('[') && value.endsWith(']')) value = value.slice(1, -1);
   if (value.toLowerCase().startsWith('::ffff:') && net.isIPv4(value.slice(7))) value = value.slice(7);
   return net.isIP(value) ? value : null;
@@ -64,7 +69,9 @@ function isTrusted(list, address) {
 }
 
 function peerAddress(socket) {
-  return normalize(socket && socket.remoteAddress);
+  const address = socket && socket.remoteAddress;
+  // The socket's own link-local address may carry a zone; drop it.
+  return normalize(typeof address === 'string' ? address.split('%')[0] : address);
 }
 
 /**

@@ -33,7 +33,8 @@ RUN apk upgrade --no-cache \
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/public ./public
-# Appends the connecting peer to X-Forwarded-For (see the file).
+# Replaces X-Forwarded-For with the client address resolved against
+# TRUSTED_PROXIES (see the file).
 COPY --from=builder --chmod=0644 /app/server/client-address.cjs ./client-address.cjs
 
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs
