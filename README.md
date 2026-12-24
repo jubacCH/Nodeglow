@@ -164,7 +164,10 @@ This README and `docs/` describe `main`, which can be ahead of the latest
 release. `install.sh` installs the latest release; for exactly that version,
 read the docs at its tag (branch menu → Tags, or the
 [website](https://jubacch.github.io/Nodeglow/)'s "Installation guide" link).
-Larger differences are marked "Not in 2.0.0" here.
+A few differences that matter for a new installation are marked "Not in
+2.0.0" here. Everything else that is new since 2.0.0, such as inbound events
+and the integrations added since then, is listed under [Unreleased] in
+[CHANGELOG.md](CHANGELOG.md).
 
 Signed multi-arch images from GHCR, no build on your host:
 
