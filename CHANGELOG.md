@@ -262,6 +262,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   a stored key and both variables are ignored. `GET /api/v2/features` no
   longer has a `license` field; the SSO list no longer has `licence`, and
   the tenant list's `usage` is only `{"count": n}`.
+  **One change for 2.0 installations without a key that set `REDIS_URL`:**
+  scheduler leader election now always runs when `REDIS_URL` reaches the
+  backend. Scheduled jobs (checks, alerts, notifications) start paused and
+  run once this instance holds the Redis lease, so while Redis does not
+  answer, no jobs run. This is reported: after 30 s without an answer the
+  backend logs an ERROR, System status shows Background jobs as "Stalled",
+  and `/readyz` has a `scheduler` field (`state: "stalled"`). For a single
+  backend process, remove `REDIS_URL`.
 - A log volume anomaly is shown, not sent. The `log_anomaly` incident opens
   with severity `info` (no status colour, no glow) and notifies no channel:
   not when it opens, not when it times out, not when it is resolved by hand.

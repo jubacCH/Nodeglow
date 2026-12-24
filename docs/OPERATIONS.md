@@ -43,8 +43,15 @@ from that experience, not from a load test.
 - Scaling out is not supported out of the box. `REDIS_URL` makes the rate
   limiter multi-process safe; scheduler leader election across several
   backend processes (only one runs the jobs) comes with `ee/` and runs
-  whenever `REDIS_URL` reaches the backend. Without it the backend runs single-instance and logs a
-  warning when `REDIS_URL` is set. The syslog listener and the shipped compose
+  whenever `REDIS_URL` reaches the backend. Without `ee/` the backend runs
+  single-instance and logs a warning when `REDIS_URL` is set. With leader
+  election, jobs only run on the instance that holds the Redis lease: while
+  Redis does not answer, an instance without the lease runs no checks and
+  sends no alerts. After 30 s it logs an ERROR, System status shows
+  Background jobs as "Stalled", and `/readyz` reports
+  `"scheduler": {"state": "stalled", ...}` (still HTTP 200, so the UI stays
+  reachable). Set up an external monitor ([heartbeat](#who-tells-you-when-nodeglow-itself-is-down)) or watch
+  that field. Do not set `REDIS_URL` for a single backend process. The syslog listener and the shipped compose
   files assume a single backend either way, and they do not pass `REDIS_URL`
   to the backend — see [Advanced backend settings](#advanced-backend-settings).
 - Edition: the image built by the shipped compose file includes the
@@ -901,7 +908,10 @@ without the URL, which is the credential of the monitor.
 Nodeglow requests the URL once a minute, and only while Postgres answers.
 Give the service a grace time of five minutes or so; an update restarts the
 backend. `/readyz` reports `scheduler_last_tick_seconds_ago` for a quick
-look (`null` on an instance that is not the scheduler leader).
+look (`null` on an instance that is not the scheduler leader), and
+`scheduler.state`: `running` for a single process; with leader election
+`leader`, `standby`, `waiting` or `stalled` (Redis has not answered for more
+than 30 s and this instance runs no jobs).
 
 ### Host down, and when you hear about it
 
@@ -1008,6 +1018,13 @@ An installation updated from 2.0 needs no change. A key installed under
 Settings → License stays in the `settings` table (`ee_license`) and is
 ignored; `NODEGLOW_LICENSE` and `NODEGLOW_DISABLE_EE` in `.env` are ignored as
 well and can be removed.
+
+If `REDIS_URL` reaches the backend (only through a
+`docker-compose.override.yml`), scheduler leader election now runs, also
+without a key. Scheduled jobs then wait until Redis answers; see
+[System requirements and sizing](#system-requirements-and-sizing) for how a
+stalled scheduler is reported. A single backend
+process does not need `REDIS_URL`: remove it.
 
 ---
 
