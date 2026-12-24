@@ -22,6 +22,7 @@ import {
   generalFromSettings, ldapFromSettings, notifFromSettings, type SettingsData,
 } from '@/components/settings/settingsForm';
 import { api, apiErrorBody, apiErrorMessage, get, post } from '@/lib/api';
+import { useIsOperator } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 
 type Tab = 'system' | 'monitoring' | 'notifications' | 'appearance' | 'api' | 'ai' | 'auth' | 'backup' | 'support';
@@ -39,9 +40,10 @@ const TAB_LABELS: Record<Tab, string> = {
   support: 'Support access',
 };
 
-/** `message` of a failed notification save/test response, if any. */
+/** `message` (or else `error`) of a failed notification save/test response, if any. */
 function notifErrorMessage(err: unknown): string {
-  const msg = apiErrorBody(err)?.message;
+  const body = apiErrorBody(err);
+  const msg = body?.message ?? body?.error;
   return typeof msg === 'string' ? msg : '';
 }
 
@@ -62,6 +64,7 @@ export default function SettingsPage() {
   useEffect(() => { document.title = 'Settings | Nodeglow'; }, []);
   const toast = useToastStore();
   const qc = useQueryClient();
+  const isOperator = useIsOperator();
   // Support access exists only where the multi-tenancy package is installed.
   const { data: features } = useFeatures();
   const visibleTabs = TAB_IDS.filter((id) => id !== 'support' || features?.features?.multi_tenancy === true);
@@ -180,7 +183,7 @@ export default function SettingsPage() {
     if (!notif.value) return;
     setTestingChannel(channel);
     // Auto-save notification settings before testing so the DB has current values
-    saveNotifMut.mutate(buildNotificationParams(notif.value), {
+    saveNotifMut.mutate(buildNotificationParams(notif.value, { isOperator }), {
       onSuccess: () => testNotifMut.mutate(channel),
       onError: () => setTestingChannel(null),
     });
@@ -253,7 +256,7 @@ export default function SettingsPage() {
               form={notif.value}
               set={notif.set}
               status={notifSave.status}
-              onSave={() => notif.value && saveNotifMut.mutate(buildNotificationParams(notif.value))}
+              onSave={() => notif.value && saveNotifMut.mutate(buildNotificationParams(notif.value, { isOperator }))}
               onDiscard={notif.discard}
               testingChannel={testingChannel}
               onTest={handleTestChannel}

@@ -189,6 +189,20 @@ async def test_tenant_admin_cannot_change_the_public_url(env):
         r = await env.client.post("/settings/notifications/save", headers=_JSON,
                                   data={"public_url": value, "notify_enabled": "on"})
         assert r.status_code == 403 and r.json()["code"] == "operator_required", (value, r.text)
+        # The settings page shows `message` next to the failed save.
+        assert "operator" in r.json()["message"], r.text
+    # A form without the field (what the UI sends for a tenant admin) saves
+    # the tenant's own settings, even after the operator changed the URL.
+    await _set_installation(env, "public_url", "https://moved.example")
+    r = await env.client.post("/settings/notifications/save", headers=_JSON,
+                              data={"smtp_host": "smtp.acme.example"})
+    assert r.status_code == 200, r.text
+    async with env.sf() as s:
+        from models.settings import get_setting
+
+        with tenant_scope(2):
+            assert await get_setting(s, "smtp_host") == "smtp.acme.example"
+    await _set_installation(env, "public_url", "https://ng.example")
     # An empty field counts as not sent: nothing changes.
     r = await env.client.post("/settings/notifications/save", headers=_JSON, data={"public_url": ""})
     assert r.status_code == 200, r.text

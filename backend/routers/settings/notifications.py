@@ -143,6 +143,7 @@ async def save_notifications(
         current_url = ((await get_setting(db, "public_url", "")) or "").strip().rstrip("/")
         if public_url.strip().rstrip("/") != current_url:
             return JSONResponse({"ok": False, "error": PUBLIC_URL_OPERATOR_ONLY,
+                                 "message": PUBLIC_URL_OPERATOR_ONLY,
                                  "code": "operator_required"}, status_code=403)
         public_url = None
     extra_error = _validate_extra_channels(

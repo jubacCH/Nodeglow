@@ -15,6 +15,7 @@ import {
   type CheckResult, type Provider, type ProviderForm, type ProvidersState, type SaveResult, type TestStart,
 } from '@/lib/sso';
 import type { HealthState } from '@/lib/status';
+import { useIsOperator } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 import { Notice, SettingsSection } from './formKit';
 
@@ -205,11 +206,14 @@ function Providers({ state }: { state: ProvidersState }) {
 }
 
 function RedirectInfo({ state }: { state: ProvidersState }) {
+  const isOperator = useIsOperator();
   if (!state.redirect_uri) {
     return (
       <Notice tone="warning" className="mb-4">
-        Set the public URL of this installation first (Settings → Notifications → Public URL). The redirect address
-        you register at the provider is built from it.
+        {isOperator
+          ? 'Set the public URL of this installation first (Settings → Notifications → Public URL).'
+          : 'Ask the installation operator to set the public URL of this installation first.'}{' '}
+        The redirect address you register at the provider is built from it.
       </Notice>
     );
   }
