@@ -927,6 +927,141 @@ async def _udp_worker():
             queue.task_done()
 
 
+# ── UDP socket receive buffer ───────────────────────────────────────────────
+# Datagrams that arrive while the receive buffer is full are dropped by the
+# kernel before Nodeglow sees them. A larger buffer rides out bursts while the
+# event loop is busy (a check round, a ClickHouse flush); the kernel caps the
+# request at net.core.rmem_max. 0 keeps the kernel default.
+_UDP_RCVBUF = _env_int("NODEGLOW_SYSLOG_UDP_RCVBUF", 4 * 1024 * 1024, minimum=0)
+_SOCKET_DROP_POLL_SECONDS = 10
+_SOCKET_DROP_WARN_SECONDS = 300
+_udp_rcvbuf_granted: Optional[int] = None   # bytes the kernel granted
+_udp_socket_inode: Optional[int] = None
+_socket_drops_seen = 0                      # kernel counter at the last poll
+_socket_drops_total = 0                     # lost since the listener started
+_socket_drops_unwarned = 0
+_socket_drops_last_at: Optional[float] = None   # time.time() of the last loss
+_socket_drops_last_warn: Optional[float] = None   # monotonic; None = never warned
+_socket_drop_task = None
+_PROC_UDP_FILES = ("/proc/self/net/udp", "/proc/self/net/udp6")
+
+
+def _make_udp_socket(port: int) -> socket.socket:
+    """Bound, non-blocking UDP socket with the receive buffer asked for."""
+    global _udp_rcvbuf_granted
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    asked = False
+    try:
+        if _UDP_RCVBUF:
+            try:
+                # Above net.core.rmem_max only with CAP_NET_ADMIN; usually refused.
+                sock.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_RCVBUFFORCE", 33), _UDP_RCVBUF)
+                asked = True
+            except OSError:
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, _UDP_RCVBUF)
+                    asked = True
+                except OSError as e:
+                    log.warning("Syslog UDP: could not set the receive buffer to %d bytes: %s",
+                                _UDP_RCVBUF, e)
+        sock.bind(("0.0.0.0", port))
+        sock.setblocking(False)
+    except BaseException:
+        sock.close()
+        raise
+    reported = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+    # Linux doubles a value set with setsockopt for its bookkeeping and reports
+    # the doubled figure; the kernel default (rmem_default) is reported as is.
+    granted = reported // 2 if asked and os.uname().sysname == "Linux" else reported
+    _udp_rcvbuf_granted = granted
+    if _UDP_RCVBUF and granted < _UDP_RCVBUF:
+        log.warning("Syslog UDP receive buffer: asked for %d bytes, the kernel granted %d "
+                    "(capped by net.core.rmem_max). Bursts above that are lost; raise "
+                    "net.core.rmem_max on the Docker host for high syslog rates.",
+                    _UDP_RCVBUF, granted)
+    else:
+        log.info("Syslog UDP receive buffer: %d bytes", granted)
+    return sock
+
+
+def _parse_proc_udp_drops(text: str, inode: int) -> Optional[int]:
+    """The ``drops`` column of the socket with ``inode`` in /proc/net/udp[6]."""
+    for line in text.splitlines()[1:]:
+        fields = line.split()
+        # sl local rem st tx:rx tr:tm retrnsmt uid timeout inode ref pointer drops
+        if len(fields) < 13:
+            continue
+        try:
+            if int(fields[9]) == inode:
+                return int(fields[12])
+        except ValueError:
+            continue
+    return None
+
+
+def _read_socket_drops(inode: int) -> Optional[int]:
+    for path in _PROC_UDP_FILES:
+        try:
+            with open(path) as f:
+                drops = _parse_proc_udp_drops(f.read(), inode)
+        except OSError:
+            continue
+        if drops is not None:
+            return drops
+    return None
+
+
+def _account_socket_drops(current: int) -> int:
+    """Count the increase of the kernel's drop counter; returns the new losses."""
+    import time
+    global _socket_drops_seen, _socket_drops_total, _socket_drops_unwarned
+    global _socket_drops_last_at, _socket_drops_last_warn
+    new = current - _socket_drops_seen if current >= _socket_drops_seen else current
+    _socket_drops_seen = current
+    if new > 0:
+        _count_drop("socket_buffer", new)
+        _socket_drops_total += new
+        _socket_drops_unwarned += new
+        _socket_drops_last_at = time.time()
+    now = time.monotonic()
+    if _socket_drops_unwarned and (_socket_drops_last_warn is None
+                                   or now - _socket_drops_last_warn >= _SOCKET_DROP_WARN_SECONDS):
+        log.warning("Syslog UDP: %d datagrams lost in the kernel's socket receive buffer "
+                    "(%s bytes) before Nodeglow could read them. Raise net.core.rmem_max and "
+                    "NODEGLOW_SYSLOG_UDP_RCVBUF, or send over TCP.",
+                    _socket_drops_unwarned, _udp_rcvbuf_granted)
+        _socket_drops_unwarned = 0
+        _socket_drops_last_warn = now
+    return new
+
+
+async def _socket_drop_loop() -> None:
+    while True:
+        await asyncio.sleep(_SOCKET_DROP_POLL_SECONDS)
+        inode = _udp_socket_inode
+        if inode is None:
+            continue
+        try:
+            current = _read_socket_drops(inode)
+            if current is not None:
+                _account_socket_drops(current)
+        except Exception:
+            log.debug("Reading the syslog UDP drop counter failed", exc_info=True)
+
+
+def socket_buffer_status() -> dict:
+    """Receive buffer and kernel losses of the UDP listener, for System status."""
+    import time
+    recent = (_socket_drops_last_at is not None
+              and time.time() - _socket_drops_last_at < 600)
+    return {
+        "udp_rcvbuf": _udp_rcvbuf_granted,
+        "socket_buffer_drops": _socket_drops_total,
+        "socket_buffer_drops_recent": recent,
+        "socket_buffer_drop_counted": _udp_socket_inode is not None,
+    }
+
+
 # ── Protocol handlers ───────────────────────────────────────────────────────
 
 class SyslogUDPProtocol(asyncio.DatagramProtocol):
@@ -1234,10 +1369,12 @@ async def start_syslog_server(udp_port: int = 1514, tcp_port: int = 1514,
 
     if listen:
         # UDP
+        udp_sock = _make_udp_socket(udp_port)
         _udp_transport, _ = await loop.create_datagram_endpoint(
-            SyslogUDPProtocol, local_addr=("0.0.0.0", udp_port)
+            SyslogUDPProtocol, sock=udp_sock
         )
         log.info("Syslog UDP listening on port %d", udp_port)
+        _start_socket_drop_counter(udp_sock)
 
         # TCP
         async def _tcp_client_connected(reader, writer):
@@ -1254,10 +1391,27 @@ async def start_syslog_server(udp_port: int = 1514, tcp_port: int = 1514,
     _rdns_task = asyncio.create_task(_rdns_resolve_loop())
 
 
+def _start_socket_drop_counter(sock: socket.socket) -> None:
+    global _udp_socket_inode, _socket_drops_seen, _socket_drop_task
+    try:
+        inode = os.fstat(sock.fileno()).st_ino
+    except OSError:
+        inode = None
+    start = _read_socket_drops(inode) if inode is not None else None
+    if start is None:
+        log.warning("Syslog UDP: the kernel's drop counter cannot be read (/proc/net/udp); "
+                    "datagrams lost in the socket buffer are not counted.")
+        _udp_socket_inode = None
+        return
+    _udp_socket_inode = inode
+    _socket_drops_seen = start
+    _socket_drop_task = asyncio.create_task(_socket_drop_loop())
+
+
 async def stop_syslog_server():
     """Stop syslog listeners and flush remaining buffer."""
     global _udp_transport, _tcp_server, _flush_task, _cache_task, _rdns_task
-    global _udp_task, _udp_queue, _flush_event
+    global _udp_task, _udp_queue, _flush_event, _socket_drop_task, _udp_socket_inode
 
     if _udp_transport:
         _udp_transport.close()
@@ -1266,9 +1420,11 @@ async def stop_syslog_server():
         _tcp_server.close()
         await _tcp_server.wait_closed()
         _tcp_server = None
-    for task in (_flush_task, _cache_task, _rdns_task, _udp_task):
+    for task in (_flush_task, _cache_task, _rdns_task, _udp_task, _socket_drop_task):
         if task:
             task.cancel()
+    _socket_drop_task = None
+    _udp_socket_inode = None
 
     # Messages still queued from UDP go into the buffer before the last flush.
     queue, _udp_queue = _udp_queue, None
