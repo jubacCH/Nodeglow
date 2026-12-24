@@ -63,8 +63,8 @@ class Session(Base):
         Integer, ForeignKey("tenants.id", ondelete="SET NULL", name="fk_sessions_active_tenant"),
         nullable=True,
     )
-    # The identity provider the session was opened through (single sign-on,
-    # ee); NULL for a password session. Deleting the provider ends its
+    # The identity provider the session was opened through (single sign-on);
+    # NULL for a password session. Deleting the provider ends its
     # sessions.
     identity_provider_id = Column(
         Integer,

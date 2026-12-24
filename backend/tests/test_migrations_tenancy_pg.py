@@ -850,9 +850,9 @@ ROUTER_TESTS_ON_PG = [
     "tests/test_routers/test_probe_commands.py",
     "tests/test_routers/test_probe_deploy.py",
     # The phase-8 isolation walk (every route, session / API key / header,
-    # reference check, ee walk with AI on) as nodeglow_app with RLS on.
+    # reference check, walk with AI on) as nodeglow_app with RLS on.
     "tests/test_routers/test_tenant_isolation.py",
-    # Phase 9 (ee): lifecycle incl. the RLS check for the second tenant,
+    # Phase 9: lifecycle incl. the RLS check for the second tenant,
     # support access, and the purge of every tenant-owned table under RLS.
     "tests/test_features/test_tenancy_lifecycle.py",
     "tests/test_features/test_tenancy_support.py",

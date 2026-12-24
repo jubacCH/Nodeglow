@@ -143,7 +143,7 @@ window have state `maintenance`.
 | POST | `/incidents/{id}/acknowledge` | Acknowledge |
 | POST | `/incidents/{id}/resolve` | Resolve |
 | POST | `/incidents/{id}/feedback` | Label as real or noise (trains the predictor) |
-| POST | `/incidents/{id}/postmortem` | Regenerate the AI postmortem — enterprise, AI opt-in |
+| POST | `/incidents/{id}/postmortem` | Regenerate the AI postmortem — needs the AI opt-in |
 
 `GET /api/v1/incidents` parameters:
 
@@ -348,7 +348,7 @@ Built on the same functions as v1 (`services/host_state.py`,
 
 | Method | Path | |
 |---|---|---|
-| GET | `/features` | Edition and feature flags |
+| GET | `/features` | Feature flags |
 | GET | `/dashboard` | Everything the Overview dashboard shows, in one call |
 | GET | `/summary` | Consistent counts for the navigation badges |
 | GET / POST | `/me/seen` | Read / set the signed-in user's last dashboard visit |
@@ -365,8 +365,9 @@ Built on the same functions as v1 (`services/host_state.py`,
 ```
 
 A flag in `features` means the feature is part of this build; no feature
-needs a key. `installed` repeats `features` for clients of 2.0. Whether AI
-is switched on is reported by `/api/v1/ai/status`.
+needs a key. `installed` repeats `features`, and `edition` is always
+`"enterprise"`; both are kept only for clients of 2.0 and are deprecated.
+Whether AI is switched on is reported by `/api/v1/ai/status`.
 
 **`GET /dashboard`** — optional `since` (ISO-8601) overrides "since your last
 visit". Top-level keys: `generated_at`, `previous_seen_at`, `timezone`, and

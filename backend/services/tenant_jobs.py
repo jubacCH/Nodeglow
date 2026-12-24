@@ -429,13 +429,13 @@ async def job_tick(spec: CadenceSpec) -> int:
 
 
 class RetentionPolicyError(RuntimeError):
-    """The registered retention policy (ee: the plan tier) could not say
+    """The registered retention policy (the plan tier) could not say
     what the tenant's cap is."""
 
 
 async def retention_cap(db, key: str, *, strict: bool = True) -> int | None:
     """The cap of a tenant's retention key: the installation's ``<key>_max``
-    (empty: none) and, when a retention policy is registered (ee: the
+    (empty: none) and, when a retention policy is registered (the
     tenant's plan tier), the tenant's cap — the smaller of the two. None:
     no cap. The tenant is the session's (context or binding); without one
     this raises (TenantContextError) — never "no plan".

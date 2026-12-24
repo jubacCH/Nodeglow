@@ -1,4 +1,4 @@
-"""Helpers shared by the enterprise AI endpoints."""
+"""Helpers shared by the AI endpoints."""
 from fastapi.responses import JSONResponse
 
 from services.ai_config import AI_DISABLED_MESSAGE, AI_NOT_CONFIGURED_MESSAGE

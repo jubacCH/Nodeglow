@@ -757,6 +757,6 @@ async def status(c=None) -> dict[str, str]:
 
 
 async def complete(c=None) -> bool:
-    """Every tenant table sorts by tenant first — what ee must check before it
+    """Every tenant table sorts by tenant first — what multi-tenancy must check before it
     creates a second tenant."""
     return all(s in ("rebuilt", "grace", "missing") for s in (await status(c)).values())

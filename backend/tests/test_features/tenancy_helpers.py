@@ -1,5 +1,5 @@
 """Shared setup of the multi-tenancy (phase 9) tests: an app with real auth,
-the ee tenancy backend, users, sessions and a second tenant."""
+the tenancy backend, users, sessions and a second tenant."""
 from __future__ import annotations
 
 import secrets

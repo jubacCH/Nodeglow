@@ -29,7 +29,7 @@ const STATE_TONE: Record<Provider['state'], HealthState> = {
 };
 
 /**
- * Settings → Authentication → Single sign-on (ee). A tenant admin prepares
+ * Settings → Authentication → Single sign-on. A tenant admin prepares
  * the tenant's OpenID Connect providers here: issuer, client, who may get an
  * account, roles from groups. Signing in through them comes with a later
  * version; until then a provider stays a draft that can be checked.

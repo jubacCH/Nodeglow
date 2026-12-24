@@ -1,4 +1,4 @@
-"""``MultiTenancy`` — the enterprise tenancy backend.
+"""``MultiTenancy`` — the multi-tenant tenancy backend.
 
 Replaces the core's ``SingleTenancy`` (registered through
 ``extensions.registry.set_tenancy_backend``). With one tenant it behaves

@@ -92,8 +92,8 @@ def load_release_signature(binary: Path, platform: str, sha256_hex: str) -> dict
 def multi_tenant_mode() -> bool:
     """True when this installation can hold more than one tenant.
 
-    Decided by the build, not the licence or the current tenant count: the
-    enterprise tenancy plugin registers the ``multi_tenancy`` feature. Agents
+    Decided by the build, not the current tenant count: the tenancy
+    package (``features/tenancy``) registers the ``multi_tenancy`` feature. Agents
     latch this flag, so it is deliberately conservative.
     """
     from extensions import registry

@@ -62,7 +62,7 @@ export default function SettingsPage() {
   useEffect(() => { document.title = 'Settings | Nodeglow'; }, []);
   const toast = useToastStore();
   const qc = useQueryClient();
-  // Support access exists only where the multi-tenancy package is installed (ee).
+  // Support access exists only where the multi-tenancy package is installed.
   const { data: features } = useFeatures();
   const visibleTabs = TAB_IDS.filter((id) => id !== 'support' || features?.features?.multi_tenancy === true);
 

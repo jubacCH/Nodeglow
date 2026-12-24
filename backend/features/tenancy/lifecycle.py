@@ -1,4 +1,4 @@
-"""Tenant lifecycle (enterprise): create, suspend, resume, schedule deletion.
+"""Tenant lifecycle: create, suspend, resume, schedule deletion.
 
 States (``tenants.status``)::
 

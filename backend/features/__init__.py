@@ -18,14 +18,11 @@ def register(registry) -> None:
     ``registry.plugins``, so a reset registry registers again."""
     if "features" in registry.plugins:
         return
-    from extensions import EDITION_ENTERPRISE
     from features import ai, ha, sso, tenancy
 
     ha.register(registry)
     ai.register(registry)
     tenancy.register(registry)
     sso.register(registry)
-    # GET /api/v2/features keeps reporting what the 2.0 image reported.
-    registry.edition = EDITION_ENTERPRISE
     registry.plugins.append("features")
     log.info("Features registered: HA, AI, multi-tenancy, SSO")

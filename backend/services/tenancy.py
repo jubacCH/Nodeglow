@@ -231,7 +231,7 @@ ACTING_VIA_OPERATOR = "operator"
 ACTING_VIA_API_KEY = "api_key"
 ACTING_VIA_AGENT = "agent"
 ACTING_VIA_SYSTEM = "system"
-# Time-limited support access a tenant admin granted (ee, owner decision 8).
+# Time-limited support access a tenant admin granted (owner decision 8).
 ACTING_VIA_SUPPORT = "support"
 
 
@@ -239,7 +239,7 @@ ACTING_VIA_SUPPORT = "support"
 class TenantAccess:
     """A user's access to one tenant: the tenant, the effective role, and how
     the access was granted (``membership`` in the core; ``provider_role`` or
-    ``operator`` from an ee backend)."""
+    ``operator`` from a multi-tenant backend)."""
 
     tenant_id: int
     role: str
@@ -299,7 +299,7 @@ class SingleTenancy:
     membership. The resolved tenant must be one of the user's (active)
     memberships, otherwise there is no tenant — the middleware answers 404,
     so a tenant id cannot be probed for existence. The role is the
-    membership's. ``ee`` replaces this backend via
+    membership's. ``features/tenancy`` replaces this backend via
     ``extensions.registry.set_tenancy_backend`` (provider roles, several
     tenants, operator access).
     """
@@ -327,7 +327,7 @@ class SingleTenancy:
     async def resolve_login_access(self, request: Any, user: Any) -> TenantAccess | None:
         """The tenant a new session starts in. The core: as for any request
         (header, else the only membership); a backend with several tenants
-        may pick one for a user with several (ee: the last used)."""
+        may pick one for a user with several (multi-tenancy: the last used)."""
         return await self.resolve_access(request, user)
 
     async def list_tenants_for(self, user: Any) -> list[int]:
@@ -365,10 +365,10 @@ class SingleTenancy:
         ``tenant_id``) — exactly who administered the installation before
         the split, and nobody else: a demoted admin loses it with the role.
         ``users.is_operator`` is kept equal to that (services.memberships)
-        for an ee backend, which decides by the flag.
+        for a multi-tenant backend, which decides by the flag.
 
         ``via`` is how the role was granted: a role that comes from support
-        access (ee) never makes anyone an operator — a temporary grant on
+        access never makes anyone an operator — a temporary grant on
         the default tenant must not turn into installation rights."""
         if via == ACTING_VIA_SUPPORT:
             return False
@@ -430,7 +430,7 @@ def request_acting_via(request: Any) -> str | None:
 
 
 def request_via_support(request: Any) -> bool:
-    """Whether the request works in its tenant through support access (ee)."""
+    """Whether the request works in its tenant through support access."""
     return request_acting_via(request) == ACTING_VIA_SUPPORT
 
 

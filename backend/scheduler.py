@@ -1593,7 +1593,7 @@ async def start_scheduler():
                       id="weekly_digest", replace_existing=True,
                       misfire_grace_time=CRON_MISFIRE_GRACE_SECONDS)
 
-    # Jobs contributed by plugins (e.g. the enterprise AI daily summary).
+    # Jobs contributed by plugins (e.g. the AI daily summary).
     for hook in extensions.registry.scheduler_hooks:
         try:
             await hook(scheduler)
@@ -1609,8 +1609,8 @@ async def start_scheduler():
     else:
         if getattr(config, "REDIS_URL", ""):
             logger.warning(
-                "REDIS_URL is set, but scheduler leader election across several "
-                "instances is not part of this edition. Running single-instance: "
+                "REDIS_URL is set, but no scheduler leader election is registered "
+                "in this process. Running single-instance: "
                 "run exactly one backend process, or jobs run more than once."
             )
         # Single-process deployment: always leader, run jobs immediately.
