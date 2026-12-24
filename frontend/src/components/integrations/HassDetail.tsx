@@ -17,6 +17,19 @@ interface HassPerson {
   state: string;
 }
 
+interface HassUnavailable {
+  entity_id: string;
+  name: string;
+  since: string | null;
+}
+
+interface HassUpdate {
+  entity_id: string;
+  name: string;
+  installed_version: string | null;
+  latest_version: string | null;
+}
+
 interface HassData {
   version: string;
   location_name: string;
@@ -26,6 +39,10 @@ interface HassData {
     total: number;
     by_domain: Record<string, number>;
   };
+  /** Absent in snapshots taken before Nodeglow collected them. */
+  unavailable_count?: number;
+  unavailable?: HassUnavailable[];
+  updates?: HassUpdate[];
   automations: HassAutomation[];
   persons: HassPerson[];
 }
@@ -38,17 +55,82 @@ function AutomationState({ state }: { state: string | null | undefined }) {
 }
 
 export function HassDetail({ data }: { data: HassData }) {
-  const domains = Object.entries(data.entities?.by_domain ?? {}).sort((a, b) => b[1] - a[1]);
+  const domains = Object.entries(data.entities?.by_domain ?? {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const unavailable = data.unavailable ?? [];
+  const unavailableCount = data.unavailable_count;
+  const updates = data.updates;
 
   return (
     <div className="space-y-6">
       {/* Stats */}
       <StatGrid>
         <StatTile label="Total entities" value={data.entities?.total} />
-        <StatTile label="Components" value={data.components} />
+        <StatTile
+          label="Unavailable"
+          value={unavailableCount}
+          state={unavailableCount ? 'warning' : unavailableCount === 0 ? 'ok' : undefined}
+        />
+        <StatTile
+          label="Updates available"
+          value={updates?.length}
+          state={updates?.length ? 'warning' : updates ? 'ok' : undefined}
+        />
         <StatTile label="Automations" value={data.automations?.length} />
-        <StatTile label="Persons" value={data.persons?.length} />
       </StatGrid>
+
+      {/* Unavailable entities: their device or integration does not answer Home Assistant */}
+      {unavailable.length > 0 && (
+        <TableCard
+          title="Unavailable entities"
+          meta={unavailableCount && unavailableCount > unavailable.length
+            ? `${unavailable.length} of ${unavailableCount}`
+            : `${unavailable.length}`}
+          maxHeight={420}
+        >
+          <Table>
+            <THead>
+              <Tr>
+                <Th>Name</Th>
+                <Th>Entity</Th>
+                <Th numeric>Unavailable since</Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {unavailable.map((e) => (
+                <Tr key={e.entity_id}>
+                  <Td className="max-w-[320px] truncate">{e.name}</Td>
+                  <Td className="max-w-[320px] truncate font-mono text-meta text-fg-2">{e.entity_id}</Td>
+                  <Td numeric muted className="whitespace-nowrap text-meta">{formatDate(e.since) ?? '—'}</Td>
+                </Tr>
+              ))}
+            </TBody>
+          </Table>
+        </TableCard>
+      )}
+
+      {/* Pending updates (Home Assistant itself, add-ons, device firmware) */}
+      {updates && updates.length > 0 && (
+        <TableCard title="Updates available" meta={`${updates.length}`}>
+          <Table>
+            <THead>
+              <Tr>
+                <Th>Name</Th>
+                <Th>Installed</Th>
+                <Th>Latest</Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {updates.map((u) => (
+                <Tr key={u.entity_id}>
+                  <Td className="max-w-[320px] truncate">{u.name}</Td>
+                  <Td className="whitespace-nowrap font-mono text-meta">{u.installed_version ?? '—'}</Td>
+                  <Td className="whitespace-nowrap font-mono text-meta">{u.latest_version ?? '—'}</Td>
+                </Tr>
+              ))}
+            </TBody>
+          </Table>
+        </TableCard>
+      )}
 
       {/* System info */}
       <Card as="section">
