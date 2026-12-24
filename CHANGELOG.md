@@ -382,6 +382,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Pi-hole: a Pi-hole 6 without a password could not
+  be collected at all, the "Blocking disabled" incident never opened (the
+  blocking state was not read), and clients and the last gravity update were
+  always empty. A refused login now shows Pi-hole's reason (wrong password,
+  two-factor on, or no password but reached by a name Pi-hole does not accept)
+  instead of a Pi-hole 5 error, and Pi-hole 5 errors no longer show the API
+  token from the request URL; a wrong Pi-hole 5 token is named as such. Tested
+  against Pi-hole 6 (FTL 6.9.1) and Pi-hole 5.18.3.
 - An integration's poll interval changed in the edit dialog was dropped
   without a word, and editing any other field of an instance removed an
   interval set when it was created. It is now saved; an empty field returns to

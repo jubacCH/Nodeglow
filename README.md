@@ -114,7 +114,7 @@ for longer but has not been through that test yet. Details are in the
 | **Proxmox VE** | Nodes, VMs, LXC containers — CPU, RAM, disk, IO rates | Not yet tested here |
 | **UniFi** | APs, switches, clients, signal strength, PoE ports | Not yet tested here |
 | **UniFi NAS** | Storage, volumes, RAID | Not yet tested here |
-| **Pi-hole** | Query stats, blocking %, top domains | Not yet tested here |
+| **Pi-hole** | Query stats, blocking %, top domains and blocked domains, local DNS records, blocking on or off | Pi-hole 6 (FTL 6.9.1) and Pi-hole 5.18.3 (2026-12-24) |
 | **AdGuard Home** | Query stats, blocking %, top domains, filtering on or off | AdGuard Home 0.107.71 (2026-12-24) |
 | **Technitium DNS** | Queries, blocking, cluster health, available updates | Not yet tested here |
 | **Portainer** | Docker containers across all endpoints | Not yet tested here |
