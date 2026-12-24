@@ -240,6 +240,16 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   probe-only.
 
 ### Changed
+- One backend image. Releases publish `nodeglow-backend` only, labelled
+  `AGPL-3.0-only`; the community build is gone. Installations of either 2.0.0
+  image need nothing: the updater and `install.sh` switch them to
+  `nodeglow-backend` on the next update and remove `NODEGLOW_BACKEND_IMAGE`
+  from `.env` (data and `/data` untouched, the old `.env` kept as a backup).
+  For the first update, which the 2.0.0 updater still does with the old name,
+  every 2.x release also publishes `nodeglow-backend-community` as a signed
+  alias of the same image; it is dropped in 3.0.0. `--edition` of
+  `install.sh` and `scripts/make-offline-bundle.sh` is ignored with a
+  warning. See [docs/INSTALL.md](docs/INSTALL.md#backend-image).
 - A log volume anomaly is shown, not sent. The `log_anomaly` incident opens
   with severity `info` (no status colour, no glow) and notifies no channel:
   not when it opens, not when it times out, not when it is resolved by hand.

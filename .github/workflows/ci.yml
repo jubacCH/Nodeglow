@@ -113,8 +113,9 @@ jobs:
           echo "$new" | grep -F 'DATABASE_URL: postgresql+asyncpg://nodeglow_app:app@db:5432/nodeglow'
           echo "$new" | grep -F 'POSTGRES_APP_USER: nodeglow_app'
 
-      # The release compose file (image mode) must render as well, for both
-      # editions, and both files must define the same services.
+      # The release compose file (image mode) must render as well, also with
+      # the .env of a 2.0.0 community installation (which the 2.0.0 updater
+      # renders it with), and both files must define the same services.
       - name: docker compose config (release)
         env:
           POSTGRES_PASSWORD: ci

@@ -79,6 +79,15 @@ DEFAULT_CERT_IDENTITY_RE = (
 DEFAULT_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 
 VERSION_KEY = "NODEGLOW_VERSION"
+# Up to 2.0.0 there were two backend images, picked with this key in .env.
+# Since then only nodeglow-backend is built; the old community name is a signed
+# alias of the same image through 2.x, so that the 2.0.0 updater (which
+# resolves the images with the old .env) can still install a newer release.
+# This updater switches such an installation to the one image: the update
+# runs with nodeglow-backend and ``install`` drops the key from .env.
+BACKEND_IMAGE_KEY = "NODEGLOW_BACKEND_IMAGE"
+BACKEND_IMAGE = "nodeglow-backend"
+LEGACY_BACKEND_IMAGES = {"nodeglow-backend-community"}
 # Services whose images are Nodeglow's own (and therefore signed). Postgres and
 # ClickHouse are upstream images pinned by tag in the compose file.
 SIGNED_SERVICES = ["nodeglow", "frontend", "updater"]
@@ -193,6 +202,33 @@ def write_env_value(path: str, key: str, value: str) -> None:
     except OSError:
         pass
     os.replace(tmp, path)
+
+
+def remove_env_value(path: str, key: str) -> bool:
+    """Drop every assignment of ``key`` from a dotenv file; True if one was there."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except FileNotFoundError:
+        return False
+    out = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("export "):
+            stripped = stripped[len("export "):].lstrip()
+        if not stripped.startswith(f"{key}="):
+            out.append(line)
+    if len(out) == len(lines):
+        return False
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(out) + "\n")
+    try:
+        shutil.copymode(path, tmp)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+    return True
 
 
 def env_path(ctx: Ctx) -> str:
@@ -344,12 +380,21 @@ def make_step_resolve(fetch_json=http_get_json, cfg_fn=settings):
         target = newer[0]["version"]
         ctx.plan["target"] = target
         ctx.compose_env[VERSION_KEY] = target
+        legacy = read_env_value(env_path(ctx), BACKEND_IMAGE_KEY)
+        if legacy in LEGACY_BACKEND_IMAGES:
+            # The shell environment overrides .env: verify, pull and start the
+            # one backend image; ``install`` then removes the old name.
+            ctx.plan["legacy_backend_image"] = legacy
+            ctx.compose_env[BACKEND_IMAGE_KEY] = BACKEND_IMAGE
         ctx.plan["images"] = _service_images(ctx)
         for name, image in ctx.plan["images"].items():
             if not image.endswith(f":{target}"):
                 raise StepError(f"{name} image {image} is not tagged with {target}; "
                                 f"its tag must be ${{{VERSION_KEY}}}")
-        return f"{current} → {target}"
+        detail = f"{current} → {target}"
+        if ctx.plan.get("legacy_backend_image"):
+            detail += f", backend image {ctx.plan['legacy_backend_image']} → {BACKEND_IMAGE}"
+        return detail
     return step_resolve
 
 
@@ -502,6 +547,8 @@ def step_install(ctx: Ctx) -> str:
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy2(src, dst)
         write_env_value(env_path(ctx), VERSION_KEY, target)
+        if ctx.plan.get("legacy_backend_image"):
+            remove_env_value(env_path(ctx), BACKEND_IMAGE_KEY)
     except OSError as exc:
         revert_install(ctx)
         raise StepError(f"could not install the deploy files: {exc}") from exc
@@ -511,7 +558,10 @@ def step_install(ctx: Ctx) -> str:
         revert_install(ctx)
         raise
     shutil.rmtree(staging_dir(ctx), ignore_errors=True)
-    return f"{VERSION_KEY}={target}, compose file updated (previous files kept as *{suffix}); {data}"
+    switched = (f", {BACKEND_IMAGE_KEY}={ctx.plan['legacy_backend_image']} removed (one backend image)"
+                if ctx.plan.get("legacy_backend_image") else "")
+    return (f"{VERSION_KEY}={target}{switched}, compose file updated "
+            f"(previous files kept as *{suffix}); {data}")
 
 
 def step_image_migrate(ctx: Ctx) -> str:
@@ -545,6 +595,9 @@ def step_image_health(ctx: Ctx) -> str:
         # The shell environment overrides .env in compose: without this the
         # restored .env would still be started at the new version.
         ctx.compose_env[VERSION_KEY] = previous
+        # The previous version runs with the image it ran with before (the
+        # restored .env names it), which is still on the host.
+        ctx.compose_env.pop(BACKEND_IMAGE_KEY, None)
         back = step_restart_previous(ctx)
         raise StepError(f"{target} did not come up: {failure}. {back}") from failure
 

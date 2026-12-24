@@ -141,7 +141,7 @@ source-available under a commercial license (see [Editions](#editions)).
 | | Community | Enterprise |
 |---|---|---|
 | License | [AGPL-3.0-only](LICENSE) | AGPL core + [Nodeglow Enterprise License](ee/LICENSE) (draft) for `ee/` |
-| Image | `nodeglow-backend-community` (or `NODEGLOW_DISABLE_EE=1`) | `nodeglow-backend` (default) |
+| Image | `nodeglow-backend` with `NODEGLOW_DISABLE_EE=1` | `nodeglow-backend` |
 | Everything listed above except the AI features | ✓ | ✓ |
 | High availability (scheduler leader election across backends) | — | ✓ |
 | Glow AI assistant, AI postmortems, AI daily summary | — | ✓ |

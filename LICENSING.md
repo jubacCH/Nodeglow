@@ -74,11 +74,10 @@ feature works, the enterprise endpoints do not exist, and the UI hides them
 
 ## Published images
 
-Releases publish two backend images (see [docs/INSTALL.md](docs/INSTALL.md#editions-and-images)):
-`nodeglow-backend` contains `ee/` and is therefore partly under the Nodeglow
-Enterprise License; `nodeglow-backend-community` is built without `ee/` and
-contains AGPL-3.0 code only. The frontend and updater images are AGPL-3.0
-in both cases. Each image states its license in the
+Releases publish one backend image, `nodeglow-backend`, plus the frontend
+and updater images (see [docs/INSTALL.md](docs/INSTALL.md#images)). The
+2.0.0 name `nodeglow-backend-community` is an alias of the same backend image
+through 2.x. Each image states its license in the
 `org.opencontainers.image.licenses` label.
 
 ## Obtaining a commercial license

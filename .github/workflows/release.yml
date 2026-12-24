@@ -164,22 +164,15 @@ jobs:
             platform: linux/arm64
             runner: ubuntu-24.04-arm
         image:
-          # Default backend: includes ee/ (Nodeglow Enterprise License). The
-          # enterprise features are inactive without a valid license; the rest
-          # is the AGPL core. See docs/INSTALL.md, "Editions".
+          # The one backend image, with every feature. Up to 2.0.0 there was
+          # also nodeglow-backend-community; the images job below publishes
+          # that name as an alias of this image (docs/INSTALL.md).
           - name: backend
             image: nodeglow-backend
             context: backend
             build-contexts: ee=ee
-            licenses: AGPL-3.0-only AND LicenseRef-Nodeglow-Enterprise
-            description: Nodeglow backend (core + enterprise features, license-gated)
-          # Pure AGPL build: no ee/ named context → the Dockerfile's empty ee stage.
-          - name: backend-community
-            image: nodeglow-backend-community
-            context: backend
-            build-contexts: ""
             licenses: AGPL-3.0-only
-            description: Nodeglow backend, community edition (AGPL only, no ee/)
+            description: Nodeglow backend
           - name: frontend
             image: nodeglow-frontend
             context: frontend
@@ -342,12 +335,10 @@ jobs:
         include:
           - name: backend
             image: nodeglow-backend
-            licenses: AGPL-3.0-only AND LicenseRef-Nodeglow-Enterprise
-            description: Nodeglow backend (core + enterprise features, license-gated)
-          - name: backend-community
-            image: nodeglow-backend-community
             licenses: AGPL-3.0-only
-            description: Nodeglow backend, community edition (AGPL only, no ee/)
+            description: Nodeglow backend
+            # Same manifest list under the 2.0.0 community name, see below.
+            alias: nodeglow-backend-community
           - name: frontend
             image: nodeglow-frontend
             licenses: AGPL-3.0-only
@@ -359,7 +350,6 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          # Arch first: digests-backend-* would also match backend-community.
           pattern: digests-*-${{ matrix.name }}
           merge-multiple: true
           path: ${{ runner.temp }}/digests
@@ -462,6 +452,43 @@ jobs:
           echo "::error::cosign sign failed 3 times for $REF"
           exit 1
 
+      # 2.0.0 installations of the community image name it in .env, and the
+      # 2.0.0 updater resolves, verifies and pulls the images of the next
+      # release with that .env. So the old name has to exist, signed, for
+      # every 2.x release: as a copy of the very same manifest list (same
+      # digest), not a separate build. The updater and install.sh of this
+      # release switch such an installation to nodeglow-backend. Dropped in
+      # 3.0.0 (docs/INSTALL.md, "Backend image").
+      - name: Publish and sign the legacy alias
+        if: matrix.alias
+        env:
+          SOURCE: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}@${{ steps.list.outputs.digest }}
+          ALIAS: ${{ env.IMAGE_PREFIX }}/${{ matrix.alias }}
+          IMAGE: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}
+          DIGEST: ${{ steps.list.outputs.digest }}
+        run: |
+          set -euo pipefail
+          args=()
+          while IFS= read -r tag; do args+=(--tag "$ALIAS:${tag##*:}"); done \
+            < <(jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          docker buildx imagetools create "${args[@]}" "$SOURCE"
+          first=$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          got=$(docker buildx imagetools inspect "$ALIAS:${first##*:}" --format '{{json .Manifest}}' | jq -r .digest)
+          if [ "$got" != "$DIGEST" ]; then
+            echo "::error::$ALIAS:${first##*:} is $got, not the digest of $IMAGE ($DIGEST)"
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            if cosign sign --yes --recursive "$ALIAS@$DIGEST"; then
+              echo "alias $ALIAS → $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::warning::cosign sign attempt $attempt failed for the alias"
+            sleep $((attempt * 15))
+          done
+          echo "::error::cosign sign failed 3 times for $ALIAS@$DIGEST"
+          exit 1
+
       - name: Build provenance attestation
         uses: actions/attest-build-provenance@v4
         with:
@@ -512,12 +539,12 @@ jobs:
 
       # The images were just signed; --require-signature proves the bundle
       # carries exactly the signed images.
-      - name: Build offline bundle (amd64, enterprise image)
+      - name: Build offline bundle (amd64)
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           sh scripts/make-offline-bundle.sh --version "$VERSION" \
-            --platform linux/amd64 --edition enterprise --require-signature --out dist
+            --platform linux/amd64 --require-signature --out dist
 
       # GitHub release assets are limited to 2 GiB each. Above ~1.9 GiB the
       # bundle is not attached; operators build it with the script instead.
@@ -632,9 +659,11 @@ jobs:
             echo
             echo "Images (linux/amd64 + linux/arm64, cosign-signed, SBOM + provenance):"
             echo
-            for img in nodeglow-backend nodeglow-backend-community nodeglow-frontend nodeglow-updater; do
+            for img in nodeglow-backend nodeglow-frontend nodeglow-updater; do
               echo "- \`$IMAGE_PREFIX/$img:$VERSION\`"
             done
+            echo
+            echo "\`nodeglow-backend-community\` is the same image under its 2.0.0 name, kept for updates of older installations."
             echo
             if [ "$BUNDLED" = "true" ]; then
               echo "Air-gapped: \`nodeglow-$VERSION-offline-amd64.tar.gz\` → \`sh install.sh --offline <bundle>\`; for arm64 build it with \`scripts/make-offline-bundle.sh --version $VERSION --platform linux/arm64\`."
