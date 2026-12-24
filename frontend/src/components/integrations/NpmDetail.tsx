@@ -11,7 +11,7 @@ import {
   Globe, Lock, ArrowRight, Radio, Skull,
   ChevronDown, ChevronRight, type LucideIcon,
 } from 'lucide-react';
-import { EnabledPill, StatGrid, StatTile, isNum } from './parts';
+import { EnabledPill, StatGrid, StatTile, StateLabel, isNum } from './parts';
 
 interface ProxyHost {
   id: number;
@@ -23,6 +23,16 @@ interface ProxyHost {
   forward: string;
   has_access_list: boolean;
   advanced_config: boolean;
+  /** Older snapshots lack these two. */
+  online?: boolean;
+  config_error?: string;
+}
+
+/** Enabled items whose nginx configuration NPM could not load. */
+interface Served {
+  enabled: boolean;
+  online?: boolean;
+  config_error?: string;
 }
 
 interface Certificate {
@@ -32,9 +42,10 @@ interface Certificate {
   domains: string[];
   expires_on: string | null;
   days_left: number | null;
+  expired?: boolean;
 }
 
-interface Redirection {
+interface Redirection extends Served {
   id: number;
   domains: string[];
   forward_url: string;
@@ -44,7 +55,7 @@ interface Redirection {
   preserve_path: boolean;
 }
 
-interface Stream {
+interface Stream extends Served {
   id: number;
   incoming_port: number;
   forwarding_host: string;
@@ -54,7 +65,7 @@ interface Stream {
   udp: boolean;
 }
 
-interface DeadHost {
+interface DeadHost extends Served {
   id: number;
   domains: string[];
   enabled: boolean;
@@ -65,6 +76,7 @@ interface NpmData {
   proxy_count: number;
   online_count: number;
   offline_count: number;
+  error_count?: number;
   ssl_host_count: number;
   certificates: Certificate[];
   cert_count: number;
@@ -117,6 +129,26 @@ function Section({ title, icon: Icon, count, children }: {
   );
 }
 
+/** Enabled / Disabled, or Offline with nginx's error as NPM shows it. */
+function ServedState({ item }: { item: Served }) {
+  if (item.enabled && item.config_error) {
+    return <StateLabel status="down">Offline</StateLabel>;
+  }
+  return <EnabledPill enabled={item.enabled} />;
+}
+
+function ConfigError({ item }: { item: Served }) {
+  if (!item.enabled || !item.config_error) return null;
+  return <p className="mt-0.5 whitespace-normal break-words font-mono text-meta text-down">{item.config_error}</p>;
+}
+
+function certLabel(cert: Certificate): string {
+  if (!isNum(cert.days_left)) return '—';
+  if (cert.expired ?? cert.days_left <= 0) return 'Expired';
+  if (cert.days_left === 0) return 'Less than 1d left';
+  return `${cert.days_left}d left`;
+}
+
 function DomainCell({ domains, primary }: { domains: string[] | undefined; primary?: string }) {
   const list = domains ?? [];
   const first = primary || list[0];
@@ -136,10 +168,15 @@ export function NpmDetail({ data }: { data: NpmData }) {
   return (
     <div className="space-y-6">
       {/* Overview */}
-      <StatGrid cols={5}>
+      <StatGrid cols={6}>
         <StatTile label="Proxy hosts" value={data.proxy_count} />
         <StatTile label="Enabled" value={data.online_count} />
         <StatTile label="Disabled" value={data.offline_count} />
+        <StatTile
+          label="Offline (config error)"
+          value={data.error_count ?? null}
+          state={isNum(data.error_count) && data.error_count > 0 ? 'down' : undefined}
+        />
         <StatTile label="SSL certificates" value={data.cert_count} />
         <StatTile
           label="Expiring or expired"
@@ -164,8 +201,8 @@ export function NpmDetail({ data }: { data: NpmData }) {
               <TBody>
                 {(data.proxy_hosts ?? []).map((h) => (
                   <Tr key={h.id}>
-                    <Td><EnabledPill enabled={h.enabled} /></Td>
-                    <Td><DomainCell domains={h.domains} primary={h.domain_primary} /></Td>
+                    <Td><ServedState item={h} /></Td>
+                    <Td><DomainCell domains={h.domains} primary={h.domain_primary} /><ConfigError item={h} /></Td>
                     <Td muted className="whitespace-nowrap font-mono">{h.forward || '—'}</Td>
                     <Td className="whitespace-nowrap">
                       {h.certificate_id > 0 ? (
@@ -188,7 +225,7 @@ export function NpmDetail({ data }: { data: NpmData }) {
       <Section title="SSL certificates" icon={Lock} count={data.cert_count}>
         <div className="space-y-2">
           {certificates.map((cert) => {
-            const state = certState(cert.days_left);
+            const state = cert.expired ? 'down' : certState(cert.days_left);
             const domains = cert.domains ?? [];
             return (
               <Card key={cert.id} padding="sm">
@@ -202,7 +239,7 @@ export function NpmDetail({ data }: { data: NpmData }) {
                   </div>
                   {cert.provider && <Badge>{cert.provider}</Badge>}
                   <span className={cn('num text-meta', CERT_TEXT[state])}>
-                    {isNum(cert.days_left) ? (cert.days_left <= 0 ? 'Expired' : `${cert.days_left}d left`) : '—'}
+                    {certLabel(cert)}
                   </span>
                 </div>
               </Card>
@@ -231,8 +268,8 @@ export function NpmDetail({ data }: { data: NpmData }) {
                 <TBody>
                   {(data.redirections ?? []).map((r) => (
                     <Tr key={r.id}>
-                      <Td><EnabledPill enabled={r.enabled} /></Td>
-                      <Td><DomainCell domains={r.domains} /></Td>
+                      <Td><ServedState item={r} /></Td>
+                      <Td><DomainCell domains={r.domains} /><ConfigError item={r} /></Td>
                       <Td muted className="whitespace-nowrap font-mono">{r.forward_scheme}://{r.forward_url}</Td>
                       <Td><Badge>{r.forward_code}</Badge></Td>
                     </Tr>
@@ -261,8 +298,8 @@ export function NpmDetail({ data }: { data: NpmData }) {
                 <TBody>
                   {(data.streams ?? []).map((s) => (
                     <Tr key={s.id}>
-                      <Td><EnabledPill enabled={s.enabled} /></Td>
-                      <Td className="font-mono">:{s.incoming_port}</Td>
+                      <Td><ServedState item={s} /></Td>
+                      <Td className="font-mono">:{s.incoming_port}<ConfigError item={s} /></Td>
                       <Td muted className="whitespace-nowrap font-mono">{s.forwarding_host}:{s.forwarding_port}</Td>
                       <Td>
                         <span className="flex gap-1">
@@ -287,8 +324,11 @@ export function NpmDetail({ data }: { data: NpmData }) {
               <Card key={d.id} padding="sm">
                 <div className="flex min-w-0 items-center gap-3">
                   <Skull size={14} className="shrink-0 text-fg-3" aria-hidden="true" />
-                  <span className="min-w-0 flex-1 break-all font-mono text-ui text-fg">{(d.domains ?? []).join(', ') || '—'}</span>
-                  <EnabledPill enabled={d.enabled} />
+                  <div className="min-w-0 flex-1">
+                    <span className="break-all font-mono text-ui text-fg">{(d.domains ?? []).join(', ') || '—'}</span>
+                    <ConfigError item={d} />
+                  </div>
+                  <ServedState item={d} />
                 </div>
               </Card>
             ))}

@@ -143,6 +143,24 @@ describe('integration detail views', () => {
     expect(t).toContain(`${npm.cert_count} | SSL certificates`);
   });
 
+  it('npm shows hosts whose nginx config failed as offline, and expiry under a day', () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: any = structuredClone(npm);
+    data.proxy_hosts[0] = { ...data.proxy_hosts[0], enabled: true, online: false,
+      config_error: 'nginx: [emerg] unknown directive "x" in /data/nginx/proxy_host/4.conf:40' };
+    data.error_count = 1;
+    data.certificates = [
+      { ...data.certificates[0], nice_name: 'tonight', days_left: 0, expired: false },
+      { ...data.certificates[0], id: 99, nice_name: 'gone', days_left: 0, expired: true },
+    ];
+    const t = text(NpmDetail, data);
+    expect(t).toContain('1 | Offline (config error)');
+    expect(t).toContain('Offline');
+    expect(t).toContain('nginx: [emerg] unknown directive');
+    expect(t).toMatch(/tonight .*Less than 1d left/);
+    expect(t).toMatch(/gone .*Expired/);
+  });
+
   it('technitium shows the query volume', () => {
     const t = text(TechnitiumDetail, technitium);
     expect(t).toContain('Queries (24h)');
