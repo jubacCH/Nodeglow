@@ -79,6 +79,17 @@ is wrong behind NAT or a proxy.
 bind to — `UI_BIND=127.0.0.1` when a reverse proxy on the same host is the only
 way in.
 
+**Client addresses.** The sign-in limits and the audit log use the address of
+the client. The frontend adds the address of whoever connected to it to
+`X-Forwarded-For`, and the backend takes the last address in that header that
+is not one of its trusted proxies (`FORWARDED_ALLOW_IPS`, by default the Docker
+networks `172.16.0.0/12`). A value the client sends itself does not count. A
+reverse proxy in front passes the real client on, as long as it sets or appends
+`X-Forwarded-For` (Caddy, nginx, Traefik and NPM do by default). With rootless
+Docker or Docker Desktop every client reaches the frontend from the network
+gateway, which the backend trusts; there, put the reverse proxy in front, or the
+backend cannot tell clients apart.
+
 ### Hardening checklist
 
 - [ ] `POSTGRES_PASSWORD` and `UPDATE_SIDECAR_TOKEN` are random
