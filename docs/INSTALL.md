@@ -268,16 +268,22 @@ sudo sh install.sh --version 1.2.0 --no-start     # the version the dump came fr
 cd /opt/nodeglow
 cp /safe/place/.env .env                          # your saved .env (SECRET_KEY!)
 cp -a /safe/place/data/. data/                    # if you saved data/
-docker compose up -d db
+docker compose up -d --wait db
+docker compose exec -T db dropdb -U nodeglow --force --if-exists nodeglow
+docker compose exec -T db createdb -U nodeglow nodeglow
 gunzip -c backup.dump.gz | docker compose exec -T db \
-  pg_restore -U nodeglow -d nodeglow --clean --if-exists --no-privileges
+  pg_restore -U nodeglow -d nodeglow --no-privileges
 docker compose up -d
 ```
 
 If you are restoring into an installation that already ran, stop the app first
-(`docker compose stop nodeglow frontend`) and restore as above. The backend
-applies outstanding migrations on start, so a dump from an older version is
-fine.
+(`docker compose stop nodeglow frontend`) and run the same `dropdb`,
+`createdb` and `pg_restore` commands. Recreating the database matters: a
+restore over the existing tables (`pg_restore --clean`) only drops what is in
+the dump, so tables and foreign keys that a newer version added stay and the
+restore fails half-way, leaving current and restored rows mixed. Into the
+empty database a dump from an older version is fine: the backend applies
+outstanding migrations on start.
 
 `--no-privileges` leaves out the dump's grants to the app user
 `nodeglow_app`: on a fresh host that user does not exist until the backend

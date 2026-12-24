@@ -367,17 +367,26 @@ docker compose exec -T db pg_dump -U nodeglow -Fc nodeglow | gzip > backup.dump.
 # Stop the application so nothing writes while restoring
 docker compose stop nodeglow frontend
 
+# Replace the database with an empty one, then restore into it
+docker compose exec -T db dropdb -U nodeglow --force --if-exists nodeglow
+docker compose exec -T db createdb -U nodeglow nodeglow
 gunzip -c backup.dump.gz | docker compose exec -T db \
-  pg_restore -U nodeglow -d nodeglow --clean --if-exists --no-privileges
+  pg_restore -U nodeglow -d nodeglow --no-privileges
 
 docker compose start nodeglow frontend
 ```
 
-The container applies any outstanding migrations on start, so restoring an
-older dump onto newer code is safe. `--no-privileges` skips the dump's grants
-to `nodeglow_app`, which may not exist yet (a new host or a new PostgreSQL
-cluster); the backend grants them again on every start, so do not start it
-with `SKIP_MIGRATIONS=1` right after a restore.
+Do not restore over the existing tables with `pg_restore --clean` instead.
+It drops only the objects that are in the dump: tables and foreign keys that a
+newer version added stay, the restore fails half-way, and the database is left
+with current and restored rows mixed. This is the usual case when going back to
+a dump taken before an update.
+
+Into the empty database, restoring an older dump onto newer code is safe: the
+container applies any outstanding migrations on start. `--no-privileges` skips
+the dump's grants to `nodeglow_app`, which may not exist yet (a new host or a
+new PostgreSQL cluster); the backend grants them again on every start, so do
+not start it with `SKIP_MIGRATIONS=1` right after a restore.
 
 A successful restore prints nothing and exits 0. Check the backend log
 afterwards: `row-level security enabled and forced on N tenant tables; app

@@ -17,7 +17,12 @@
 #      login must see the host in its tenant and nothing without one;
 #   4. the same restore over the now running database ("an installation
 #      that already ran") must also exit 0 and leave the privileges as they
-#      were after the next start.
+#      were after the next start;
+#   5. a dump one migration older than the running database (going back to a
+#      pre-update backup) restored over it: exit 0, nothing printed, and after
+#      the next start the schema is at head again and holds only the backup's
+#      rows. A restore over the existing tables (pg_restore --clean) fails
+#      here, because the newer revision's tables and foreign keys stay.
 #
 # Needs docker, python with backend/requirements*.txt, run from backend/.
 # Container names and host ports can be overridden (RESTORE_TEST_PREFIX,
@@ -59,11 +64,17 @@ start_cluster() {
     done
 }
 
-migrate() {
+backend_env() {
+    port="$1"
+    shift
     SECRET_KEY=restore-test-key DATA_DIR="$WORK/data" NODEGLOW_RLS=on \
-    DATABASE_URL="postgresql+asyncpg://nodeglow_app:apppw@127.0.0.1:$1/nodeglow" \
-    DATABASE_OWNER_URL="postgresql+asyncpg://nodeglow:ownerpw@127.0.0.1:$1/nodeglow" \
-        "$PYTHON" migrate.py >"$WORK/migrate.log" 2>&1 || { cat "$WORK/migrate.log" >&2; fail "migrate.py on port $1"; }
+    DATABASE_URL="postgresql+asyncpg://nodeglow_app:apppw@127.0.0.1:$port/nodeglow" \
+    DATABASE_OWNER_URL="postgresql+asyncpg://nodeglow:ownerpw@127.0.0.1:$port/nodeglow" \
+        "$@" >"$WORK/backend.log" 2>&1 || { cat "$WORK/backend.log" >&2; fail "$* on port $port"; }
+}
+
+migrate() {
+    backend_env "$1" "$PYTHON" migrate.py
 }
 
 psql_owner() {
@@ -74,11 +85,15 @@ psql_app() {
     docker exec -e PGPASSWORD=apppw "$1" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U nodeglow_app -d nodeglow -Atc "$2"
 }
 
-ACL_QUERY="SELECT c.relname, c.relacl::text FROM pg_class c
+# ACL entries sorted, so that the same grants in another order compare equal
+# (GRANT ... ON ALL TABLES appends, an extension's own grants come first).
+ACL_QUERY="CREATE FUNCTION pg_temp.acl(a aclitem[]) RETURNS text LANGUAGE sql
+  AS 'SELECT string_agg(i::text, '','' ORDER BY i::text) FROM unnest(a) i';
+  SELECT c.relname, pg_temp.acl(c.relacl) FROM pg_class c
   JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'S')
-  UNION ALL SELECT 'schema public', nspacl::text FROM pg_namespace WHERE nspname = 'public'
-  UNION ALL SELECT 'default acl ' || defaclobjtype::text, defaclacl::text FROM pg_default_acl
+  WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'S', 'v', 'm')
+  UNION ALL SELECT 'schema public', pg_temp.acl(nspacl) FROM pg_namespace WHERE nspname = 'public'
+  UNION ALL SELECT 'default acl ' || defaclobjtype::text, pg_temp.acl(defaclacl) FROM pg_default_acl
   ORDER BY 1"
 
 # The documented commands, with the container in place of `docker compose exec -T db`.
@@ -87,8 +102,18 @@ documented_dump() {
 }
 
 documented_restore() {
+    docker exec "$1" dropdb -U nodeglow --force --if-exists nodeglow &&
+    docker exec "$1" createdb -U nodeglow nodeglow &&
     gunzip -c "$WORK/backup.dump.gz" | docker exec -i "$1" \
-        pg_restore -U nodeglow -d nodeglow --clean --if-exists --no-privileges
+        pg_restore -U nodeglow -d nodeglow --no-privileges
+}
+
+restore_cleanly() {
+    if ! documented_restore "$1" >"$WORK/restore.log" 2>&1; then
+        cat "$WORK/restore.log" >&2
+        fail "documented restore exited non-zero ($2)"
+    fi
+    [ ! -s "$WORK/restore.log" ] || { cat "$WORK/restore.log" >&2; fail "documented restore printed messages ($2)"; }
 }
 
 check_restored() {
@@ -100,6 +125,10 @@ check_restored() {
         || fail "app login sees rows without a tenant"
     seen="$(psql_app "$1" "SET nodeglow.tenant_id = '1'; SELECT name FROM ping_hosts" | tail -n 1)"
     [ "$seen" = "restore-probe" ] || fail "app login does not see the restored host (got '$seen')"
+    hosts="$(psql_owner "$1" "SET nodeglow.system = 'on'; SELECT string_agg(name, ',' ORDER BY name) FROM ping_hosts" | tail -n 1)"
+    [ "$hosts" = "restore-probe" ] || fail "hosts after restore: '$hosts', the backup has only restore-probe"
+    version="$(psql_owner "$1" "SELECT version_num FROM alembic_version")"
+    [ "$version" = "$head" ] || fail "schema at $version after restore + start, head is $head"
 }
 
 echo "== source installation"
@@ -110,27 +139,33 @@ psql_owner "$A" "$ACL_QUERY" >"$WORK/acl-source.txt"
 grep -q nodeglow_app "$WORK/acl-source.txt" || fail "source has no grants to nodeglow_app — the test would prove nothing"
 tables="$(psql_owner "$A" "SELECT count(*) FROM pg_class WHERE relrowsecurity AND relforcerowsecurity")"
 [ "$tables" -gt 0 ] || fail "source has no table with RLS forced"
+head="$(psql_owner "$A" "SELECT version_num FROM alembic_version")"
 documented_dump "$A"
 
 echo "== restore onto a fresh cluster (nodeglow_app does not exist yet)"
 start_cluster "$B" "$PORT_B"
 [ "$(psql_owner "$B" "SELECT count(*) FROM pg_roles WHERE rolname = 'nodeglow_app'")" = "0" ] \
     || fail "fresh cluster already has nodeglow_app"
-if ! documented_restore "$B" >"$WORK/restore.log" 2>&1; then
-    cat "$WORK/restore.log" >&2
-    fail "documented pg_restore exited non-zero on a fresh cluster"
-fi
-[ ! -s "$WORK/restore.log" ] || { cat "$WORK/restore.log" >&2; fail "documented pg_restore printed messages"; }
+restore_cleanly "$B" "fresh cluster"
 migrate "$PORT_B"
 check_restored "$B"
 
 echo "== restore over an installation that already ran"
-if ! documented_restore "$B" >"$WORK/restore.log" 2>&1; then
-    cat "$WORK/restore.log" >&2
-    fail "documented pg_restore exited non-zero over an existing database"
-fi
-[ ! -s "$WORK/restore.log" ] || { cat "$WORK/restore.log" >&2; fail "documented pg_restore printed messages"; }
+restore_cleanly "$B" "existing database"
 migrate "$PORT_B"
 check_restored "$B"
 
-echo "OK: documented restore is clean on a fresh and on an existing cluster"
+echo "== older dump (one migration back) over the newer database"
+backend_env "$PORT_A" "$PYTHON" -m alembic downgrade -1
+older="$(psql_owner "$A" "SELECT version_num FROM alembic_version")"
+[ "$older" != "$head" ] || fail "downgrade left the source at $head"
+documented_dump "$A"
+# A row written after the backup: the restore must not keep it.
+psql_owner "$B" "SET nodeglow.system = 'on'; INSERT INTO ping_hosts (name, hostname, tenant_id) VALUES ('after-backup', '192.0.2.11', 1)" >/dev/null
+restore_cleanly "$B" "older dump over a newer database"
+[ "$(psql_owner "$B" "SELECT version_num FROM alembic_version")" = "$older" ] \
+    || fail "restored schema is not at the backup's revision $older"
+migrate "$PORT_B"
+check_restored "$B"
+
+echo "OK: documented restore is clean on a fresh cluster, on an existing one and with an older dump"

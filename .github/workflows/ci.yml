@@ -308,7 +308,8 @@ jobs:
 
       # The documented pg_dump / pg_restore commands (INSTALL.md, OPERATIONS.md)
       # on two clusters of their own: a fresh one, where nodeglow_app does not
-      # exist yet, and the same database again after a start.
+      # exist yet, the same database again after a start, and a dump one
+      # migration older than that database.
       - name: documented restore onto a fresh host is clean
         working-directory: backend
         run: sh tests/restore_fresh_host.sh

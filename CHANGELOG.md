@@ -334,8 +334,15 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   host the app user `nodeglow_app` does not exist before the first start, so
   the previous command reported one error per grant and exited 1 although the
   restore had worked; the backend re-applies the grants on every start. Both
-  documents now say what a successful restore looks like. A CI job runs the
-  documented commands against a fresh and an existing PostgreSQL cluster.
+  documents now say what a successful restore looks like.
+- Restoring an older dump over an installation that already ran, such as a
+  backup from before an update, no longer leaves a half-restored database. The
+  documented `pg_restore --clean` dropped only the tables in the dump; tables
+  and foreign keys added by a newer version stayed, the restore failed with
+  errors, and current and restored rows ended up mixed. The documented restore
+  now recreates the database (`dropdb --force`, `createdb`) and restores into
+  the empty one. A CI job runs the documented commands against a fresh cluster,
+  an existing database and with a dump one migration older than the database.
 - Proxmox backups no longer read as overdue when the API token is read-only
   (`PVEAuditor`). Proxmox hides backup files from such a token without an
   error. Nodeglow now also reads the results from the vzdump task logs, which
