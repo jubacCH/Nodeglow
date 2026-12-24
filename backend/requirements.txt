@@ -21,7 +21,7 @@ alembic==1.20.1
 psutil==7.2.2
 clickhouse-connect==0.9.1
 maxminddb==3.3.0
-anthropic==1.13.0
+anthropic==2.23.0
 ldap3==2.9.1
 redis==8.2.1
 prometheus-client==0.27.0
