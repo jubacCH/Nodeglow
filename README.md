@@ -188,6 +188,11 @@ The wizard asks for the **setup token**, so that only the person installing can 
 > no token and its wizard asks for none: whoever reaches port 8000 first can
 > create the admin account, so finish the wizard right after the install.
 
+Next, add the first host and set up a notification channel:
+**[First steps](docs/INSTALL.md#first-steps)**. Notifications are off on a new
+installation until you turn on **Send notifications** under Settings →
+Notifications.
+
 Requirements: Linux x86_64 or arm64, Docker Engine 20.10+ with Compose v2,
 2 vCPU / 4 GB RAM / 20 GB SSD. Everything else — editions, upgrades, backups,
 signature verification — is in **[docs/INSTALL.md](docs/INSTALL.md)**.

@@ -186,7 +186,8 @@ the seven hosts behind it, not eight alarms.</p>
 /releases/latest/download/install.sh
 sudo sh install.sh</code></pre>
 <p>Linux with Docker, 2 vCPU and 4 GB RAM or more. <a href="{REPO}/blob/v{release['version']}/docs/INSTALL.md">Installation guide</a>
-(for {release['version']}, the version this installs)</p></div>
+(for {release['version']}, the version this installs).
+After the setup wizard: <a href="{REPO}/blob/main/docs/INSTALL.md#first-steps">first host and first alert</a>.</p></div>
 </div>
 <div class="wrap shot"><picture><source srcset="img/branch-light.png" media="(max-width: 560px) and (prefers-color-scheme: light)">
 <source srcset="img/branch-dark.png" media="(max-width: 560px)"><source srcset="img/topology-light.png" media="(prefers-color-scheme: light)">
