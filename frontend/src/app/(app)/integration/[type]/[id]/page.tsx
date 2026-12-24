@@ -14,7 +14,7 @@ import { buttonClasses } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { QueryErrorState, StaleDataBanner } from '@/components/ui/QueryState';
-import { useIntegration } from '@/hooks/queries/useIntegrations';
+import { integrationDisplayName, useIntegration, useIntegrationFields } from '@/hooks/queries/useIntegrations';
 import { timeAgo } from '@/lib/utils';
 import { ProxmoxDetail } from '@/components/integrations/ProxmoxDetail';
 import { UnifiDetail } from '@/components/integrations/UnifiDetail';
@@ -101,7 +101,8 @@ export default function IntegrationDetailPage() {
   const { data: snapshot, isLoading } = query;
   const extras = (snapshot ?? {}) as SnapshotExtras;
 
-  const typeLabel = type.charAt(0).toUpperCase() + type.slice(1);
+  const { data: fieldsData } = useIntegrationFields(type);
+  const typeLabel = integrationDisplayName(type, fieldsData);
   const name = extras.name ?? `${typeLabel} #${id}`;
   useEffect(() => { document.title = `${name} | Nodeglow`; }, [name]);
 
