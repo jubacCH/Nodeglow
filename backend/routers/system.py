@@ -429,7 +429,7 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
         settings = {
             k: await get_setting(db, k, "")
             for k in ("telegram_bot_token", "telegram_chat_id", "discord_webhook_url",
-                      "smtp_host", "smtp_to", "teams_enabled", "teams_webhook_url",
+                      "webhook_url", "smtp_host", "smtp_to", "teams_enabled", "teams_webhook_url",
                       "slack_enabled", "slack_webhook_url", "ntfy_enabled", "ntfy_topic",
                       "pagerduty_enabled", "pagerduty_routing_key", "opsgenie_enabled",
                       "opsgenie_api_key", "jsm_enabled", "jsm_api_key")
@@ -438,6 +438,9 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
         notification_info = {
             "telegram": bool(settings.get("telegram_bot_token") and settings.get("telegram_chat_id")),
             "discord": bool(settings.get("discord_webhook_url")),
+            # Delivery sends to the generic webhook whenever a URL is set
+            # (notifications.send_notification); there is no enabled flag.
+            "webhook": bool(settings.get("webhook_url")),
             "email": bool(settings.get("smtp_host") and settings.get("smtp_to")),
             "teams": settings.get("teams_enabled") == "1" and bool(settings.get("teams_webhook_url")),
             "slack": settings.get("slack_enabled") == "1" and bool(settings.get("slack_webhook_url")),

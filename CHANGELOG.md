@@ -329,6 +329,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   customer's router).
 
 ### Fixed
+- System status → Operations showed "Notification channels: None configured"
+  when the generic webhook was the only channel, although alerts were
+  delivered through it. The webhook is now listed like the other channels.
 - `install.sh` replaced its own running copy in place when run from the
   installation directory (`cd /opt/nodeglow && sudo sh install.sh`), so the
   shell read on in the new file and ended with a syntax error and exit status
