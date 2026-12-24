@@ -40,6 +40,8 @@ interface HassData {
     by_domain: Record<string, number>;
   };
   /** Absent in snapshots taken before Nodeglow collected them. */
+  recovery_mode?: boolean;
+  safe_mode?: boolean;
   unavailable_count?: number;
   unavailable?: HassUnavailable[];
   updates?: HassUpdate[];
@@ -140,6 +142,15 @@ export function HassDetail({ data }: { data: HassData }) {
           <KV label="Version" mono>{data.version}</KV>
           <KV label="Timezone">{data.timezone}</KV>
           <KV label="Components">{data.components}</KV>
+          {data.recovery_mode !== undefined && (
+            <KV label="Mode">
+              {data.recovery_mode
+                ? <StateLabel status="down">Recovery mode: configuration not loaded</StateLabel>
+                : data.safe_mode
+                  ? <StateLabel status="warning">Safe mode: custom integrations not loaded</StateLabel>
+                  : <StateLabel status="ok">Normal</StateLabel>}
+            </KV>
+          )}
         </KVGrid>
       </Card>
 
@@ -147,7 +158,7 @@ export function HassDetail({ data }: { data: HassData }) {
       {domains.length > 0 && (
         <Card as="section">
           <CardHeader title="Entities by domain" meta={`${domains.length}`} />
-          <ul className="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2 md:grid-cols-4 lg:grid-cols-5">
+          <ul className="grid grid-cols-2 gap-2 md:grid-cols-4 lg:grid-cols-5">
             {domains.map(([domain, count]) => (
               <li key={domain} className="flex min-w-0 items-center justify-between gap-2 rounded-ctl bg-surface-2 px-3 py-2">
                 <span className="truncate font-mono text-meta text-fg-2">{domain}</span>
