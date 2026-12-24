@@ -53,7 +53,7 @@ describe('general settings', () => {
 describe('notification settings', () => {
   it('sends blank secrets (keep) and clear flags only when asked', () => {
     const f = notifFromSettings(base);
-    const p = buildNotificationParams(f);
+    const p = buildNotificationParams(f, { isOperator: true });
     expect(p.get('notify_enabled')).toBe('on');
     expect(p.get('notify_grace_minutes')).toBe('5');
     expect(p.get('telegram_bot_token')).toBe('');
@@ -65,10 +65,19 @@ describe('notification settings', () => {
 
     const cleared = buildNotificationParams({
       ...f, clearSecrets: ['telegram_bot_token'], teamsUrl: 'https://x', teamsUrlClear: true,
-    });
+    }, { isOperator: true });
     expect(cleared.get('telegram_bot_token_clear')).toBe('1');
     expect(cleared.get('teams_webhook_url')).toBe('');
     expect(cleared.get('teams_webhook_url_clear')).toBe('1');
+  });
+
+  it('sends the installation public URL only for an operator', () => {
+    const f = { ...notifFromSettings({ ...base, public_url: 'https://ng.example' }) };
+    expect(buildNotificationParams(f, { isOperator: true }).get('public_url')).toBe('https://ng.example');
+    const tenant = buildNotificationParams(f, { isOperator: false });
+    expect(tenant.has('public_url')).toBe(false);
+    // The tenant's own settings are still sent.
+    expect(tenant.get('smtp_host')).toBe('smtp.example.com');
   });
 
   it('builds the digest body with numbers', () => {

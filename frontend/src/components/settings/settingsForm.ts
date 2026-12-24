@@ -336,7 +336,12 @@ export function notifFromSettings(s: SettingsData): NotifForm {
   };
 }
 
-export function buildNotificationParams(f: NotifForm): URLSearchParams {
+/**
+ * Form body of the notification save. The public URL is the installation's:
+ * only an operator sends it, so a tenant admin's save never depends on it
+ * (the backend keeps the stored value when the field is missing).
+ */
+export function buildNotificationParams(f: NotifForm, opts: { isOperator: boolean }): URLSearchParams {
   const params = new URLSearchParams();
   params.set('notify_enabled', f.notifyEnabled ? 'on' : '0');
   params.set('notify_grace_minutes', f.graceMinutes);
@@ -359,7 +364,7 @@ export function buildNotificationParams(f: NotifForm): URLSearchParams {
   params.set('notify_discord_min_severity', f.discordMinSev);
   params.set('notify_webhook_min_severity', f.webhookMinSev);
   params.set('notify_email_min_severity', f.emailMinSev);
-  params.set('public_url', f.publicUrl);
+  if (opts.isOperator) params.set('public_url', f.publicUrl);
   // Teams / Slack / ntfy secrets: blank keeps the stored value.
   params.set('teams_enabled', f.teamsEnabled ? '1' : '0');
   params.set('teams_webhook_url', f.teamsUrlClear ? '' : f.teamsUrl);

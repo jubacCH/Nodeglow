@@ -5,12 +5,15 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database import get_db, set_setting
+from database import get_db, get_setting, set_setting
 from services.tenant_keys import encrypt_secret
 from ratelimit import rate_limit
 from services.audit import log_action
 
-from ._helpers import log, require_admin
+from ._helpers import is_operator, log, require_admin
+
+PUBLIC_URL_OPERATOR_ONLY = ("The public URL is an installation setting; only an installation "
+                            "operator can change it.")
 
 router = APIRouter()
 
@@ -133,6 +136,16 @@ async def save_notifications(
         return err
     form = await request.form()
     oncall = {k: (str(form[k]) if k in form else None) for k in ONCALL_FORM_KEYS}
+    # The public URL is the installation's (sign-in redirects and alert links
+    # of every tenant). The form sends it back unchanged; only an operator
+    # may actually change it.
+    if public_url is not None and not is_operator(request):
+        current_url = ((await get_setting(db, "public_url", "")) or "").strip().rstrip("/")
+        if public_url.strip().rstrip("/") != current_url:
+            return JSONResponse({"ok": False, "error": PUBLIC_URL_OPERATOR_ONLY,
+                                 "message": PUBLIC_URL_OPERATOR_ONLY,
+                                 "code": "operator_required"}, status_code=403)
+        public_url = None
     extra_error = _validate_extra_channels(
         public_url=public_url, teams_webhook_url=teams_webhook_url,
         slack_webhook_url=slack_webhook_url, ntfy_server_url=ntfy_server_url,

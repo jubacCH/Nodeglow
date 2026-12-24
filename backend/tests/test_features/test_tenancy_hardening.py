@@ -169,6 +169,65 @@ async def test_operator_sets_the_installation_ai_key(env):
     assert await _installation_setting(env, "claude_api_key") != ""
 
 
+# ── 2b. The installation's public URL ────────────────────────────────────────
+
+_JSON = {"accept": "application/json"}
+
+
+async def _set_installation(env, key: str, value: str):
+    from models.settings import set_setting
+
+    async with env.sf() as s:
+        with tenant_scope(1):
+            await set_setting(s, key, value)
+
+
+async def test_tenant_admin_cannot_change_the_public_url(env):
+    await _set_installation(env, "public_url", "https://ng.example")
+    env.login_as(env.acme_session)
+    for value in ("https://evil.example", "http://ng.example"):
+        r = await env.client.post("/settings/notifications/save", headers=_JSON,
+                                  data={"public_url": value, "notify_enabled": "on"})
+        assert r.status_code == 403 and r.json()["code"] == "operator_required", (value, r.text)
+        # The settings page shows `message` next to the failed save.
+        assert "operator" in r.json()["message"], r.text
+    # A form without the field (what the UI sends for a tenant admin) saves
+    # the tenant's own settings, even after the operator changed the URL.
+    await _set_installation(env, "public_url", "https://moved.example")
+    r = await env.client.post("/settings/notifications/save", headers=_JSON,
+                              data={"smtp_host": "smtp.acme.example"})
+    assert r.status_code == 200, r.text
+    async with env.sf() as s:
+        from models.settings import get_setting
+
+        with tenant_scope(2):
+            assert await get_setting(s, "smtp_host") == "smtp.acme.example"
+    await _set_installation(env, "public_url", "https://ng.example")
+    # An empty field counts as not sent: nothing changes.
+    r = await env.client.post("/settings/notifications/save", headers=_JSON, data={"public_url": ""})
+    assert r.status_code == 200, r.text
+    assert await _installation_setting(env, "public_url") == "https://ng.example"
+    # The form sends the current value back unchanged: the tenant's own
+    # notification settings are saved.
+    r = await env.client.post("/settings/notifications/save", headers=_JSON,
+                              data={"public_url": "https://ng.example/", "notify_enabled": "on"})
+    assert r.status_code == 200, r.text
+    async with env.sf() as s:
+        from models.settings import get_setting
+
+        with tenant_scope(2):
+            assert await get_setting(s, "notify_enabled") == "1"
+    assert await _installation_setting(env, "public_url") == "https://ng.example"
+
+
+async def test_operator_changes_the_public_url(env):
+    env.login_as(env.op_session)
+    r = await env.client.post("/settings/notifications/save", headers=_JSON,
+                              data={"public_url": "https://monitor.example/"})
+    assert r.status_code == 200, r.text
+    assert await _installation_setting(env, "public_url") == "https://monitor.example"
+
+
 # ── 3. Support access manages no identities ──────────────────────────────────
 
 ACME = {"X-Nodeglow-Tenant": "2"}
