@@ -122,7 +122,6 @@ export function KubernetesDetail({ data }: { data: KubernetesData }) {
   const podTotals = data.pod_totals ?? null;
   const pvcTotals = data.pvc_totals ?? null;
   const wl = data.workload_totals ?? {};
-  const unavailable = data.unavailable ?? [];
   const truncated = Object.entries(data.truncated ?? {}).filter(([, v]) => v === true).map(([k]) => k);
   const problemPods = data.problem_pods ?? [];
   const problemWorkloads = data.problem_workloads ?? [];
@@ -140,13 +139,6 @@ export function KubernetesDetail({ data }: { data: KubernetesData }) {
 
   return (
     <div className="space-y-6">
-      {unavailable.length > 0 && (
-        <Card as="section" padding="sm">
-          <p className="text-ui text-fg-2">
-            Could not read: <span className="text-fg">{unavailable.join(', ')}</span>. These values show as unknown.
-          </p>
-        </Card>
-      )}
 
       {truncated.length > 0 && (
         <Card as="section" padding="sm">

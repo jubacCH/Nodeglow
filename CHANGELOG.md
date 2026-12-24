@@ -253,6 +253,8 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   which version of the real product it was last tested against, and marks the
   ones that never ran against a real system. The AdGuard Home and Gitea rows now
   describe what is actually collected (AdGuard Home shows no filter lists).
+  NetBox has been tested against NetBox 4.7.8 (v1 and v2 tokens, a token
+  without some permissions, host import).
 - One backend image. Releases publish `nodeglow-backend` only, labelled
   `AGPL-3.0-only`; the community build is gone. Installations of either 2.0.0
   image need nothing: the updater and `install.sh` switch them to
@@ -380,6 +382,17 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- An integration's poll interval changed in the edit dialog was dropped
+  without a word, and editing any other field of an instance removed an
+  interval set when it was created. It is now saved; an empty field returns to
+  the integration's default and an invalid value is refused.
+- Integrations polled one scheduler tick later than configured: a 60 s
+  integration ran every 120 s, a 300 s one every 360 s. The time a collection
+  takes no longer pushes the next one to the following tick.
+- Integration detail pages for NetBox, FortiGate, Kubernetes, Hetzner Cloud and
+  Exoscale showed the notice about what could not be read twice. The NetBox
+  prefix table no longer shows an always empty utilisation column (NetBox does
+  not report it).
 - Agent logs keep the time they were logged. The server parsed an agent
   log entry's timestamp in one format the agent never sends (journal and
   syslog file send `+00:00` with a fraction, the Windows event log seven

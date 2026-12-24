@@ -139,7 +139,7 @@ for longer but has not been through that test yet. Details are in the
 | **VMware vSphere** | Hosts, VMs, datastores, vCenter appliance health | Never ran against a real system |
 | **FortiGate** | CPU, memory, interfaces, IPsec tunnels, HA, FortiGuard licences | Never ran against a real system |
 | **Kubernetes** | Nodes, failing pods, stalled workloads, pending volume claims | Never ran against a real system |
-| **NetBox** | Sites, devices, VMs, prefixes, optional import into Hosts | Never ran against a real system |
+| **NetBox** | Sites, devices, VMs, prefixes, an incident per device marked failed, optional import into Hosts | NetBox 4.7.8 (2026-12-24) |
 | **Hetzner Cloud** | Servers, volumes, load balancers, traffic quota | Never ran against a real system |
 | **Infomaniak** | Products, expiry, locked or in maintenance | Never ran against a real system |
 | **Exoscale** | Instances, SKS clusters, DBaaS, load balancers | Never ran against a real system |

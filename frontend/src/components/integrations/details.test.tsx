@@ -12,6 +12,11 @@ import type { ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { CloudflareDetail } from './CloudflareDetail';
+import { ExoscaleDetail } from './ExoscaleDetail';
+import { FortigateDetail } from './FortigateDetail';
+import { HetznerDetail } from './HetznerDetail';
+import { KubernetesDetail } from './KubernetesDetail';
+import { NetboxDetail } from './NetboxDetail';
 import { NpmDetail } from './NpmDetail';
 import { PhpipamDetail } from './PhpipamDetail';
 import { ProxmoxDetail } from './ProxmoxDetail';
@@ -21,6 +26,7 @@ import { TechnitiumDetail } from './TechnitiumDetail';
 import { UnasDetail } from './UnasDetail';
 import { UnifiDetail } from './UnifiDetail';
 import cloudflare from './__fixtures__/cloudflare.json';
+import netbox from './__fixtures__/netbox.json';
 import npm from './__fixtures__/npm.json';
 import phpipam from './__fixtures__/phpipam.json';
 import proxmox from './__fixtures__/proxmox.json';
@@ -50,6 +56,7 @@ function text(Detail: ComponentType<{ data: any; configId?: number }>, data: unk
 
 const views: [string, ComponentType<{ data: any; configId?: number }>, unknown][] = [ // eslint-disable-line @typescript-eslint/no-explicit-any
   ['cloudflare', CloudflareDetail, cloudflare],
+  ['netbox', NetboxDetail, netbox],
   ['npm', NpmDetail, npm],
   ['phpipam', PhpipamDetail, phpipam],
   ['proxmox', ProxmoxDetail, proxmox],
@@ -146,5 +153,32 @@ describe('integration detail views', () => {
     const t = text(CloudflareDetail, cloudflare);
     expect(t).toContain('— | Requests 24h');
     expect(t).not.toContain('0 B | Bandwidth');
+  });
+
+  it('netbox shows the totals and the devices marked failed', () => {
+    const t = text(NetboxDetail, netbox);
+    expect(t).toContain(`${netbox.totals.devices} | Devices`);
+    expect(t).toContain(`${netbox.failed_devices.length} | Failed devices`);
+    expect(t).toContain('core-fw-1');
+  });
+
+  it('netbox shows the utilisation column only when NetBox sent a value', () => {
+    // The fixture is a NetBox 4.7.8 snapshot: its prefix API has no utilisation.
+    expect(text(NetboxDetail, netbox)).not.toContain('Utilisation');
+    const prefixes = netbox.prefixes.map((p, i) => ({ ...p, utilization: i === 0 ? 42.5 : null }));
+    const t = text(NetboxDetail, { ...netbox, prefixes });
+    expect(t).toContain('Utilisation');
+    expect(t).toContain('42.5 %');
+  });
+
+  // The detail page above the view already lists what could not be read.
+  it.each([
+    ['netbox', NetboxDetail],
+    ['fortigate', FortigateDetail],
+    ['kubernetes', KubernetesDetail],
+    ['hetzner', HetznerDetail],
+    ['exoscale', ExoscaleDetail],
+  ] as const)('%s leaves the "could not read" notice to the page', (_name, Detail) => {
+    expect(text(Detail, { unavailable: ['volumes (HTTP 403)'] })).not.toContain('volumes (HTTP 403)');
   });
 });

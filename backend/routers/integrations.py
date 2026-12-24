@@ -341,6 +341,21 @@ async def api_edit_instance(
         else:
             config_dict[field.key] = str(val).strip()
 
+    # Not a declared config field (see api_config_fields), so the loop above
+    # does not carry it: absent keeps the stored value, empty returns to the
+    # integration's default, anything else must be a positive whole number.
+    if "poll_interval_seconds" not in body:
+        if existing_config.get("poll_interval_seconds") not in (None, ""):
+            config_dict["poll_interval_seconds"] = existing_config["poll_interval_seconds"]
+    else:
+        raw_interval = str(body.get("poll_interval_seconds") or "").strip()
+        if raw_interval:
+            if not raw_interval.isdigit() or int(raw_interval) <= 0:
+                return JSONResponse(
+                    {"error": "Poll interval must be a whole number of seconds above 0"},
+                    status_code=400)
+            config_dict["poll_interval_seconds"] = int(raw_interval)
+
     fields = integration_cls.config_fields
     changed_endpoints = _endpoint_changed(fields, existing_config, config_dict)
     # Turning certificate verification off is as good as repointing the

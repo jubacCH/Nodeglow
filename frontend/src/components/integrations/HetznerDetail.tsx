@@ -1,7 +1,6 @@
 'use client';
 
 import { Badge } from '@/components/ui/Badge';
-import { Card } from '@/components/ui/Card';
 import { Table, THead, TBody, Tr, Th, Td } from '@/components/ui/Table';
 import type { HealthState } from '@/lib/status';
 import { StatGrid, StatTile, StateLabel, TableCard, UsageBar, isNum } from './parts';
@@ -149,13 +148,6 @@ export function HetznerDetail({ data }: { data: HetznerData }) {
 
   return (
     <div className="space-y-6">
-      {missing.size > 0 && (
-        <Card as="section" padding="sm">
-          <p className="text-ui text-fg-2">
-            Could not read: <span className="text-fg">{[...missing].join(', ')}</span>. These values show as unknown.
-          </p>
-        </Card>
-      )}
 
       <StatGrid cols={5}>
         <StatTile label="Servers" value={servers.length} />
