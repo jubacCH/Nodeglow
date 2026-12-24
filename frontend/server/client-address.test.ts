@@ -119,6 +119,18 @@ describe('client address for the backend', () => {
     expect(req.headers['x-forwarded-for']).toBe('203.0.113.9');
     expect(req.rawHeaders).toEqual(['Host', 'x', 'X-Forwarded-For', '203.0.113.9']);
   });
+
+  it('drops a client-sent value when the peer address is unknown', () => {
+    const req = {
+      socket: {},
+      headers: { host: 'x', 'x-forwarded-for': '6.6.6.6' } as Record<string, string>,
+      rawHeaders: ['Host', 'x', 'X-Forwarded-For', '6.6.6.6'],
+    };
+    setClientAddress(req, defaults);
+    expect(req.headers).not.toHaveProperty('x-forwarded-for');
+    expect(req.headers.host).toBe('x');
+    expect(req.rawHeaders).toEqual(['Host', 'x']);
+  });
 });
 
 describe('preload in a running server', () => {

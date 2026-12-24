@@ -94,11 +94,16 @@ function clientAddress(req, trusted) {
   return client;
 }
 
-/** Replace the request's X-Forwarded-For with the client address (in place). */
+/**
+ * Replace the request's X-Forwarded-For with the client address (in place).
+ * When no client can be resolved (the socket has no peer address), the header
+ * is removed instead, so the backend falls back to the frontend's own address
+ * rather than believing a value the client sent.
+ */
 function setClientAddress(req, trusted) {
   const client = clientAddress(req, trusted);
-  if (!client) return;
-  req.headers['x-forwarded-for'] = client;
+  if (client) req.headers['x-forwarded-for'] = client;
+  else delete req.headers['x-forwarded-for'];
   // Kept in sync for code that reads the raw header list.
   if (Array.isArray(req.rawHeaders)) {
     const raw = [];
@@ -107,7 +112,7 @@ function setClientAddress(req, trusted) {
         raw.push(req.rawHeaders[i], req.rawHeaders[i + 1]);
       }
     }
-    raw.push('X-Forwarded-For', client);
+    if (client) raw.push('X-Forwarded-For', client);
     req.rawHeaders.splice(0, req.rawHeaders.length, ...raw);
   }
 }
