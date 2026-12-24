@@ -29,4 +29,13 @@ describe('schedulerRow', () => {
   it('never shows a stopped scheduler as fine', () => {
     expect(schedulerRow({ mode: 'single', state: 'stopped', jobs_running: false }, 40, 0).state).toBe('down');
   });
+
+  it('shows the state alone when the job list is not reported', () => {
+    expect(schedulerRow({ mode: 'single', state: 'running', jobs_running: true }, null, 0)).toEqual({
+      state: 'ok', detail: 'Running', label: 'Running',
+    });
+    expect(schedulerRow({ mode: 'leader-election', state: 'leader', jobs_running: true }, null, 0).state).toBe('ok');
+    expect(schedulerRow({ mode: 'single', state: 'stopped', jobs_running: false }, null, 0).state).toBe('down');
+    expect(schedulerRow(undefined, null, 0).state).toBe('unknown');
+  });
 });

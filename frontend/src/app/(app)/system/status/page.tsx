@@ -27,17 +27,24 @@ import { useToastStore } from '@/stores/toast';
 
 /* ---------- Types ---------- */
 
+/**
+ * GET /api/system/status. Only the installation operator gets the
+ * installation's figures (`installation_details`): server, process, pool,
+ * scheduler jobs, table sizes. Everyone else gets the tenant's own counts
+ * and the state of each component; those fields are null, empty or missing.
+ */
 interface SystemStatus {
+  installation_details?: boolean;
   application: {
     version: string;
-    uptime_seconds: number;
-    uptime_human: string;
-    python_version: string;
-    platform: string;
-    hostname: string;
-    pid: number;
-    start_time: string;
-    git_commit: string;
+    uptime_seconds?: number;
+    uptime_human?: string;
+    python_version?: string;
+    platform?: string;
+    hostname?: string;
+    pid?: number;
+    start_time?: string;
+    git_commit?: string;
   };
   system: {
     cpu_count: number;
@@ -57,7 +64,7 @@ interface SystemStatus {
     disk_io: { read_gb?: number; write_gb?: number };
     net_io: { sent_gb?: number; recv_gb?: number };
     net_if: Array<{ name: string; ip: string; up: boolean; speed: number }>;
-  };
+  } | null;
   process: {
     rss_mb: number;
     vms_mb: number;
@@ -66,7 +73,7 @@ interface SystemStatus {
     connections: number;
     cpu_user: number;
     cpu_system: number;
-  };
+  } | null;
   database: {
     db_size?: string;
     host_count?: number;
@@ -90,7 +97,7 @@ interface SystemStatus {
     checked_out?: number;
     overflow?: number;
     max_overflow?: number;
-  };
+  } | null;
   scheduler_jobs: Array<{
     id: string;
     name: string;
@@ -368,6 +375,8 @@ export default function SystemStatusPage() {
           const intDown = ints.filter((i) => i.ok === false).length;
           const intUnknown = ints.filter((i) => i.ok == null).length;
           const intState: HealthState = ints.length === 0 ? 'unknown' : intDown > 0 ? 'down' : intUnknown > 0 ? 'unknown' : 'ok';
+          // Older backends do not send the flag and always sent everything.
+          const installation = status.installation_details !== false;
           const jobs = status.scheduler_jobs ?? [];
           const channels = Object.entries(ops.notification_channels).filter(([, on]) => on).map(([k]) => k);
           const forecast = status.disk_forecast;
@@ -387,8 +396,10 @@ export default function SystemStatusPage() {
                     />
                     <ComponentRow
                       name="Database"
-                      state={db.error ? 'down' : db.db_size ? 'ok' : 'unknown'}
-                      detail={db.error ?? (db.db_size ? `${db.db_size} · ${status.pool.checked_out ?? '—'} of ${status.pool.size ?? '—'} connections in use` : 'No figures reported')}
+                      state={db.error ? 'down' : db.db_size || db.host_count !== undefined ? 'ok' : 'unknown'}
+                      detail={db.error ?? (db.db_size
+                        ? `${db.db_size} · ${status.pool?.checked_out ?? '—'} of ${status.pool?.size ?? '—'} connections in use`
+                        : db.host_count !== undefined ? 'Answering' : 'No figures reported')}
                     />
                     <ComponentRow
                       name="Ping checks"
@@ -409,7 +420,7 @@ export default function SystemStatusPage() {
                     />
                     <ComponentRow
                       name="Background jobs"
-                      {...schedulerRow(status.scheduler, jobs.length, jobs.filter((j) => j.next_run === 'paused').length)}
+                      {...schedulerRow(status.scheduler, installation ? jobs.length : null, jobs.filter((j) => j.next_run === 'paused').length)}
                     />
                     <ComponentRow name="External monitor" {...heartbeatRow(ops.heartbeat)} />
                   </ul>
@@ -417,20 +428,24 @@ export default function SystemStatusPage() {
 
                 <Card as="section" aria-labelledby="h-app" className="lg:col-span-5">
                   <CardHeader title="Application" titleId="h-app" actions={<Badge className="font-mono">{app.version || 'dev'}</Badge>} />
-                  <dl>
-                    <StatRow label="Uptime" value={app.uptime_human} />
-                    <StatRow label="Started" value={app.start_time} />
-                    <StatRow label="Hostname" value={app.hostname} mono />
-                    <StatRow label="Git commit" value={app.git_commit} mono />
-                    <StatRow label="Python" value={app.python_version} />
-                    <StatRow label="PID" value={app.pid} mono />
-                    <StatRow label="Platform" value={app.platform.split('-').slice(0, 2).join(' ')} />
-                  </dl>
+                  {app.hostname !== undefined ? (
+                    <dl>
+                      <StatRow label="Uptime" value={app.uptime_human} />
+                      <StatRow label="Started" value={app.start_time} />
+                      <StatRow label="Hostname" value={app.hostname} mono />
+                      <StatRow label="Git commit" value={app.git_commit} mono />
+                      <StatRow label="Python" value={app.python_version} />
+                      <StatRow label="PID" value={app.pid} mono />
+                      <StatRow label="Platform" value={(app.platform ?? '').split('-').slice(0, 2).join(' ')} />
+                    </dl>
+                  ) : (
+                    <p className="text-ui text-fg-2">Server, resources and background jobs are shown to the operator of this installation.</p>
+                  )}
                 </Card>
               </div>
 
               {/* Resources */}
-              <div className="grid gap-4 md:grid-cols-3">
+              {sys && <div className="grid gap-4 md:grid-cols-3">
                 <UsageCard
                   title="CPU"
                   pct={sys.cpu_pct}
@@ -471,7 +486,7 @@ export default function SystemStatusPage() {
                     </p>
                   )}
                 </UsageCard>
-              </div>
+              </div>}
 
               {/* Software updates */}
               {isOperator && <Card as="section" aria-labelledby="h-updates">
@@ -562,7 +577,7 @@ export default function SystemStatusPage() {
                         <StatRow label="Hosts" value={n(db.host_count)} />
                         <StatRow label="Ping results" value={n(db.result_count)} />
                         <StatRow label="Integrations" value={n(db.config_count)} />
-                        <StatRow label="Snapshots" value={n(db.snapshot_count)} />
+                        {db.snapshot_count !== undefined && <StatRow label="Snapshots" value={n(db.snapshot_count)} />}
                         <StatRow label="Syslog messages" value={n(db.syslog_count)} />
                       </dl>
                       {status.top_tables?.length > 0 && (
@@ -584,7 +599,7 @@ export default function SystemStatusPage() {
               </div>
 
               {/* Integrations + jobs */}
-              <div className="grid gap-4 md:grid-cols-2">
+              <div className={cn('grid gap-4', installation && 'md:grid-cols-2')}>
                 <Card as="section" aria-labelledby="h-int">
                   <CardHeader title="Integration health" titleId="h-int" meta={ints.length ? `${ints.length} configured` : undefined} />
                   {ints.length > 0 ? (
@@ -607,7 +622,7 @@ export default function SystemStatusPage() {
                   )}
                 </Card>
 
-                <Card as="section" aria-labelledby="h-jobs">
+                {installation && <Card as="section" aria-labelledby="h-jobs">
                   <CardHeader title="Background jobs" titleId="h-jobs" meta={jobs.length ? `${jobs.length} jobs` : undefined} />
                   {jobs.length > 0 ? (
                     <ul className="max-h-[280px] divide-y divide-border overflow-y-auto">
@@ -623,11 +638,11 @@ export default function SystemStatusPage() {
                   ) : (
                     <EmptyState compact title="No scheduler jobs reported" />
                   )}
-                </Card>
+                </Card>}
               </div>
 
               {/* Process + pool */}
-              <div className="grid gap-4 md:grid-cols-2">
+              {status.process && status.pool && <div className="grid gap-4 md:grid-cols-2">
                 <Card as="section" aria-labelledby="h-proc">
                   <CardHeader title="Process" titleId="h-proc" />
                   <dl className="grid gap-x-6 sm:grid-cols-2">
@@ -648,7 +663,7 @@ export default function SystemStatusPage() {
                     <StatRow label="Overflow" value={`${n(status.pool.overflow)} / ${n(status.pool.max_overflow)}`} />
                   </dl>
                 </Card>
-              </div>
+              </div>}
 
               {/* Dashboard API performance */}
               {status.dashboard_perf?.sections && (() => {

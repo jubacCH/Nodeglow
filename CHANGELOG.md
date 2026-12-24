@@ -259,6 +259,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   probe-only.
 
 ### Changed
+- System status: the server's details (host name, platform, CPU, memory and
+  disk, process, connection pool, background job list, database and table
+  sizes, dashboard timing) are shown to admins only (in a multi-tenant
+  installation, operators). Other users still see the installed version, the
+  state of each component and their own counts of hosts, integrations,
+  incidents, rules and messages.
 - System requirements (docs/OPERATIONS.md) now rest on a load test: 500 hosts,
   100 agents and 50 syslog messages/s, with measured memory, CPU, check round
   and page times. The syslog rate limits (`NODEGLOW_SYSLOG_RATE_MAX`,
