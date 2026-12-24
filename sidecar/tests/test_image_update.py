@@ -6,6 +6,7 @@ injected, cosign's presence is a lambda.
 import json
 import os
 import re
+import subprocess
 import sys
 
 import pytest
@@ -776,6 +777,137 @@ def test_failed_clickhouse_step_holds_the_version_it_started(tmp_path):
     assert state.by_name("restart").status == "pending"
 
 
+def times_out(docker, match):
+    """Commands ``match(argv)`` selects raise TimeoutExpired, like ``subprocess.run``."""
+    plain = docker._clickhouse
+
+    def hung(argv):
+        if match(argv):
+            raise subprocess.TimeoutExpired(argv, 30)
+        return plain(argv)
+
+    docker._clickhouse = hung
+
+
+def test_a_step_server_that_never_answers_in_time_holds_the_version_it_started(tmp_path):
+    """`docker exec` into 25.8 times out on every poll (a busy host).
+
+    The timeout is a failure like any other: the previous release files come
+    back, pinned to 25.8, and ClickHouse runs on it again.
+    """
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+    step = "nodeglow-clickhouse-step-25.8"
+    times_out(docker, lambda argv: argv[:3] == ["docker", "exec", step])
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert state.by_name("clickhouse").status == "failed"
+    assert "ClickHouse 25.8 did not come up on the data" in state.error
+    assert f"ClickHouse is starting on {CH}:25.8-alpine" in state.error
+    assert "the previous release files are back" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.8-alpine")
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert docker.ch_running == f"{CH}:25.8-alpine" and not docker.ch_stopped
+    assert read(ctx.repo_path, iu.CLICKHOUSE_MARKER) == "25.8\n"
+    assert step not in docker.ch_left
+
+
+def test_a_step_start_that_times_out_holds_the_version_it_started(tmp_path):
+    """`docker run` of 25.8 times out: it may have started anyway."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+    plain = docker._clickhouse
+
+    def hung(argv):
+        result = plain(argv)
+        if argv[:2] == ["docker", "run"] and argv[-1] == f"{CH}:25.8-alpine":
+            raise subprocess.TimeoutExpired(argv, 120)
+        return result
+
+    docker._clickhouse = hung
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "could not start ClickHouse 25.8" in state.error
+    assert "timed out" in state.error
+    assert f"ClickHouse is starting on {CH}:25.8-alpine" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.8-alpine")
+    assert docker.ch_running == f"{CH}:25.8-alpine" and not docker.ch_stopped
+    # the step container that may have started is removed before the real one starts
+    assert "nodeglow-clickhouse-step-25.8" not in docker.ch_left
+    rm = docker.calls.index(["docker", "rm", "-f", "nodeglow-clickhouse-step-25.8"],
+                            docker.calls.index(next(c for c in docker.calls
+                                                    if c[:2] == ["docker", "run"]
+                                                    and c[-1] == f"{CH}:25.8-alpine")))
+    up = max(i for i, c in enumerate(docker.calls) if "compose" in c and "up" in c)
+    assert rm < up
+
+
+def test_a_stop_that_times_out_leaves_clickhouse_as_it_was(tmp_path):
+    """Before the first start a timeout is refused like any other failure."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+    times_out(docker, lambda argv: argv == ["docker", "stop", "-t", "120", "ch1"])
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "could not stop ClickHouse" in state.error and "timed out" in state.error
+    assert iu.MIGRATED_ONLY in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert not any("--volumes-from" in c for c in docker.calls)
+    assert not os.path.exists(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER))
+
+
+def test_a_version_check_that_times_out_puts_the_release_files_back(tmp_path):
+    """`docker compose config` times out while the clickhouse step reads the versions."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+    in_step = []
+    times_out(docker, lambda argv: bool(in_step) and "compose" in argv
+              and argv[-3:] == ["config", "--format", "json"])
+
+    def clickhouse(c):
+        in_step.append(True)
+        return iu.step_clickhouse(c)
+
+    walk = [(name, clickhouse if name == "clickhouse" else fn) for name, fn in steps()]
+
+    state = run_update(ctx, steps=walk)
+
+    assert state.status == "failed"
+    assert state.by_name("clickhouse").status == "failed", state.error
+    assert "timed out" in state.error
+    assert iu.MIGRATED_ONLY in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert not any(c[:2] == ["docker", "stop"] for c in docker.calls)
+
+def test_a_compose_file_that_cannot_be_pinned_says_so(tmp_path, monkeypatch):
+    """An OSError while pinning ends in the explicit WARNING, not an unhandled error."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, ch_fail={f"{CH}:25.8-alpine"})
+    ctx = ch_ctx(tmp_path, docker)
+    real_open = open
+
+    def no_compose(path, *args, **kwargs):
+        if path == ctx.compose_file:
+            raise PermissionError(13, "Permission denied", path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(iu, "open", no_compose, raising=False)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "ClickHouse 25.8 did not come up on the data" in state.error
+    assert f"WARNING: set the clickhouse image in docker-compose.yml to {CH}:25.8-alpine" \
+        in state.error
+
+
 def slow_target(docker, polls):
     """The real container on the target answers only after ``polls`` attempts."""
     plain = docker._clickhouse
@@ -911,6 +1043,22 @@ def test_catch_up_walks_clickhouse_after_an_update_by_the_old_updater(tmp_path):
     # Only ClickHouse was touched.
     ups = [c for c in docker.calls if "compose" in c and "up" in c]
     assert ups and all(c[-1] == "clickhouse" for c in ups)
+
+
+def test_catch_up_step_server_timeout_holds_the_version_it_started(tmp_path):
+    docker, ctx = updated_by_old_updater(tmp_path)
+    step = "nodeglow-clickhouse-step-25.8"
+    times_out(docker, lambda argv: argv[:3] == ["docker", "exec", step])
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert "ClickHouse 25.8 did not come up on the data" in state.error
+    assert f"ClickHouse is starting on {CH}:25.8-alpine" in state.error
+    assert iu.UPDATER_RECREATE_CMD in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.8-alpine")
+    assert docker.ch_running == f"{CH}:25.8-alpine" and not docker.ch_stopped
+    assert read(ctx.repo_path, iu.CLICKHOUSE_MARKER) == "25.8\n"
 
 
 def test_catch_up_is_not_needed_when_versions_match(tmp_path):

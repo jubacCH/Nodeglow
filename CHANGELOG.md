@@ -356,7 +356,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   as `install.sh` does. After a move, `install.sh` starts ClickHouse alone
   and waits until it answers on the new version before it starts the rest of
   the stack (with `--no-start` it stops there). The servers started for the
-  steps in between run without a network.
+  steps in between run without a network. A docker command that hangs
+  until its timeout, or cannot run at all, counts as a failed step like any
+  other, and the real ClickHouse is started again only after the step
+  servers are gone.
   To retry a failed move, the error says to run
   `docker compose up -d --no-deps --force-recreate updater`: a plain
   `up -d updater` leaves the unchanged updater running, and the catch-up

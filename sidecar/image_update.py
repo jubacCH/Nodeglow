@@ -46,14 +46,17 @@ Stdlib only, all I/O through :class:`orchestrator.Ctx` (plus an injectable
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
+import subprocess
 import urllib.request
 
 from orchestrator import (
     DOCKER_SOCKET,
+    CmdResult,
     HEALTH_POLL,
     MAX_ERROR_CHARS,
     MIN_FREE_BYTES,
@@ -765,15 +768,17 @@ def _start_clickhouse_once(ctx: Ctx, container: str, image: str, version) -> Non
     """
     name = f"{ctx.compose_project}-clickhouse-step-{_fmt(version)}"
     ctx.run_cmd(["docker", "rm", "-f", name], timeout=30)
-    # No network: the step is driven through `docker exec` only, and the
-    # throwaway server must not serve the data to anything on a bridge.
-    run = ctx.run_cmd(["docker", "run", "-d", "--name", name, "--network", "none",
-                       "--label", f"{CLICKHOUSE_STEP_LABEL}={container}",
-                       "--volumes-from", container, image], timeout=120)
-    if run.returncode != 0:
-        raise StepError(f"could not start ClickHouse {_fmt(version)}: "
-                        f"{(run.stderr or '')[-MAX_ERROR_CHARS:]}")
     try:
+        # No network: the step is driven through `docker exec` only, and the
+        # throwaway server must not serve the data to anything on a bridge.
+        run = ctx.run_cmd(["docker", "run", "-d", "--name", name, "--network", "none",
+                           "--label", f"{CLICKHOUSE_STEP_LABEL}={container}",
+                           "--volumes-from", container, image], timeout=120)
+        if run.returncode != 0:
+            # A `docker run` that timed out may have started the server all
+            # the same: `finally` removes it.
+            raise StepError(f"could not start ClickHouse {_fmt(version)}: "
+                            f"{(run.stderr or '')[-MAX_ERROR_CHARS:]}")
         waited = 0
         while True:
             if _clickhouse_server_version(ctx, name) == version:
@@ -793,7 +798,10 @@ def _start_clickhouse_once(ctx: Ctx, container: str, image: str, version) -> Non
             raise StepError(f"could not stop ClickHouse {_fmt(version)}: "
                             f"{(stop.stderr or '')[-MAX_ERROR_CHARS:]}")
     finally:
-        ctx.run_cmd(["docker", "rm", "-f", name], timeout=30)
+        gone = ctx.run_cmd(["docker", "rm", "-f", name], timeout=30)
+    if gone.returncode != 0:
+        raise StepError(f"could not remove ClickHouse step container {name}, which may still "
+                        f"use the data: {(gone.stderr or '')[-MAX_ERROR_CHARS:]}")
 
 
 def pin_clickhouse_image(path: str, old: str, new: str) -> bool:
@@ -804,13 +812,17 @@ def pin_clickhouse_image(path: str, old: str, new: str) -> bool:
     """
     pattern = re.compile(r"^(\s*image:\s*)([\"']?)" + re.escape(old) + r"\2(\s*(?:#.*)?)$",
                          re.MULTILINE)
-    with open(path) as fh:
-        text = fh.read()
-    text, count = pattern.subn(lambda m: f"{m[1]}{m[2]}{new}{m[2]}{m[3]}", text)
-    if count != 1:
+    try:
+        with open(path) as fh:
+            text = fh.read()
+        text, count = pattern.subn(lambda m: f"{m[1]}{m[2]}{new}{m[2]}{m[3]}", text)
+        if count != 1:
+            return False
+        with open(path, "w") as fh:
+            fh.write(text)
+    except OSError:
+        # The callers turn False into an explicit "set it by hand" warning.
         return False
-    with open(path, "w") as fh:
-        fh.write(text)
     return True
 
 
@@ -858,6 +870,13 @@ def _hold_clickhouse(ctx: Ctx, compose_image: str, image: str, target_image: str
         ctx.log(f"could not pin {image} in {ctx.compose_file}")
         return (f"WARNING: set the clickhouse image in docker-compose.yml to {image} by hand, "
                 f"never older, then run `docker compose up -d clickhouse`{files}.")
+    if container:
+        try:
+            _remove_step_containers(ctx, container)
+        except StepError as exc:
+            return (f"docker-compose.yml pins {image}, but ClickHouse was not started: {exc}. "
+                    f"Remove it (`docker rm -f`), then run `docker compose up -d clickhouse`"
+                    f"{files}.")
     up = _compose(ctx, "up", "-d", "--no-deps", CLICKHOUSE_SERVICE, timeout=RESTART_TIMEOUT)
     if up.returncode != 0:
         return (f"docker-compose.yml pins {image}, but ClickHouse did not start on it: "
@@ -962,6 +981,35 @@ def _remove_step_containers(ctx: Ctx, container: str) -> None:
                             f"still use the data: {(gone.stderr or '')[-MAX_ERROR_CHARS:]}")
 
 
+@contextlib.contextmanager
+def _commands_fail_instead_of_raising(ctx: Ctx):
+    """``ctx.run_cmd`` returns a failed result where it would raise.
+
+    ``subprocess.run`` raises on a timeout (a server loading its tables on a
+    busy host, a hung daemon) and ``OSError`` if docker cannot be run. Inside
+    the ClickHouse steps that must go through the same path as any failed
+    command: an update run that cannot read the versions puts the release
+    files back, and the walk's failure rule (``refuse``, ``_hold_clickhouse``)
+    runs docker commands of its own.
+    """
+    run_cmd = ctx.run_cmd
+
+    def no_raise(argv, *args, **kwargs):
+        try:
+            return run_cmd(argv, *args, **kwargs)
+        except subprocess.TimeoutExpired as exc:
+            return CmdResult(124, "", f"{' '.join(map(str, argv))}: timed out after "
+                                      f"{exc.timeout}s")
+        except OSError as exc:
+            return CmdResult(127, "", f"{' '.join(map(str, argv))}: {exc}")
+
+    ctx.run_cmd = no_raise
+    try:
+        yield
+    finally:
+        ctx.run_cmd = run_cmd
+
+
 def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, target,
                      catch_up: bool) -> str:
     """Pull every image, then start each LTS in between once and the target last.
@@ -1009,21 +1057,22 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
         return StepError(f"{message}. {kept}. To retry, set it back to {target_image} "
                          f"and run `{UPDATER_RECREATE_CMD}`")
 
-    for image in dict.fromkeys([*images, target_image]):
-        pulled = ctx.run_cmd(["docker", "pull", image], timeout=PULL_TIMEOUT)
-        if pulled.returncode != 0:
-            versions = ", ".join(_fmt(v) for v in [*steps, target])
-            raise refuse(f"could not pull {image}, needed to move ClickHouse from "
-                         f"{_fmt(current)} to {_fmt(target)} one LTS at a time: "
-                         f"{(pulled.stderr or '')[-200:]}. Offline: `docker load` "
-                         f"the ClickHouse images {versions}")
     try:
+        for image in dict.fromkeys([*images, target_image]):
+            pulled = ctx.run_cmd(["docker", "pull", image], timeout=PULL_TIMEOUT)
+            if pulled.returncode != 0:
+                versions = ", ".join(_fmt(v) for v in [*steps, target])
+                raise StepError(f"could not pull {image}, needed to move ClickHouse from "
+                                f"{_fmt(current)} to {_fmt(target)} one LTS at a time: "
+                                f"{(pulled.stderr or '')[-200:]}. Offline: `docker load` "
+                                f"the ClickHouse images {versions}")
         _remove_step_containers(ctx, container)
-    except StepError as exc:
+        stop = ctx.run_cmd(["docker", "stop", "-t", "120", container], timeout=180)
+        if stop.returncode != 0:
+            raise StepError(f"could not stop ClickHouse: "
+                            f"{(stop.stderr or '')[-MAX_ERROR_CHARS:]}")
+    except Exception as exc:  # anything at all: nothing was started yet
         raise refuse(str(exc)) from exc
-    stop = ctx.run_cmd(["docker", "stop", "-t", "120", container], timeout=180)
-    if stop.returncode != 0:
-        raise refuse(f"could not stop ClickHouse: {(stop.stderr or '')[-MAX_ERROR_CHARS:]}")
 
     # From the first start on, nothing older than the newest version started
     # (``held``) may run on the data again. The record is written before each
@@ -1042,7 +1091,7 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
             raise StepError(f"docker compose up clickhouse failed: "
                             f"{(up.stderr or '')[-MAX_ERROR_CHARS:]}")
         _wait_clickhouse_on(ctx, target)
-    except StepError as failure:
+    except Exception as failure:  # not only StepError: the failure rule holds for any
         mine = held == target_image  # this run's own `up` may have recreated it
         retry = (f"set the image back to {target_image} and run `{UPDATER_RECREATE_CMD}`"
                  if catch_up else "update again")
@@ -1071,6 +1120,11 @@ def _needs_walk(old_image, current, target) -> bool:
 
 
 def step_clickhouse(ctx: Ctx) -> str:
+    with _commands_fail_instead_of_raising(ctx):
+        return _step_clickhouse(ctx)
+
+
+def _step_clickhouse(ctx: Ctx) -> str:
     """Move ClickHouse to the version of the new compose file, one LTS at a time.
 
     ``restart`` recreates only the Nodeglow containers, so without this step a
@@ -1112,6 +1166,11 @@ def step_clickhouse(ctx: Ctx) -> str:
 
 def clickhouse_behind(ctx: Ctx) -> bool:
     """True if ClickHouse runs an older version than the compose file names."""
+    with _commands_fail_instead_of_raising(ctx):
+        return _clickhouse_behind(ctx)
+
+
+def _clickhouse_behind(ctx: Ctx) -> bool:
     try:
         container, old_image, current, _, target = _clickhouse_state(ctx)
     except StepError as exc:
@@ -1122,6 +1181,11 @@ def clickhouse_behind(ctx: Ctx) -> bool:
 
 
 def step_clickhouse_catch_up(ctx: Ctx) -> str:
+    with _commands_fail_instead_of_raising(ctx):
+        return _step_clickhouse_catch_up(ctx)
+
+
+def _step_clickhouse_catch_up(ctx: Ctx) -> str:
     container, old_image, current, target_image, target = _clickhouse_state(ctx)
     if not (container and old_image and current and target) or target < current \
             or not _needs_walk(old_image, current, target):
