@@ -623,4 +623,6 @@ main() {
 }
 
 # NODEGLOW_INSTALL_SOURCED=1 loads the functions without running (tests).
-[ "${NODEGLOW_INSTALL_SOURCED:-0}" = 1 ] || main "$@"
+# The exit keeps the shell from reading on if this file is rewritten in place
+# while it runs.
+[ "${NODEGLOW_INSTALL_SOURCED:-0}" = 1 ] || { main "$@"; exit $?; }

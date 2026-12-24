@@ -74,3 +74,43 @@ def test_same_file_as_source_is_left_alone(tmp_path):
     assert res.returncode == 0, res.stderr
     assert "UPGRADE-FINISHED" in res.stdout
     assert (install / "install.sh").read_text() == before
+
+
+# Size of scripts/install.sh in v2.0.0 (`git show v2.0.0:scripts/install.sh |
+# wc -c`). That release still copies the new install.sh over its running copy,
+# so after its main() returns the shell reads on in the *new* file from this
+# byte offset. Whatever starts there must not run as a command.
+V2_0_0_INSTALL_SH_SIZE = 23897
+
+
+def _shells():
+    found = []
+    for sh in ("sh", "dash", "bash"):
+        if subprocess.run(["sh", "-c", f"command -v {sh}"],
+                          capture_output=True).returncode == 0:
+            found.append(sh)
+    return found
+
+
+@pytest.mark.parametrize("shell", _shells())
+def test_upgrade_from_2_0_0_runs_nothing_from_the_new_copy(tmp_path, shell):
+    target = tmp_path / "install.sh"
+    head = "set -eu\n"
+    tail = f'cp "{INSTALL_SH}" "$0"\n'
+    pad = V2_0_0_INSTALL_SH_SIZE - len(head) - len(tail)
+    # Comment lines, the last one cut to fit.
+    filler = ("# old install.sh " + "-" * 60 + "\n") * (pad // 78 + 1)
+    filler = filler[: pad - 1] + "\n"
+    body = head + filler + tail
+    assert len(body.encode()) == V2_0_0_INSTALL_SH_SIZE
+    target.write_text(body)
+    res = subprocess.run([shell, "install.sh"], cwd=tmp_path, capture_output=True,
+                         text=True, timeout=60)
+    # Only a parse error is acceptable: no output, no "not found", no other
+    # command run. If this fails, an edit to install.sh moved a complete
+    # command line to this offset; move it (e.g. pad a comment) so the 2.0.0
+    # shell hits a syntax error again.
+    assert res.stdout == ""
+    errors = res.stderr.strip().splitlines()
+    assert len(errors) == 1 and "syntax error" in errors[0].lower(), res.stderr
+    assert res.returncode == 2, res.stderr

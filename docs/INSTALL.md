@@ -230,6 +230,12 @@ and ClickHouse config (old copies kept as `*.bak-<time>`), loads or pulls the
 images and recreates the containers. The backend applies migrations on start
 and refuses to start if they fail.
 
+**Upgrading from 2.0.0:** the `install.sh` of 2.0.0 overwrites itself while it
+runs. After the upgrade has finished it prints one syntax error and exits
+with status 2. The error is harmless: check with `docker compose ps` that the
+containers are up and `cat VERSION` that the new version is in place. Later
+versions replace the file by rename and exit with status 0.
+
 ### Customising the compose file
 
 `docker-compose.yml` in the installation directory belongs to the release and
