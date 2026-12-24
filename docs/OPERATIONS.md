@@ -364,20 +364,89 @@ docker compose exec -T db pg_dump -U nodeglow -Fc nodeglow | gzip > backup.dump.
 
 ### Restoring
 
+Paste the block as a whole. Each step runs only if the one before it
+succeeded, so the databases are swapped only after a clean restore:
+
+<!-- restore-block: tested by backend/tests/restore_fresh_host.sh -->
 ```bash
-# Stop the application so nothing writes while restoring
-docker compose stop nodeglow frontend
+# Stop everything that uses the database, the scheduled backup in `updater` included
+docker compose stop nodeglow frontend updater
 
-gunzip -c backup.dump.gz | docker compose exec -T db \
-  pg_restore -U nodeglow -d nodeglow --clean --if-exists
+# Check the file, restore into a new, empty database next to the current one,
+# and swap the two only if every step succeeded, keeping the current one
+gunzip -t backup.dump.gz \
+  && docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore \
+  && docker compose exec -T db createdb -U nodeglow nodeglow_restore \
+  && gunzip -c backup.dump.gz | docker compose exec -T db \
+       pg_restore -U nodeglow -d nodeglow_restore --no-privileges --exit-on-error \
+  && docker compose exec -T db psql -U nodeglow -d postgres -1 -v ON_ERROR_STOP=1 \
+       -c 'ALTER DATABASE nodeglow RENAME TO nodeglow_before_restore' \
+       -c 'ALTER DATABASE nodeglow_restore RENAME TO nodeglow' \
+  && echo restore-ok
 
-docker compose start nodeglow frontend
+docker compose start nodeglow frontend updater
 ```
 
-The container applies any outstanding migrations on start, so restoring an
-older dump onto newer code is safe. Check the backend log afterwards: the line
-`Encryption key fingerprint: …` must match the fingerprint you escrowed with
-the key (next section), otherwise the restored credentials will not decrypt.
+The current database stays untouched until the swap. If the backup path is
+wrong, or the file is truncated or corrupt, `gunzip -t` or `pg_restore` fails,
+nothing after it runs, `restore-ok` is not printed and `nodeglow` still holds
+the current data: fix the cause and run the block again.
+
+A `pg_restore` that stopped part-way (a truncated dump, a full disk) leaves a
+half-filled `nodeglow_restore` behind. The block drops it on its next run, but
+if you do not run it again soon, or the disk is full, remove it now. Until
+then it takes up the space it was given, and on a full disk the restarted
+installation cannot write:
+
+<!-- restore-cleanup: tested by backend/tests/restore_fresh_host.sh -->
+```bash
+docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore
+```
+
+The swap runs in one
+transaction, so it either renames both databases or neither; it fails with
+`database "nodeglow" is being accessed by other users` while anything still
+connects to it. The `db` health check connects for a moment every few seconds,
+so this error can show up even with every service stopped; it is harmless, run
+the block again. If a `nodeglow_before_restore` is left over from an earlier
+restore, the swap fails too: drop that database first (below).
+
+Only once `restore-ok` was printed and the restored installation looks right,
+remove the previous database:
+
+```bash
+docker compose exec -T db dropdb -U nodeglow nodeglow_before_restore
+```
+
+Until then it holds the data from before the restore. To go back, stop the
+services again and rename the databases the other way round. The restore needs
+free disk space for a second copy of the PostgreSQL database until
+`nodeglow_before_restore` is dropped (ClickHouse is not part of it); if the
+disk fills up, `pg_restore` fails before the swap and the current data stays,
+but remove the partial `nodeglow_restore` (above) to free the space again.
+
+Do not restore over the existing tables with `pg_restore --clean` instead.
+It drops only the objects that are in the dump: tables and foreign keys that a
+newer version added stay, the restore fails half-way, and the database is left
+with current and restored rows mixed. This is the usual case when going back to
+a dump taken before an update.
+
+Into an empty database, restoring an older dump onto newer code is safe: the
+container applies any outstanding migrations on start. `--no-privileges` skips
+the dump's grants to `nodeglow_app`, which may not exist yet (a new host or a
+new PostgreSQL cluster); the backend grants them again on every start, so do
+not start it with `SKIP_MIGRATIONS=1` right after a restore.
+
+Apart from `NOTICE: database "nodeglow_restore" does not exist, skipping`
+from the `dropdb`, a successful restore prints only the two lines
+`ALTER DATABASE` of the swap and `restore-ok`. Check the backend log
+afterwards: `row-level security enabled and forced on N tenant tables; app
+role nodeglow_app` (or `prepared, switched off` with `NODEGLOW_RLS=off`), and
+the line `Encryption key fingerprint: …` must match the fingerprint you
+escrowed with the key (next section), otherwise the restored credentials will
+not decrypt. Without `--no-privileges` (and without `--exit-on-error`), errors
+`role "nodeglow_app" does not exist` on `GRANT` statements and exit code 1 are
+harmless; any other error is not.
 
 ---
 
@@ -508,8 +577,11 @@ the life of the installation.
    first `docker compose up` put the **original** `SECRET_KEY` and
    `POSTGRES_PASSWORD` into `.env`. Generate a new `UPDATE_SIDECAR_TOKEN`.
 2. `docker compose up -d db` and wait until it is healthy.
-3. Restore the newest off-host dump as in [Restoring](#restoring) (the
-   `pg_restore` part; `nodeglow` and `frontend` are not running yet).
+3. Restore the newest off-host dump with the block in
+   [Restoring](#restoring). Its stop and start lines have nothing to act on
+   yet (`nodeglow`, `frontend` and `updater` were never started) and may say so. After `restore-ok`, drop
+   `nodeglow_before_restore`: on a new host it is the empty database the `db`
+   container created.
 4. `docker compose up -d`.
 5. Compare `Encryption key fingerprint` in the backend log with the escrowed
    one, then spot-check an integration that uses a stored password.
@@ -606,10 +678,11 @@ RLS. The backend logs a warning saying so.
   system bypass (`nodeglow.system`) that the app role can set itself.
 - The owner's password is in the backend container's environment, because
   the container runs the migrations before the app starts.
-- A dump restored into a **new** PostgreSQL cluster references `nodeglow_app`
-  in its grants; `pg_restore` reports those statements as errors when the
-  role does not exist yet. Harmless — the next start creates the role and
-  the grants.
+- A dump references `nodeglow_app` in its grants. The documented restore
+  uses `pg_restore --no-privileges` and the next start creates the role and
+  the grants ([Restoring](#restoring)). Restored without that flag into a
+  **new** PostgreSQL cluster, `pg_restore` reports those statements as errors;
+  harmless, for the same reason.
 
 ### The audit log is append-only
 

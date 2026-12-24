@@ -332,6 +332,29 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - System status → Operations showed "Notification channels: None configured"
   when the generic webhook was the only channel, although alerts were
   delivered through it. The webhook is now listed like the other channels.
+- The documented database restore (INSTALL.md "Restore onto a fresh host",
+  OPERATIONS.md "Restoring") now uses `pg_restore --no-privileges`. On a fresh
+  host the app user `nodeglow_app` does not exist before the first start, so
+  the previous command reported one error per grant and exited 1 although the
+  restore had worked; the backend re-applies the grants on every start. Both
+  documents now say what a successful restore looks like.
+- Restoring an older dump over an installation that already ran, such as a
+  backup from before an update, no longer leaves a half-restored database. The
+  documented `pg_restore --clean` dropped only the tables in the dump; tables
+  and foreign keys added by a newer version stayed, the restore failed with
+  errors, and current and restored rows ended up mixed. The documented restore
+  now checks the file with `gunzip -t`, restores into a new, empty database
+  (`nodeglow_restore`) and swaps it in, all in one `&&` chain, so the swap
+  runs only after every earlier step succeeded, even when the block is pasted
+  as a whole. The previous database stays as `nodeglow_before_restore` until
+  the operator drops it in a separate step. A wrong path, a damaged gzip file
+  or a truncated dump leaves the current data in place; the docs say how to
+  remove the half-filled `nodeglow_restore` such a restore leaves. The `updater`
+  service, which runs the scheduled backups, is now stopped during a restore
+  as well. A CI job takes the restore blocks from INSTALL.md and
+  OPERATIONS.md and runs them unchanged against a fresh cluster, an existing
+  database, a dump one migration older than the database, and missing,
+  truncated, cut-short and damaged dumps.
 - `install.sh` replaced its own running copy in place when run from the
   installation directory (`cd /opt/nodeglow && sudo sh install.sh`), so the
   shell read on in the new file and ended with a syntax error and exit status
