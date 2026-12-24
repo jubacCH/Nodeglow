@@ -289,17 +289,6 @@ async def _retry_delivery(name: str, factory, title: str, message: str, severity
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
-# Channels with their own on/off switch: (name, switch key, key that must be set).
-_SWITCHED_CHANNELS = (
-    ("teams", "teams_enabled", "teams_webhook_url"),
-    ("slack", "slack_enabled", "slack_webhook_url"),
-    ("ntfy", "ntfy_enabled", "ntfy_topic"),
-    ("pagerduty", "pagerduty_enabled", "pagerduty_routing_key"),
-    ("opsgenie", "opsgenie_enabled", "opsgenie_api_key"),
-    ("jsm", "jsm_enabled", "jsm_api_key"),
-)
-
-
 async def muted_channels(db) -> list[str]:
     """Channels of the current tenant that are set up but get no alerts
     because the global "Send notifications" switch is off. Empty when the
@@ -307,25 +296,27 @@ async def muted_channels(db) -> list[str]:
     nothing is decrypted, so a broken secret does not hide the warning."""
     from database import get_setting
 
-    async def has(key: str) -> bool:
-        return bool(((await get_setting(db, key, "")) or "").strip())
+    async def val(key: str) -> str:
+        return ((await get_setting(db, key, "")) or "").strip()
 
     if await get_setting(db, "notify_enabled", "0") == "1":
         return []
-    out: list[str] = []
-    if await has("telegram_bot_token") and await has("telegram_chat_id"):
-        out.append("telegram")
-    if await has("discord_webhook_url"):
-        out.append("discord")
-    if await has("webhook_url"):
-        out.append("webhook")
-    if all([await has("smtp_host"), await has("smtp_user"),
-            await has("smtp_password"), await has("smtp_to")]):
-        out.append("email")
-    for name, switch, key in _SWITCHED_CHANNELS:
-        if await get_setting(db, switch, "0") == "1" and await has(key):
-            out.append(name)
-    return out
+    # Keys spelled out, not built: the settings registry scan resolves them.
+    checks = (
+        ("telegram", (await val("telegram_bot_token"), await val("telegram_chat_id"))),
+        ("discord", (await val("discord_webhook_url"),)),
+        ("webhook", (await val("webhook_url"),)),
+        ("email", (await val("smtp_host"), await val("smtp_user"),
+                   await val("smtp_password"), await val("smtp_to"))),
+        # Channels with their own switch count only while it is on.
+        ("teams", (await val("teams_enabled") == "1", await val("teams_webhook_url"))),
+        ("slack", (await val("slack_enabled") == "1", await val("slack_webhook_url"))),
+        ("ntfy", (await val("ntfy_enabled") == "1", await val("ntfy_topic"))),
+        ("pagerduty", (await val("pagerduty_enabled") == "1", await val("pagerduty_routing_key"))),
+        ("opsgenie", (await val("opsgenie_enabled") == "1", await val("opsgenie_api_key"))),
+        ("jsm", (await val("jsm_enabled") == "1", await val("jsm_api_key"))),
+    )
+    return [name for name, parts in checks if all(parts)]
 
 
 async def notify(title: str, message: str, severity: str = "critical",
