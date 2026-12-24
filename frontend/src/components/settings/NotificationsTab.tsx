@@ -9,8 +9,9 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { QueryState, type QueryLike } from '@/components/ui/QueryState';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { Table, TableContainer, TBody, Td, Th, THead, Tr } from '@/components/ui/Table';
-import { Code, SaveBar, SettingsSection, SetupGuide, type SaveStatus } from './formKit';
-import type { DigestForm, LegacySecretKey, NotifForm, SettingsData } from './settingsForm';
+import { Code, Notice, SaveBar, SettingsSection, SetupGuide, type SaveStatus } from './formKit';
+import { channelConfigured, mutedChannels, type ChannelId, type DigestForm, type LegacySecretKey, type NotifForm, type SettingsData } from './settingsForm';
+import { channelLabel } from '@/lib/overview';
 
 export interface NotifLog {
   id: number;
@@ -160,7 +161,12 @@ export function NotificationsTab({
       set('clearSecrets', Array.from(next).sort());
     },
   });
-  const testProps = (ch: string) => ({ testing: testingChannel === ch, onTest: () => onTest(ch) });
+  const testProps = (ch: ChannelId) => ({
+    testing: testingChannel === ch,
+    onTest: () => onTest(ch),
+    configured: channelConfigured(ch, settings, form),
+  });
+  const muted = mutedChannels(settings, form);
 
   return (
     <div className="space-y-4">
@@ -168,6 +174,13 @@ export function NotificationsTab({
       <div className="space-y-4">
         <SettingsSection id="delivery" title="Delivery" description="When Nodeglow sends alerts for incidents.">
           <div className="space-y-5">
+            {muted.length > 0 && (
+              <Notice tone="warning">
+                <strong className="font-medium">Alerts are not sent: Send notifications is off.</strong>{' '}
+                {muted.map(channelLabel).join(', ')} {muted.length === 1 ? 'is set up but gets' : 'are set up but get'} no
+                alerts, and <strong className="font-medium">Send test</strong> works regardless. Turn the switch on and save.
+              </Notice>
+            )}
             <Switch
               checked={form.notifyEnabled}
               onChange={(v) => set('notifyEnabled', v)}
@@ -191,7 +204,6 @@ export function NotificationsTab({
         <ChannelCard
           id="telegram"
           title="Telegram"
-          configured={!!settings.telegram_bot_token_has_value && !!form.telegramChat}
           {...testProps('telegram')}
           guide={[
             <>Open Telegram and search for <strong>@BotFather</strong></>,
@@ -213,7 +225,6 @@ export function NotificationsTab({
         <ChannelCard
           id="discord"
           title="Discord"
-          configured={!!settings.discord_webhook_url_has_value}
           {...testProps('discord')}
           guide={[
             <>Open your Discord server and go to <strong>Server Settings</strong> &gt; <strong>Integrations</strong></>,
@@ -229,7 +240,7 @@ export function NotificationsTab({
           </div>
         </ChannelCard>
 
-        <ChannelCard id="webhook" title="Webhook" configured={!!settings.webhook_url_has_value} {...testProps('webhook')}>
+        <ChannelCard id="webhook" title="Webhook" {...testProps('webhook')}>
           <div className="grid gap-4 sm:grid-cols-3">
             <SecretField label="URL" {...legacy('webhook_url')} value={form.webhookUrl} onChange={(v) => set('webhookUrl', v)} placeholder="https://example.com/webhook" />
             <SecretField label="Secret" {...legacy('webhook_secret')} value={form.webhookSecret} onChange={(v) => set('webhookSecret', v)} placeholder="Optional signing secret" />
@@ -237,7 +248,7 @@ export function NotificationsTab({
           </div>
         </ChannelCard>
 
-        <ChannelCard id="email" title="Email / SMTP" configured={!!form.smtpHost && !!form.smtpTo} {...testProps('email')}>
+        <ChannelCard id="email" title="Email / SMTP" {...testProps('email')}>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <Field label="SMTP host">
               <Input value={form.smtpHost} onChange={(e) => set('smtpHost', e.target.value)} placeholder="smtp.example.com" />
@@ -264,7 +275,6 @@ export function NotificationsTab({
           title="Microsoft Teams"
           enabled={form.teamsEnabled}
           onToggle={(v) => set('teamsEnabled', v)}
-          configured={!!settings.teams_has_url}
           {...testProps('teams')}
           guide={[
             <>In the Teams channel, open <strong>Workflows</strong> (… &gt; <strong>Workflows</strong>)</>,
@@ -292,7 +302,6 @@ export function NotificationsTab({
           title="Slack"
           enabled={form.slackEnabled}
           onToggle={(v) => set('slackEnabled', v)}
-          configured={!!settings.slack_has_url}
           {...testProps('slack')}
           guide={[
             <>Create a Slack app at <Code>api.slack.com/apps</Code> (or open an existing one)</>,
@@ -320,7 +329,6 @@ export function NotificationsTab({
           title="ntfy"
           enabled={form.ntfyEnabled}
           onToggle={(v) => set('ntfyEnabled', v)}
-          configured={!!form.ntfyTopic}
           {...testProps('ntfy')}
           guide={[
             <>Use <Code>https://ntfy.sh</Code> or your own ntfy server</>,
@@ -354,7 +362,6 @@ export function NotificationsTab({
           title="PagerDuty"
           enabled={form.pagerdutyEnabled}
           onToggle={(v) => set('pagerdutyEnabled', v)}
-          configured={!!settings.pagerduty_has_key}
           {...testProps('pagerduty')}
           guide={[
             <>In PagerDuty open the service that should be paged, then <strong>Integrations</strong> &gt; <strong>Add an integration</strong></>,
@@ -382,7 +389,6 @@ export function NotificationsTab({
           title="Jira Service Management"
           enabled={form.jsmEnabled}
           onToggle={(v) => set('jsmEnabled', v)}
-          configured={!!settings.jsm_has_key}
           {...testProps('jsm')}
           guide={[
             <>In Jira Service Management open your team&apos;s <strong>Operations</strong> &gt; <strong>Integrations</strong> and add an <strong>API</strong> integration</>,
@@ -409,7 +415,6 @@ export function NotificationsTab({
           title="Opsgenie"
           enabled={form.opsgenieEnabled}
           onToggle={(v) => set('opsgenieEnabled', v)}
-          configured={!!settings.opsgenie_has_key}
           {...testProps('opsgenie')}
           guide={[
             <>In Opsgenie open <strong>Teams</strong> &gt; your team &gt; <strong>Integrations</strong> and add an <strong>API</strong> integration</>,

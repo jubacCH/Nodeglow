@@ -104,6 +104,25 @@ describe('needItems', () => {
     expect(needItems(dash({ health, incidents }), undefined, NOW)).toEqual([]);
   });
 
+  it('warns once when set-up channels get no alerts because sending is off', () => {
+    const health = (muted_channels: string[]) => ({
+      counts: { up: 1, degraded: 0, warning: 0, down: 0, unknown: 0, maintenance: 0, disabled: 0 }, reasons: {}, worst: null,
+      totals: { hosts: 1, disabled: 0, with_current_data: 1, agents: 0, agents_reporting: 0, integrations: 0, integrations_error: 0, probes: 0, probes_stale: 0 },
+      muted_channels,
+    });
+    expect(needItems(dash({ health: health([]) } as Parameters<typeof dash>[0]), undefined, NOW)).toEqual([]);
+    const items = needItems(dash({ health: health(['discord', 'jsm']) } as Parameters<typeof dash>[0]), undefined, NOW);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      key: 'notify-off', tone: 'warning',
+      title: 'Alerts are not sent: Send notifications is off',
+      detail: 'Discord, Jira Service Management are set up but get no alerts',
+      href: '/settings?tab=notifications',
+    });
+    expect(needItems(dash({ health: health(['email']) } as Parameters<typeof dash>[0]), undefined, NOW)[0].detail)
+      .toBe('Email is set up but gets no alerts');
+  });
+
   it('aggregates several disk forecasts into one row', () => {
     const disk = (days: number, title: string) => ({
       kind: 'disk' as const, due_at: null, days, title, estimated_due: true as const, method: 'linear', object: { kind: 'host', id: 1, name: 'x' },

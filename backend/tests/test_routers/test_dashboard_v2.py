@@ -604,3 +604,20 @@ async def test_sites_section_groups_hosts_by_effective_site():
         assert sites[ids["basel"]]["host_count"] == 1, "a site on the host wins over the probe's"
         assert sites[ids["basel"]]["probes"] == []
         assert sites[ids["default"]]["worst"] == "up"
+
+
+async def test_health_lists_channels_muted_by_the_global_switch():
+    from services import shared_state
+    shared_state.reset()  # the settings save is rate limited
+    async with make_client() as (client, _sf):
+        with fake_clickhouse():
+            data = (await client.get("/api/v2/dashboard")).json()
+        assert data["health"]["muted_channels"] == []
+
+        r = await client.post("/settings/notifications/save", headers={"accept": "application/json"},
+                              data={"discord_webhook_url": "https://discord.com/api/webhooks/1/abc"})
+        assert r.status_code == 200, r.text
+        with fake_clickhouse():
+            data = (await client.get("/api/v2/dashboard")).json()
+        assert data["errors"] == []
+        assert data["health"]["muted_channels"] == ["discord"]

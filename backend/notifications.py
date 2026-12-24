@@ -289,6 +289,45 @@ async def _retry_delivery(name: str, factory, title: str, message: str, severity
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+# Channels with their own on/off switch: (name, switch key, key that must be set).
+_SWITCHED_CHANNELS = (
+    ("teams", "teams_enabled", "teams_webhook_url"),
+    ("slack", "slack_enabled", "slack_webhook_url"),
+    ("ntfy", "ntfy_enabled", "ntfy_topic"),
+    ("pagerduty", "pagerduty_enabled", "pagerduty_routing_key"),
+    ("opsgenie", "opsgenie_enabled", "opsgenie_api_key"),
+    ("jsm", "jsm_enabled", "jsm_api_key"),
+)
+
+
+async def muted_channels(db) -> list[str]:
+    """Channels of the current tenant that are set up but get no alerts
+    because the global "Send notifications" switch is off. Empty when the
+    switch is on or nothing is set up. Reads only whether values are stored;
+    nothing is decrypted, so a broken secret does not hide the warning."""
+    from database import get_setting
+
+    async def has(key: str) -> bool:
+        return bool(((await get_setting(db, key, "")) or "").strip())
+
+    if await get_setting(db, "notify_enabled", "0") == "1":
+        return []
+    out: list[str] = []
+    if await has("telegram_bot_token") and await has("telegram_chat_id"):
+        out.append("telegram")
+    if await has("discord_webhook_url"):
+        out.append("discord")
+    if await has("webhook_url"):
+        out.append("webhook")
+    if all([await has("smtp_host"), await has("smtp_user"),
+            await has("smtp_password"), await has("smtp_to")]):
+        out.append("email")
+    for name, switch, key in _SWITCHED_CHANNELS:
+        if await get_setting(db, switch, "0") == "1" and await has(key):
+            out.append(name)
+    return out
+
+
 async def notify(title: str, message: str, severity: str = "critical",
                  channels: list[str] | None = None,
                  link_path: str | None = None, *, tenant_id: int | None = None) -> None:

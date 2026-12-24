@@ -298,7 +298,15 @@ async def test_notification(request: Request, db: AsyncSession = Depends(get_db)
         else:
             return JSONResponse({"ok": False, "message": "Unknown channel"}, status_code=400)
         await _log_notification(channel, "Test Notification", "Manual test", "info", "sent")
-        return JSONResponse({"ok": True, "message": "Test notification sent"})
+        # The test ignores the global switch; say so, or a working test
+        # reads as working alerting while nothing is sent.
+        if await get_setting(db, "notify_enabled", "0") != "1":
+            return JSONResponse({
+                "ok": True, "notify_off": True,
+                "message": "Test notification sent, but alerts are not sent: "
+                           "Send notifications is off.",
+            })
+        return JSONResponse({"ok": True, "notify_off": False, "message": "Test notification sent"})
     except Exception as e:
         log.error("Test notification failed: %s", e)
         await _log_notification(channel, "Test Notification", "Manual test", "info", "failed", str(e))
