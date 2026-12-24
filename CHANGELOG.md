@@ -382,6 +382,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Nginx Proxy Manager: a proxy host, redirection, stream or 404 host whose
+  nginx configuration NPM could not load (NPM shows it as "Offline") was
+  listed as enabled. It is now shown as offline with nginx's error, and a
+  critical incident opens until it is fixed. A certificate valid for less
+  than a day counted and alerted as expired. A wrong email or password, a
+  user with two-factor authentication and a user without View permission on
+  some items (listed by name) are now explained instead of showing a raw
+  HTTP error. Tested against Nginx Proxy Manager 2.17.1.
 - Technitium DNS: a wrong or expired API token and a token whose user lacks a
   permission showed only the raw API answer of whichever call failed first.
   They now say what is wrong and where to fix it (create a new token, or the

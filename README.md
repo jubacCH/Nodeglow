@@ -129,7 +129,7 @@ for longer but has not been through that test yet. Details are in the
 | **Redfish / iDRAC** | Server temperatures, fans, power, system info | Not yet tested here |
 | **Swisscom Internet-Box** | WAN status, connected devices, device info | Not yet tested here |
 | **Cloudflare** | Zones, DNS records, analytics, security events | Not yet tested here |
-| **Nginx Proxy Manager** | Proxy hosts, certificates and their expiry, redirections, streams | Not yet tested here |
+| **Nginx Proxy Manager** | Proxy hosts, certificates and their expiry, redirections, streams, hosts NPM cannot serve because nginx rejected their configuration | Nginx Proxy Manager 2.17.1 (2026-12-24) |
 | **Proxmox Backup Server** | Datastore usage, backup age per group (all namespaces), verification, failed tasks | Never ran against a real system |
 | **Veeam Backup & Replication** | Job results and age, repository capacity, sessions | Never ran against a real system |
 | **Synology Backup** | Hyper Backup and Active Backup for Business task results | Never ran against a real system |

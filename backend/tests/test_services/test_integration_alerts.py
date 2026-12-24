@@ -423,3 +423,8 @@ def test_a_collection_error_reads_as_something_to_act_on():
     assert "No connection" in explain_failure("All connection attempts failed")
     assert explain_failure(None) == "unknown error"
     assert explain_failure("something odd") == "something odd"
+    tls = "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate (_ssl.c:1032)"
+    assert "TLS certificate is not trusted" in explain_failure(tls)
+    # NPM's permission error names its "Certificates" items, not a TLS problem.
+    npm_denied = "The NPM user may not view: Certificates. Give it at least View permission."
+    assert explain_failure(npm_denied) == npm_denied

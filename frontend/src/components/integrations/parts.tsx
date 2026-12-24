@@ -130,7 +130,7 @@ export function StatTile({
 }
 
 /** Responsive grid for StatTiles. */
-export function StatGrid({ children, cols = 4 }: { children: ReactNode; cols?: 3 | 4 | 5 }) {
+export function StatGrid({ children, cols = 4 }: { children: ReactNode; cols?: 3 | 4 | 5 | 6 }) {
   return (
     <div
       className={cn(
@@ -138,6 +138,7 @@ export function StatGrid({ children, cols = 4 }: { children: ReactNode; cols?: 3
         cols === 3 && 'md:grid-cols-3',
         cols === 4 && 'md:grid-cols-4',
         cols === 5 && 'md:grid-cols-3 lg:grid-cols-5',
+        cols === 6 && 'md:grid-cols-3 lg:grid-cols-6',
       )}
     >
       {children}
