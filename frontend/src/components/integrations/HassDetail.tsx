@@ -61,6 +61,8 @@ export function HassDetail({ data }: { data: HassData }) {
   const unavailable = data.unavailable ?? [];
   const unavailableCount = data.unavailable_count;
   const updates = data.updates;
+  // In recovery mode most integrations are not loaded: zero says nothing.
+  const zeroIsOk = !data.recovery_mode;
 
   return (
     <div className="space-y-6">
@@ -70,12 +72,12 @@ export function HassDetail({ data }: { data: HassData }) {
         <StatTile
           label="Unavailable"
           value={unavailableCount}
-          state={unavailableCount ? 'warning' : unavailableCount === 0 ? 'ok' : undefined}
+          state={unavailableCount ? 'warning' : unavailableCount === 0 && zeroIsOk ? 'ok' : undefined}
         />
         <StatTile
           label="Updates available"
           value={updates?.length}
-          state={updates?.length ? 'warning' : updates ? 'ok' : undefined}
+          state={updates?.length ? 'warning' : updates && zeroIsOk ? 'ok' : undefined}
         />
         <StatTile label="Automations" value={data.automations?.length} />
       </StatGrid>

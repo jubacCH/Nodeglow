@@ -10,6 +10,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- Home Assistant: the detail view lists unavailable entities (their device or
+  integration does not answer) and pending updates (Home Assistant, add-ons,
+  device firmware) with installed and latest version, and shows whether Home
+  Assistant runs normally, in safe mode or in recovery mode. Recovery mode (the
+  configuration could not be loaded, automations are not running) opens a
+  critical incident, safe mode a warning. Unavailable entities and updates
+  raise no incident. Tested against Home Assistant 2026.12.3.
 - A warning when notification channels are set up but **Send notifications**
   is off, so alerts go nowhere: on the Overview under "Needs a look" (admins),
   in the Delivery section of Settings → Notifications, and in the result of
@@ -484,6 +491,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   invalid one is refused. New admin-only route
   `GET /api/integration/{type}/{id}/config` returns the stored values without
   secrets (#173).
+- Home Assistant: "Total entities" counted ten domains only (58 of 133 on the
+  test instance); it now counts every entity, and "Entities by domain" lists
+  every domain. A wrong access token and an address Home Assistant banned
+  (`ip_bans.yaml`) are now explained instead of showing a raw HTTP error.
 - Nginx Proxy Manager: a proxy host, redirection, stream or 404 host whose
   nginx configuration NPM could not load (NPM shows it as "Offline") was
   listed as enabled. It is now shown as offline with nginx's error, and a
