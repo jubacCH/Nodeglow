@@ -106,6 +106,10 @@ describe('client address for the backend', () => {
   it('refuses an unusable TRUSTED_PROXIES entry', () => {
     expect(() => parseTrusted('192.168.1.0/33')).toThrow(/TRUSTED_PROXIES/);
     expect(() => parseTrusted('proxy.lan')).toThrow(/TRUSTED_PROXIES/);
+    // An empty or non-decimal prefix must not turn into /0 (trust everyone).
+    for (const entry of ['192.168.1.10/', '10.0.0.0/ ', '::1/', '10.0.0.0/08x', '10.0.0.0/0x8', '10.0.0.0/1e1', '10.0.0.0/+8']) {
+      expect(() => parseTrusted(entry)).toThrow(/TRUSTED_PROXIES/);
+    }
     expect(() => parseTrusted(' 10.0.0.0/8 , ,2001:db8::/32')).not.toThrow();
   });
 

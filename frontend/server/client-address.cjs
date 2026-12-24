@@ -54,7 +54,9 @@ function parseTrusted(spec) {
     const [base, bits, extra] = entry.split('/');
     const address = normalize(base);
     const family = address && net.isIPv6(address) ? 'ipv6' : 'ipv4';
-    const prefix = bits === undefined ? (family === 'ipv6' ? 128 : 32) : Number(bits);
+    // Decimal digits only: Number('') is 0, and a /0 range would trust everyone.
+    let prefix = family === 'ipv6' ? 128 : 32;
+    if (bits !== undefined) prefix = /^\d{1,3}$/.test(bits) ? Number(bits) : NaN;
     const max = family === 'ipv6' ? 128 : 32;
     if (!address || extra !== undefined || !Number.isInteger(prefix) || prefix < 0 || prefix > max) {
       throw new Error(`TRUSTED_PROXIES: not an address or CIDR range: ${entry}`);
