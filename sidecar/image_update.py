@@ -108,7 +108,16 @@ PULL_TIMEOUT = 1800
 # directory last opened by 24.8 must be opened by 25.3, 25.8 and 26.3 before
 # 26.8 starts on it. Releases are YY.3 and YY.8 (see ClickHouse's changelog).
 CLICKHOUSE_SERVICE = "clickhouse"
+# How an operator recreates the updater by hand. After a failed catch-up the
+# updater's own service is unchanged, so a plain `up -d` leaves the container
+# running and the catch-up (which runs when the updater starts) never runs
+# again: --force-recreate starts it anew. --no-deps keeps compose from
+# recreating a dependency whose config changed, which for a service that
+# depends on clickhouse would start a newer ClickHouse straight on the data.
+UPDATER_RECREATE_CMD = "docker compose up -d --no-deps --force-recreate updater"
 CLICKHOUSE_STEP_TIMEOUT = 900
+# Log tail quoted in a step failure; the message around it says what to do.
+CLICKHOUSE_LOG_CHARS = 300
 _CH_TAG_RE = re.compile(r"^(?P<repo>[^@]+):(?P<major>\d+)\.(?P<minor>\d+)(?P<rest>[^:/]*)$")
 _CH_VERSION_RE = re.compile(r"^\s*(\d+)\.(\d+)(?:\.\d+)*\s*$")
 # Progress of a walk, next to the compose file: the newest version started on
@@ -662,7 +671,7 @@ def step_handoff(ctx: Ctx) -> str:
     image = (ctx.plan.get("images") or {}).get("updater")
     if not ctx.project_dir or not image:
         return ("updater not recreated (host directory unknown); "
-                "run `docker compose up -d updater` in the installation directory")
+                f"run `{UPDATER_RECREATE_CMD}` in the installation directory")
     hd = ctx.project_dir
     env_args = [f"{k}={v}" for k, v in sorted(ctx.compose_env.items())]
     inner = " ".join(["sleep 5;", "env", *env_args, "docker", "compose", "-p", ctx.compose_project,
@@ -677,7 +686,7 @@ def step_handoff(ctx: Ctx) -> str:
     if result.returncode != 0:
         ctx.log(f"updater handoff failed: {result.stderr}")
         return ("updater not recreated: " + result.stderr[-200:]
-                + " — run `docker compose up -d updater`")
+                + f" — run `{UPDATER_RECREATE_CMD}`")
     return "updater will be recreated on the new version in a few seconds"
 
 
@@ -773,7 +782,7 @@ def _start_clickhouse_once(ctx: Ctx, container: str, image: str, version) -> Non
             status = (state.stdout or "").strip()
             if status in ("exited", "dead") or waited >= CLICKHOUSE_STEP_TIMEOUT:
                 logs = ctx.run_cmd(["docker", "logs", "--tail", "15", name], timeout=30)
-                tail = (logs.stderr or logs.stdout or "").strip()[-MAX_ERROR_CHARS:]
+                tail = (logs.stderr or logs.stdout or "").strip()[-CLICKHOUSE_LOG_CHARS:]
                 raise StepError(f"ClickHouse {_fmt(version)} did not come up on the data "
                                 f"({status or 'unknown'} after {waited}s)"
                                 + (f" — last log lines: {tail}" if tail else ""))
@@ -998,7 +1007,7 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
         else:
             kept = f"WARNING: set the clickhouse image in docker-compose.yml to {current_image} by hand"
         return StepError(f"{message}. {kept}. To retry, set it back to {target_image} "
-                         "and run `docker compose up -d updater`")
+                         f"and run `{UPDATER_RECREATE_CMD}`")
 
     for image in dict.fromkeys([*images, target_image]):
         pulled = ctx.run_cmd(["docker", "pull", image], timeout=PULL_TIMEOUT)
@@ -1035,7 +1044,7 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
         _wait_clickhouse_on(ctx, target)
     except StepError as failure:
         mine = held == target_image  # this run's own `up` may have recreated it
-        retry = (f"set the image back to {target_image} and run `docker compose up -d updater`"
+        retry = (f"set the image back to {target_image} and run `{UPDATER_RECREATE_CMD}`"
                  if catch_up else "update again")
         note = _hold_clickhouse(ctx, compose_image, held, target_image, "" if mine else container,
                                 retry)

@@ -315,7 +315,7 @@ runs, observable step by step:
 | `migrate` | Applies migrations with the new backend image | Files restored, old containers keep serving |
 | `clickhouse` | If the release moves ClickHouse to a newer version: pulls the images, then starts every LTS release in between once on the data (24.8 → 25.3 → 25.8 → 26.3 → 26.8) and ClickHouse on the new version. Refuses a release whose ClickHouse is older than the data | Files restored; ClickHouse stays on the newest version started on the data (even if that one failed), and the restored compose file pins it |
 | `restart` | Recreates backend and frontend | Shown as failed; the backup is listed |
-| `handoff` | A short-lived helper recreates the updater itself on the new version | Reported; run `docker compose up -d updater` |
+| `handoff` | A short-lived helper recreates the updater itself on the new version | Reported; run `docker compose up -d --no-deps --force-recreate updater` |
 
 An updater older than the `clickhouse` step (2.0.0) installs a compose file
 with a newer ClickHouse but leaves the running one alone. The new updater

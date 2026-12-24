@@ -357,6 +357,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   and waits until it answers on the new version before it starts the rest of
   the stack (with `--no-start` it stops there). The servers started for the
   steps in between run without a network.
+  To retry a failed move, the error says to run
+  `docker compose up -d --no-deps --force-recreate updater`: a plain
+  `up -d updater` leaves the unchanged updater running, and the catch-up
+  never runs again. The single-service `docker compose up -d nodeglow` hints
+  in the docs now use `--no-deps` as well, so that they cannot recreate
+  ClickHouse on a newer version than the data is on. A failed update run
+  keeps the start and the end of its error message when it has to be
+  shortened.
 - Updates wait until the new version runs and reports healthy (new step
   `health`). A release that does not come up is rolled back: the updater
   restores the previous compose file and `.env` and starts the previous

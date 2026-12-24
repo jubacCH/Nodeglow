@@ -171,7 +171,7 @@ change.
 **`The updater's Docker CLI has no buildx plugin`** — the updater image predates
 the plugin, and the backend build needs BuildKit for its `ee` build context.
 Rebuild the updater once by hand in the installation directory:
-`docker compose build updater && docker compose up -d updater`.
+`docker compose build updater && docker compose up -d --no-deps updater`.
 
 **`Not enough free disk space`** — under 2 GB free. The build needs room for new
 images; old ones can be reclaimed with `docker image prune`.
@@ -181,7 +181,7 @@ uses Y`** — the updater could not work out the host directory of the stack,
 and recreating the containers would have attached them to a different (empty)
 data directory. Nothing has been changed. Set `HOST_PROJECT_DIR` in `.env` to
 the directory the stack was started from (see below), then
-`docker compose up -d updater` and retry.
+`docker compose up -d --no-deps updater` and retry.
 
 ### Updater: host paths
 
@@ -208,7 +208,7 @@ The updater now:
 A label that points at `/opt/repo` itself is ignored: it means the running
 container was created by an old updater with the broken paths. In that case
 set `HOST_PROJECT_DIR` explicitly, and recreate the backend once by hand from
-the installation directory (`docker compose up -d nodeglow`) so it is attached
+the installation directory (`docker compose up -d --no-deps nodeglow`) so it is attached
 to the real `./data` again.
 
 **Cleaning up:** if a directory `/opt/repo` exists on the *host* and your
@@ -477,7 +477,7 @@ Move a file-based key into `.env` (the value must be identical):
 ```bash
 cat ./data/.secret_key            # copy this value
 # add SECRET_KEY=<value> to .env, then:
-docker compose up -d nodeglow     # the warning banner must be gone
+docker compose up -d --no-deps nodeglow     # the warning banner must be gone
 rm ./data/.secret_key
 ```
 
@@ -633,7 +633,7 @@ Do it in two steps, so a problem is easy to place. Take a backup first
    NODEGLOW_RLS=off
    ```
 
-   then `docker compose up -d nodeglow`. The start (migrate.py, as
+   then `docker compose up -d --no-deps nodeglow`. The start (migrate.py, as
    `POSTGRES_USER`) lets `nodeglow_app` log in with that password; the app
    now connects as it. Check that the UI works as before and that the log
    shows `app login nodeglow_app` and no `nodeglow.rls` warning:
@@ -643,7 +643,7 @@ Do it in two steps, so a problem is easy to place. Take a backup first
    ```
 
 2. **RLS on**, after a few days without surprises: set `NODEGLOW_RLS=on`,
-   `docker compose up -d nodeglow`. The log says
+   `docker compose up -d --no-deps nodeglow`. The log says
    `row-level security enabled and forced on N tenant tables` (migrate) and
    `row-level security active on N tenant tables (app role nodeglow_app)`
    (backend). In the database:
@@ -653,12 +653,12 @@ Do it in two steps, so a problem is easy to place. Take a backup first
    ```
 
 **Back out** at any point: set `NODEGLOW_RLS=off` in `.env` and run
-`docker compose up -d nodeglow` (RLS is switched off again, the policies stay
+`docker compose up -d --no-deps nodeglow` (RLS is switched off again, the policies stay
 and do nothing); to return to one user remove `POSTGRES_APP_USER` /
 `POSTGRES_APP_PASSWORD` as well. A plain `docker compose restart` keeps the
 container's old environment and changes nothing.
 
-Apply changes to these variables with `docker compose up -d nodeglow`. An
+Apply changes to these variables with `docker compose up -d --no-deps nodeglow`. An
 update started from the UI does not switch RLS **on** in its migrate step
 (the old backend is still serving then); the new backend switches it on when
 it starts.

@@ -587,7 +587,7 @@ def test_resolve_rejects_compose_without_version_tag(tmp_path):
 def test_handoff_without_host_dir_asks_for_manual_step(tmp_path):
     ctx = make_ctx(tmp_path, Docker(), project_dir="")
     ctx.plan["images"] = {"updater": f"{REG}/nodeglow-updater:1.1.0"}
-    assert "docker compose up -d updater" in iu.step_handoff(ctx)
+    assert "docker compose up -d --no-deps --force-recreate updater" in iu.step_handoff(ctx)
 
 
 def test_handoff_failure_is_not_fatal(tmp_path):
@@ -947,7 +947,7 @@ def test_catch_up_failed_step_holds_the_version_it_started(tmp_path):
     assert "ClickHouse 25.8 did not come up on the data" in state.error
     assert f"ClickHouse is starting on {CH}:25.8-alpine" in state.error
     assert "previous release files" not in state.error
-    assert f"set the image back to {CH_NEW} and run `docker compose up -d updater`" in state.error
+    assert f"set the image back to {CH_NEW} and run `docker compose up -d --no-deps --force-recreate updater`" in state.error
     assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.8-alpine")
     assert docker.ch_running == f"{CH}:25.8-alpine"
     assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.1.0"
