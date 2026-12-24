@@ -393,6 +393,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   Exoscale showed the notice about what could not be read twice. The NetBox
   prefix table no longer shows an always empty utilisation column (NetBox does
   not report it).
+- A failing integration shows the same explanation everywhere: the
+  integration list and detail page, the Overview and System status now say
+  what the error usually means ("The system rejected the login. Check the user
+  name, password or token ...") like the failure incident does, instead of the
+  raw HTTP client text with its link to a web reference (#171).
 - Agent logs keep the time they were logged. The server parsed an agent
   log entry's timestamp in one format the agent never sends (journal and
   syslog file send `+00:00` with a fraction, the Windows event log seven

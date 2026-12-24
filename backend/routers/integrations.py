@@ -26,6 +26,7 @@ from routers.api_v1 import require_admin
 from services import integration as int_svc
 from services import snapshot as snap_svc
 from services.host_state import iso
+from services.integration_alerts import explain_failure
 
 
 def _endpoint_summary(fields, config: dict) -> dict:
@@ -456,7 +457,8 @@ async def api_status(
     return JSONResponse({
         "ok": snap.ok,
         "data": data,
-        "error": snap.error,
+        # ok snapshots keep their raw text: a standby member stores its marker there.
+        "error": snap.error if snap.ok else explain_failure(snap.error),
         "timestamp": iso(snap.timestamp),
         # Probe-side integrations: who collected it (NULL = the server).
         "collector": cfg.collector,
