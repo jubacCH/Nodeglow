@@ -389,6 +389,7 @@ export default function IntegrationListPage() {
               placeholder={editing ? undefined : `My ${displayName}`}
               value={(formData.name as string) ?? ''}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              disabled={editLoading}
             />
           </Field>
 
@@ -400,6 +401,7 @@ export default function IntegrationListPage() {
               placeholder="e.g. cluster-a"
               value={(formData.cluster_group as string) ?? ''}
               onChange={(e) => setFormData({ ...formData, cluster_group: e.target.value })}
+              disabled={editLoading}
             />
           </Field>
 
