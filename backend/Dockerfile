@@ -115,7 +115,8 @@ ENTRYPOINT ["/entrypoint.sh"]
 # the frontend image works out the client itself (frontend/server/
 # client-address.cjs, its TRUSTED_PROXIES setting) and sends only that address.
 # Where Docker shows every client as the network gateway (rootless Docker,
-# Docker Desktop, connections through docker-proxy from the host), the frontend
+# Docker Desktop, connections through docker-proxy from the host, and IPv6
+# clients that docker-proxy carries into the IPv4-only network), the frontend
 # trusts that gateway as a private address, so a client can still name its own
 # address there: bind the UI to 127.0.0.1 behind a reverse proxy on the host.
 ENV FORWARDED_ALLOW_IPS="127.0.0.1,172.16.0.0/12"

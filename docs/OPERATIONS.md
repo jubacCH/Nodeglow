@@ -88,8 +88,8 @@ address is a trusted proxy, it takes the next address to the left in the
 default that is loopback and the private ranges (`127.0.0.0/8`, `10.0.0.0/8`,
 `172.16.0.0/12`, `192.168.0.0/16`, `::1`, `fc00::/7`), so a reverse proxy on
 the LAN or on the Docker host passes the real client on without configuration
-in Nodeglow, and a client reaching Nodeglow from a public address cannot choose
-its address. The proxy itself has to set or append `X-Forwarded-For`. Caddy,
+in Nodeglow, and an IPv4 client reaching Nodeglow from a public address cannot
+choose its address (for IPv6 clients see the list below). The proxy itself has to set or append `X-Forwarded-For`. Caddy,
 Traefik and Nginx Proxy Manager do that by default. Plain nginx does not: add
 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` next to
 `proxy_pass`, otherwise every request seems to come from the proxy, all clients
@@ -109,6 +109,15 @@ What the default does not cover:
   limits and puts a made-up address into the audit log. A reverse proxy is
   required there, not just recommended: run it on the same host and set
   `UI_BIND=127.0.0.1`, so the proxy is the only way in.
+- IPv6 clients, when the published port accepts IPv6 connections but the
+  Docker network has no IPv6 (the default of the shipped compose files):
+  Docker's `docker-proxy` carries these connections, so they too arrive from
+  the network gateway and can name any address, from anywhere on the internet.
+  The remedy is the same: a reverse proxy on the host and `UI_BIND=127.0.0.1`.
+  Narrowing `TRUSTED_PROXIES` instead does not help here: all IPv6 clients
+  would then share the gateway's address and one sign-in limit. To check your
+  installation, sign in over IPv6 and look at the audit log: an address like
+  `172.18.0.1` there means the connection came through the gateway.
 - A proxy with a public address that is not on the list is taken as the client
   itself: add it to `TRUSTED_PROXIES`.
 

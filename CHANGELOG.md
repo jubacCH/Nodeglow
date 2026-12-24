@@ -394,8 +394,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   reverse proxy on the LAN keeps working unchanged. Set `TRUSTED_PROXIES` in
   `.env` to the proxy's address to close the gap for LAN clients that connect
   directly. A proxy with a public address (e.g. a CDN edge) must be added to
-  `TRUSTED_PROXIES`, or all its clients share one sign-in throttle. With rootless Docker or Docker Desktop, put a reverse proxy in
-  front and set `UI_BIND=127.0.0.1`. See "Client addresses" in
+  `TRUSTED_PROXIES`, or all its clients share one sign-in throttle. With
+  rootless Docker or Docker Desktop, and for IPv6 clients that Docker's
+  `docker-proxy` carries into an IPv4-only network (the default), clients can
+  still name their own address: put a reverse proxy on the host in front and
+  set `UI_BIND=127.0.0.1`. See "Client addresses" in
   [docs/OPERATIONS.md](docs/OPERATIONS.md).
 - The edit dialog of an integration shows the stored settings: address,
   checkboxes such as **Verify SSL**, text and number fields and the poll
