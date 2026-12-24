@@ -1,8 +1,8 @@
 #!/bin/sh
 # Check the Developer Certificate of Origin sign-off of every commit in a
 # range: each non-merge commit needs a "Signed-off-by:" trailer with the
-# commit author's e-mail address. Commits by GitHub bot accounts (Dependabot,
-# github-actions) are exempt; they cannot sign off.
+# commit author's e-mail address. Commits by the Dependabot and github-actions
+# bot accounts (exact addresses below) are exempt; they cannot sign off.
 #
 #   scripts/check-dco.sh <base> <head>     # checks base..head
 #
@@ -26,7 +26,9 @@ for commit in $(git rev-list --no-merges --reverse "$base..$head"); do
     subject=$(git show -s --format='%s' "$commit")
     short=$(git rev-parse --short "$commit")
     case "$email" in
-        *"[bot]@users.noreply.github.com")
+        "49699333+dependabot[bot]@users.noreply.github.com" | \
+        "41898282+github-actions[bot]@users.noreply.github.com" | \
+        "github-actions[bot]@users.noreply.github.com")
             echo "skip  $short  $subject (bot: $email)"
             continue
             ;;

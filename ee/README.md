@@ -1,13 +1,16 @@
 # Nodeglow Enterprise (`ee/`)
 
-This directory holds Nodeglow's commercial features. Its contents are licensed
-under the [Nodeglow Enterprise License](LICENSE) (draft, pending legal review),
-**not** under the AGPL-3.0 that covers the rest of the repository. See
+This directory holds the features that used to make up Nodeglow's enterprise
+edition: high availability, the AI features, multi-tenancy and SSO. Like the
+rest of the repository, its contents are licensed under the
+[GNU Affero General Public License v3.0 only](LICENSE) (AGPL-3.0-only). See
 [`../LICENSING.md`](../LICENSING.md) for the overview.
 
-In short: the code is visible, you may modify it for your own use and run it
-for development and testing; production use needs a valid subscription /
-license key; redistribution is not permitted.
+Up to and including 2.0.0 this directory was under the draft Nodeglow
+Enterprise License. The code here still contains the license key check of that
+model: without a key, these features stay inactive, as they did in 2.0.0. The
+check is a leftover, not a license term, and it is being removed (issue #151);
+the sections below that describe it will go with it.
 
 ## What is here
 
@@ -51,7 +54,7 @@ These stay in the core on purpose:
 
 ```
 ee/
-├── LICENSE                  Nodeglow Enterprise License (draft)
+├── LICENSE                  GNU AGPL-3.0-only
 ├── README.md                this file
 ├── .dockerignore            keeps tests and caches out of the image
 └── backend/
@@ -90,9 +93,8 @@ The rule is one-way: **`ee/` may depend on the core; the core never depends on
   core-only installation never creates them. (The features here today need
   no tables of their own: postmortems use the core `incidents.postmortem`
   column, usage goes to the core `ai_usage_log`.)
-- Copying code from `ee/` into the core relicenses it under the AGPL, so it
-  needs the owner's decision; copying core code into `ee/` is fine (it stays
-  available under the AGPL in the core).
+- Moving code between `ee/` and the core does not change its license: both
+  are AGPL-3.0-only.
 
 ## How the core finds `ee/` (`backend/ee_loader.py`)
 
@@ -163,9 +165,11 @@ opt-in) is reported by its own status endpoint.
 
 ## License keys
 
-Production use of `ee/` needs a license key. Operators: see
+The code still checks for a license key before it activates these features
+(see the note at the top; issue #151 removes the check). This is a technical
+leftover: the license terms are the AGPL-3.0-only in [`LICENSE`](LICENSE), and
+they do not require a key. Operators: see
 [`docs/OPERATIONS.md` → Enterprise license](../docs/OPERATIONS.md#enterprise-license).
-The terms in [`LICENSE`](LICENSE) apply regardless of enforcement.
 
 **Format** (`nodeglow_ee/licensing.py`). A JSON envelope
 `{"format": "nodeglow-license/1", "kid", "payload", "signature"}`, usually
