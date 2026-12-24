@@ -33,6 +33,8 @@ export interface DashboardSummary {
   hosts: { total: number; by_state: StateCounts; attention: number };
   probes: { total: number; stale: number; stale_unused: number };
   integrations: { total: number; ok: number; error: number; no_data: number };
+  /** ClickHouse could not be read: host states are unknown for that reason. */
+  metrics_unavailable?: boolean;
   definitions?: Record<string, string>;
 }
 

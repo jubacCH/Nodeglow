@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { Card } from '@/components/ui/Card';
+import { useMetricsUnavailable } from '@/hooks/queries/useDashboard';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { glows, toHealthState } from '@/lib/status';
 import { cn } from '@/lib/utils';
@@ -12,7 +13,8 @@ import type { ProbeAgent } from '../probes';
 import type { HostDetailData } from './types';
 
 /** What the unknown/stale state means, in plain words. */
-function unknownExplanation(host: HostDetailData, probe: ProbeAgent | undefined): string {
+function unknownExplanation(host: HostDetailData, probe: ProbeAgent | undefined, metricsDown: boolean): string {
+  if (!host.observed_at && metricsDown) return 'ClickHouse is unreachable, so the newest check result cannot be read. Nothing on this page is a current reading.';
   if (!host.observed_at) return 'This host has no check result yet. Nothing on this page is a current reading.';
   if (probe?.probe?.stale) return `The probe ${probe.name} has stopped reporting, so nobody is checking this host. Values below are from before ${formatDateTime(host.observed_at)}.`;
   return `No check result since ${formatDateTime(host.observed_at)}. Values below are the last ones received, not current readings.`;
@@ -23,6 +25,7 @@ export function HostStateBanner({ host, state, probe }: { host: HostDetailData; 
   const glow = state === 'disabled' ? null : glows(toHealthState(state));
   const checkedBy = host.probe_id == null ? 'Core (direct)' : probe?.name ?? `Probe #${host.probe_id}`;
   const maintEnd = host.maintenance_window?.ends_at ?? host.maintenance_until;
+  const metricsDown = useMetricsUnavailable();
   return (
     <Card
       as="section"
@@ -38,7 +41,7 @@ export function HostStateBanner({ host, state, probe }: { host: HostDetailData; 
               {HOST_STATE_LABEL[state]}
             </p>
             <p className="mt-0.5 text-body text-fg">{reasonText(state, host.state_reason)}</p>
-            {state === 'unknown' && <p className="mt-1 text-ui text-fg-2">{unknownExplanation(host, probe)}</p>}
+            {state === 'unknown' && <p className="mt-1 text-ui text-fg-2">{unknownExplanation(host, probe, metricsDown)}</p>}
             {state === 'maintenance' && (
               <p className="mt-1 text-ui text-fg-2">
                 {host.maintenance_window ? <>Window <Link className="text-accent hover:text-accent-hover" href="/alerts?tab=maintenance">{host.maintenance_window.name}</Link></> : 'Manual maintenance'}
@@ -50,7 +53,7 @@ export function HostStateBanner({ host, state, probe }: { host: HostDetailData; 
         <dl className="grid shrink-0 grid-cols-2 gap-x-6 gap-y-1 text-meta max-[480px]:grid-cols-1">
           <div>
             <dt className="text-fg-3">Freshness</dt>
-            <dd className={cn('text-fg', state === 'unknown' && 'text-unknown')}>{observedText(state, host.observed_at)}</dd>
+            <dd className={cn('text-fg', state === 'unknown' && 'text-unknown')}>{observedText(state, host.observed_at, metricsDown)}</dd>
           </div>
           <div>
             <dt className="text-fg-3">Checked by</dt>

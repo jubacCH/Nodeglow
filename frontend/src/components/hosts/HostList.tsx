@@ -6,6 +6,7 @@ import { Checkbox } from '@/components/ui/Field';
 import { Badge } from '@/components/ui/Badge';
 import { Table, TableContainer, TBody, Td, Th, THead, Tr } from '@/components/ui/Table';
 import type { HostListItem } from '@/hooks/queries/useHosts';
+import { useMetricsUnavailable } from '@/hooks/queries/useDashboard';
 import { cn, formatLatency, uptimeColor } from '@/lib/utils';
 import { HostStatePill } from './HostStatePill';
 import {
@@ -67,6 +68,7 @@ interface ListProps {
 
 /** Desktop table (≥ 760 px). Header sticks under the top bar while the page scrolls. */
 export function HostTable({ rows, selected, onToggle, onToggleAll, allSelected, someSelected, sortKey, sortDir, onSort, busy }: ListProps) {
+  const metricsDown = useMetricsUnavailable();
   const sort = (k: SortKey) => (sortKey === k ? sortDir : 'none') as 'asc' | 'desc' | 'none';
   return (
     <TableContainer className="overflow-visible">
@@ -105,7 +107,7 @@ export function HostTable({ rows, selected, onToggle, onToggleAll, allSelected, 
                     <HostStatePill state={h.st} reason={h.state_reason} observedAt={h.observed_at} size="sm" />
                     <span className={cn('text-micro', h.st === 'unknown' ? 'text-unknown' : 'text-fg-3')}>
                       {h.st === 'unknown'
-                        ? (h.observed_at ? `last data ${observedShort(h.observed_at)}` : 'never observed')
+                        ? (h.observed_at ? `last data ${observedShort(h.observed_at)}` : metricsDown ? 'last data unknown' : 'never observed')
                         : observedShort(h.observed_at)}
                     </span>
                   </div>
@@ -150,6 +152,7 @@ export function HostTable({ rows, selected, onToggle, onToggleAll, allSelected, 
 
 /** Phone layout (< 760 px): one card per host, no horizontal scrolling. */
 export function HostCards({ rows, selected, onToggle, busy }: Pick<ListProps, 'rows' | 'selected' | 'onToggle' | 'busy'>) {
+  const metricsDown = useMetricsUnavailable();
   return (
     <ul aria-label="Hosts" aria-busy={busy || undefined} className={cn('divide-y divide-border', busy && 'opacity-60')}>
       {rows.map((h) => {
@@ -168,7 +171,7 @@ export function HostCards({ rows, selected, onToggle, busy }: Pick<ListProps, 'r
                   <p className="mt-1 line-clamp-2 text-meta text-fg-2">{reasonText(h.st, h.state_reason)}</p>
                 )}
                 <p className="num mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-meta text-fg-3">
-                  <span className={h.st === 'unknown' ? 'text-unknown' : undefined}>{observedText(h.st, h.observed_at)}</span>
+                  <span className={h.st === 'unknown' ? 'text-unknown' : undefined}>{observedText(h.st, h.observed_at, metricsDown)}</span>
                   <span>Latency <Latency row={h} /></span>
                   <span>24h <Uptime value={h.uptime?.h24 ?? null} row={h} /></span>
                   {h.probe_id != null && <span>via {h.checkedBy}{h.probeSilent ? ' (silent)' : ''}</span>}

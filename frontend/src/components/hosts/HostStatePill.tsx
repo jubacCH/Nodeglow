@@ -1,6 +1,7 @@
 'use client';
 
 import { StatusPill } from '@/components/ui/StatusPill';
+import { useMetricsUnavailable } from '@/hooks/queries/useDashboard';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { cn } from '@/lib/utils';
 import {
@@ -23,6 +24,7 @@ interface HostStatePillProps {
  * dimmed; unknown has the hollow dot and reads "No data", never green.
  */
 export function HostStatePill({ state, reason, observedAt, size = 'md', tooltip = true, className }: HostStatePillProps) {
+  const metricsDown = useMetricsUnavailable();
   const pill = (
     <StatusPill status={hostStatusProp(state)} size={size} className={cn(state === 'disabled' && 'opacity-70', className)}>
       {HOST_STATE_LABEL[state]}
@@ -36,7 +38,7 @@ export function HostStatePill({ state, reason, observedAt, size = 'md', tooltip 
       content={
         <span className="block">
           <span className="block">{reasonText(state, reason)}</span>
-          <span className="mt-0.5 block font-normal opacity-80">{observedText(state, observedAt)}</span>
+          <span className="mt-0.5 block font-normal opacity-80">{observedText(state, observedAt, metricsDown)}</span>
         </span>
       }
     >

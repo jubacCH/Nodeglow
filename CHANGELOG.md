@@ -493,6 +493,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- The Hosts, Incidents and Agents pages, the Overview and the navigation
+  badges open while ClickHouse is unreachable instead of failing with HTTP 500.
+  Rows come from PostgreSQL without live values, hosts show "No data" with the
+  reason "Metrics store unreachable", and a banner says that ClickHouse cannot
+  be read. Charts that need ClickHouse answer 503 with that reason, and cards
+  that need it show as failed. A hanging ClickHouse holds a page for at most
+  5 s instead of 30 s per read, and reads are skipped for 15 s after a failure.
 - UPS / NUT: the low-battery and replace-battery alerts fire again. Only the
   first status flag was read, so `OB LB` (on battery, battery low) raised
   "on battery" only and `OL RB` raised nothing. Overloaded (`OVER`) and

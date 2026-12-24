@@ -49,11 +49,13 @@ async def latency_series(incident, *, names: dict[int, str], now: datetime,
     ``median_since_ms`` compare the medians before and since the onset.
     """
     from services import clickhouse_client as ch
+    from services import live_metrics
 
     hours = max(1, min(int(hours), MAX_HOURS))
     host_ids = (hs.parse_host_ids(incident.host_ids) or [])[:MAX_HOSTS]
     since = now - timedelta(hours=hours)
-    rows = await ch.query(
+    # Raises live_metrics.MetricsUnavailable (fast) while ClickHouse is down.
+    rows = await live_metrics.require("incident latency", ch.query,
         """
         SELECT toStartOfMinute(timestamp) AS minute,
                quantileIf(0.5)(latency_ms, success = 1) AS median_ms,

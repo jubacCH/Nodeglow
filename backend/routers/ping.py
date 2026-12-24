@@ -112,21 +112,28 @@ async def api_status(db: AsyncSession = Depends(get_db)):
     host_ids = [h.id for h in hosts]
 
     # All time-series data comes from ClickHouse.
+    # Optional: without ClickHouse the hosts read "unknown" (#203).
+    from services import live_metrics
     from services.clickhouse_client import (
-        get_latest_ping_per_host,
         get_ping_uptime,
         query as ch_query,
     )
 
-    latest_by_host = await get_latest_ping_per_host(host_ids) if host_ids else {}
-    up_24h = await get_ping_uptime(host_ids, hours=24) if host_ids else {}
-    up_7d  = await get_ping_uptime(host_ids, hours=24 * 7) if host_ids else {}
-    up_30d = await get_ping_uptime(host_ids, hours=24 * 30) if host_ids else {}
+    async def uptime(hours: int) -> dict:
+        if not host_ids:
+            return {}
+        return await live_metrics.read("uptime", get_ping_uptime, host_ids, hours=hours)
+
+    latest_by_host = await live_metrics.latest_pings(host_ids)
+    up_24h = await uptime(24)
+    up_7d = await uptime(24 * 7)
+    up_30d = await uptime(24 * 30)
 
     # Last successful ping per host — single CH query
     last_seen_by_host: dict[int, datetime] = {}
     if host_ids:
-        rows = await ch_query(
+        rows = await live_metrics.read(
+            "last successful check", ch_query,
             "SELECT host_id, max(timestamp) AS last_ok "
             "FROM ping_checks WHERE tenant_id = {nodeglow_tenant:UInt32} AND success = 1 AND host_id IN ({hids:Array(UInt32)}) "
             "GROUP BY host_id",
@@ -444,9 +451,9 @@ async def api_search_hosts(q: str = "", db: AsyncSession = Depends(get_db)):
         return []
 
     # Get latest ping result for online status from ClickHouse
-    from services.clickhouse_client import get_latest_ping_per_host
+    from services import live_metrics
     host_ids = [h.id for h in hosts]
-    latest_map = await get_latest_ping_per_host(host_ids)
+    latest_map = await live_metrics.latest_pings(host_ids)
 
     return [
         {

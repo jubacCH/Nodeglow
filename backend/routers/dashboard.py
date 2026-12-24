@@ -229,21 +229,28 @@ async def dashboard(request: Request, db: AsyncSession = Depends(get_db)):
     ping_alarms: list[dict] = []
 
     # All time-series ping data comes from ClickHouse.
+    from services import live_metrics
     from services.clickhouse_client import (
-        get_latest_ping_per_host,
         get_ping_uptime,
-        query as ch_query,
+        query as _ch_query,
     )
+
+    # Every ClickHouse read of this page is optional: cut short and skipped
+    # while ClickHouse is unreachable (services.live_metrics, #203).
+    async def ch_query(sql, params=None):
+        return await live_metrics.read("dashboard", _ch_query, sql, params)
 
     latest_by_host: dict[int, dict] = {}
     stats_by_host: dict[int, dict] = {}
     sparklines_by_host: dict[int, list] = defaultdict(list)
 
     if host_ids:
-        latest_by_host = await get_latest_ping_per_host(host_ids)
+        # Optional live values: without ClickHouse the hosts read "unknown"
+        # and the cards go empty instead of the page failing (#203).
+        latest_by_host = await live_metrics.latest_pings(host_ids)
 
         # 24h aggregation in one query
-        uptime_24h = await get_ping_uptime(host_ids, hours=24)
+        uptime_24h = await live_metrics.read("uptime", get_ping_uptime, host_ids, hours=24)
         for hid, stats in uptime_24h.items():
             stats_by_host[hid] = {
                 "total":   stats["total"],
@@ -607,7 +614,11 @@ async def dashboard(request: Request, db: AsyncSession = Depends(get_db)):
     _cp("syslog")
     # ── Syslog stats (last 24h) ──────────────────────────────────────────────
     from models.syslog import SEVERITY_LABELS
-    from services.clickhouse_client import query as ch_query, query_scalar as ch_scalar
+    from services.clickhouse_client import query_scalar as _ch_scalar
+
+    async def ch_scalar(sql, params=None):
+        value = await live_metrics.read("dashboard", _ch_scalar, sql, params)
+        return None if live_metrics.is_unavailable(value) else value
     syslog_stats = {
         "total": 0, "by_severity": {}, "top_sources": [], "error_rate_1h": 0,
         "error_trend": [], "errors_by_host": [], "recent_critical": [],
@@ -793,14 +804,13 @@ async def dashboard(request: Request, db: AsyncSession = Depends(get_db)):
     # Latest agent_metrics per enabled agent, shared by the disk and container
     # sections below (both used to run the same ClickHouse query).
     from models.agent import Agent
-    from services.clickhouse_client import get_latest_agent_metrics
     # On failure both sections simply go without agent data, as before.
     enabled_agents: list = []
     agent_snaps: dict[int, dict] = {}
     try:
         agents_q = await db.execute(select(Agent).where(Agent.enabled == True))
         enabled_agents = agents_q.scalars().all()
-        agent_snaps = await get_latest_agent_metrics([a.id for a in enabled_agents])
+        agent_snaps = await live_metrics.latest_agent_metrics([a.id for a in enabled_agents])
     except Exception:
         enabled_agents, agent_snaps = [], {}
 
