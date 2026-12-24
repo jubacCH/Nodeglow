@@ -6,7 +6,6 @@
 export type ProviderState = 'draft' | 'tested' | 'enabled';
 export type DefaultRole = 'readonly' | 'editor' | 'none';
 export type RuleRole = 'admin' | 'editor' | 'readonly';
-export type LicenceMode = 'full' | 'read_only' | 'off';
 
 export interface RoleRule {
   group: string;
@@ -52,7 +51,6 @@ export interface ProvidersState {
   providers: Provider[];
   redirect_uri: string | null;
   public_url_set: boolean;
-  licence: LicenceMode;
   can_manage: boolean;
   can_delete: boolean;
   sign_in_released: boolean;

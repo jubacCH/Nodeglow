@@ -19,10 +19,7 @@ to it; the core reads it at the few places where it can be extended:
   policy** for a tenant's cap on top of the installation's ``<key>_max``
   (ee: the tenant's plan tier) — without one only the installation caps;
 * ``GET /api/v2/features`` reports the **edition** and **feature flags** so
-  the UI shows only what this installation can do. A plugin that gates its
-  features (the enterprise license check) registers a **license provider**;
-  the endpoint then reports a flag as on only while the provider says the
-  feature is usable, plus the provider's license summary.
+  the UI shows only what this build contains. No feature needs a key.
 
 With no plugin loaded every list is empty, every flag keeps its community
 default and every call site behaves exactly as the plain core.
@@ -131,8 +128,6 @@ SchedulerHook = Callable[[Any], Awaitable[None]]
 # ``await hook(db)`` after a backup restore (the request's session; the
 # restore commits afterwards).
 RestoreHook = Callable[[Any], Awaitable[None]]
-# ``await provider()`` → ``{"license": {...summary...}, "active": {feature: bool}}``
-LicenseProvider = Callable[[], Awaitable[dict]]
 
 
 @dataclass
@@ -145,7 +140,6 @@ class Registry:
     incident_resolved_hooks: list[IncidentResolvedHook] = field(default_factory=list)
     restore_hooks: list[RestoreHook] = field(default_factory=list)
     scheduler_coordinator: SchedulerCoordinator | None = None
-    license_provider: LicenseProvider | None = None
     tenancy_backend: TenancyBackend | None = None
     retention_policy: RetentionPolicy | None = None
     features: dict[str, bool] = field(default_factory=lambda: dict(DEFAULT_FEATURES))
@@ -189,40 +183,16 @@ class Registry:
     def enable_feature(self, name: str) -> None:
         self.features[name] = True
 
-    def set_license_provider(self, provider: LicenseProvider) -> None:
-        """Gate the reported flags: a flag is on only while ``provider`` says so."""
-        if self.license_provider is not None:
-            raise RuntimeError("A license provider is already registered")
-        self.license_provider = provider
-
     # ── read API (used by the core) ─────────────────────────────────────────
 
     def feature_payload(self) -> dict:
-        """Installed features (no license check)."""
-        return {"edition": self.edition, "features": dict(sorted(self.features.items()))}
-
-    async def resolve_feature_payload(self) -> dict:
         """What GET /api/v2/features returns.
 
-        ``features``: usable now (installed and, if a license provider is
-        registered, licensed). ``installed``: present in this build.
-        ``license``: the provider's summary, ``None`` without a provider.
+        ``features``: present in this build and usable (no key needed).
+        ``installed``: the same, kept for clients of 2.0 that read it.
         """
-        installed = dict(sorted(self.features.items()))
-        payload = {"edition": self.edition, "features": dict(installed),
-                   "installed": installed, "license": None}
-        if self.license_provider is None:
-            return payload
-        try:
-            info = await self.license_provider()
-            active = info.get("active") or {}
-            payload["license"] = info.get("license")
-        except Exception:
-            log.exception("License provider failed — reporting enterprise features as inactive")
-            active = {}
-            payload["license"] = {"status": "error", "message": "The license could not be checked."}
-        payload["features"] = {name: on and bool(active.get(name)) for name, on in installed.items()}
-        return payload
+        features = dict(sorted(self.features.items()))
+        return {"edition": self.edition, "features": features, "installed": dict(features)}
 
     def reset(self) -> None:
         """Back to the plain core (test helper)."""

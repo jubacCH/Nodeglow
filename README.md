@@ -141,15 +141,14 @@ source-available under a commercial license (see [Editions](#editions)).
 | | Community | Enterprise |
 |---|---|---|
 | License | [AGPL-3.0-only](LICENSE) | AGPL core + [Nodeglow Enterprise License](ee/LICENSE) (draft) for `ee/` |
-| Image | `nodeglow-backend` with `NODEGLOW_DISABLE_EE=1` | `nodeglow-backend` |
+| Image | `nodeglow-backend` | `nodeglow-backend` (the same image) |
 | Everything listed above except the AI features | ✓ | ✓ |
 | High availability (scheduler leader election across backends) | — | ✓ |
 | Glow AI assistant, AI postmortems, AI daily summary | — | ✓ |
 
-The default image contains `ee/`, but the enterprise features stay inactive
-until an offline-verified license key is installed (Settings → License, or
-`NODEGLOW_LICENSE`). Without a key it behaves exactly like the community
-edition. Planned enterprise features include multi-tenancy for MSPs
+The default image contains `ee/`. No license key is needed: each feature stays
+off until it is configured (AI: opt-in and a provider; HA: `REDIS_URL`).
+Planned enterprise features include multi-tenancy for MSPs
 ([design, in progress](docs/specs/2026-10-10-multi-tenancy-design.md)), SSO
 and SCIM, custom roles, on-call escalation and per-customer SLA reports.
 Details: [LICENSING.md](LICENSING.md), [ee/README.md](ee/README.md).

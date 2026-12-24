@@ -13,7 +13,7 @@ export const SUPPORT_ACCESS_KEY = ['support-access'] as const;
 export function useSupportAccess() {
   const user = useAuthStore((s) => s.user);
   const { data: features } = useFeatures(!!user);
-  const installed = features?.installed?.multi_tenancy === true;
+  const installed = features?.features?.multi_tenancy === true;
   return useQuery<SupportState>({
     queryKey: SUPPORT_ACCESS_KEY,
     queryFn: () => get<SupportState>('/api/support-access'),

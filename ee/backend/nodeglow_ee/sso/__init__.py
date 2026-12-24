@@ -18,13 +18,11 @@ What exists so far (implementation plan, pull request 1):
 
 Nobody can sign in through a provider yet; only a test sign-in exists, which
 creates no account and no session. :data:`SIGN_IN_RELEASED` keeps it
-that way whatever the licence says (a ``*`` licence grants features added
-later, this one included): providers cannot be enabled while it is False.
-It becomes True in the release step after the security review.
+that way: providers cannot be enabled while it is False. It becomes True in
+the release step after the security review.
 
-Licence (feature ``sso``, owner decision 4): the administration needs it.
-After expiry the providers stay readable and can be deleted, nothing else
-(owner decision 8).
+Optional and off by default: nothing changes for anybody until an admin adds
+a provider.
 """
 from extensions import Registry
 

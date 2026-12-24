@@ -59,16 +59,12 @@ The source is visible, and you may use it for development and testing.
 Running it in production requires a valid Nodeglow Enterprise subscription or
 license key. See [`ee/LICENSE`](ee/LICENSE).
 
-**License keys.** The enterprise features check a signed license key,
-verified offline on the server (no phone-home). Without a valid key they stay
-inactive and the core works unchanged; when a key expires, monitoring keeps
-running and nothing is deleted — after a 14-day grace period only the
-enterprise features stop. The license terms apply regardless of what the code
-enforces. How it works: [`ee/README.md`](ee/README.md#license-keys);
-installing a key: [`docs/OPERATIONS.md`](docs/OPERATIONS.md#enterprise-license).
+**No license keys.** Since 2.1 the code contains no license check and no
+key: every feature in `ee/` is usable without one and stays off until it is
+configured. A key stored by 2.0 is ignored
+([`docs/OPERATIONS.md`](docs/OPERATIONS.md#former-license-keys)).
 
-**Running without `ee/`:** delete the directory, build without it, or set
-`NODEGLOW_DISABLE_EE=1`. The result is the community edition: every core
+**Running without `ee/`:** delete the directory or build without it. The result is the community edition: every core
 feature works, the enterprise endpoints do not exist, and the UI hides them
 (with a one-line note where a user would look for them).
 
