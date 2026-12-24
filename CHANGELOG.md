@@ -487,6 +487,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Deleting a single sign-on provider removes the tenant membership of the
+  users who reached that tenant only through it, also when they have a
+  single sign-on identity in another tenant. That tenant's membership stays.
 - The sign-in limits and the audit log no longer believe an
   `X-Forwarded-For` header that a client sent itself: the frontend now works
   out the client address and passes only that on. It believes the header only
