@@ -10,9 +10,10 @@ production) is described in the [README](../README.md#run-from-source) and
 hardening, backups, the encryption key, diagnosis — is in
 [OPERATIONS.md](OPERATIONS.md) and applies to both.
 
-- [Editions and images](#editions-and-images)
+- [Images](#images)
 - [Requirements](#requirements)
 - [Install (online)](#install-online)
+- [First steps](#first-steps)
 - [Install (offline / air-gapped)](#install-offline--air-gapped)
 - [Upgrading](#upgrading)
 - [Backup and restore](#backup-and-restore)
@@ -24,37 +25,49 @@ hardening, backups, the encryption key, diagnosis — is in
 
 ---
 
-## Editions and images
+## Images
 
-Every release publishes four multi-arch images for `linux/amd64` and
+Every release publishes three multi-arch images for `linux/amd64` and
 `linux/arm64` (one manifest list per tag; Docker pulls the matching platform):
 
 | Image | Contents | License |
 |---|---|---|
-| `ghcr.io/jubacch/nodeglow-backend` | backend **with** `ee/` (enterprise features) | AGPL-3.0 core + Nodeglow Enterprise License for `ee/` |
-| `ghcr.io/jubacch/nodeglow-backend-community` | backend **without** `ee/` | AGPL-3.0-only |
-| `ghcr.io/jubacch/nodeglow-frontend` | web UI (shared by both editions) | AGPL-3.0-only |
+| `ghcr.io/jubacch/nodeglow-backend` | backend, every feature included | AGPL-3.0-only |
+| `ghcr.io/jubacch/nodeglow-frontend` | web UI | AGPL-3.0-only |
 | `ghcr.io/jubacch/nodeglow-updater` | update and backup sidecar | AGPL-3.0-only |
 
 Tags: `X.Y.Z` for every release, plus `X.Y` and `latest` for stable releases
 (not for pre-releases such as `1.3.0-rc.1`). Installations always pin an exact
 `X.Y.Z`; `latest` exists for trying things out.
 
-**Which backend?** `nodeglow-backend` is the default. It is one image for
-everybody: the enterprise features in it stay inactive until a valid license
-key is installed (Settings → License or `NODEGLOW_LICENSE`, see
-[OPERATIONS.md → Enterprise license](OPERATIONS.md#enterprise-license)), and
-without one the image behaves like the community edition. We ship it this
-way because the `ee/` source is public (source-available) anyway,
-because customers can then start a trial or buy a license without changing
-images, and because one tested image is easier to support than two diverging
-ones. `nodeglow-backend-community` is built from the same commit without
-`ee/`, for anyone who wants an install that contains AGPL code only — e.g.
-for compliance reviews or redistribution. Switching later is a one-line change
-in `.env` (`NODEGLOW_BACKEND_IMAGE`); the database is the same.
+### Backend image
 
-`NODEGLOW_DISABLE_EE=1` in `.env` turns `ee/` off in the default image as
-well. See [LICENSING.md](../LICENSING.md) for the license terms.
+There is one backend image. Up to 2.0.0 there were two, `nodeglow-backend`
+and `nodeglow-backend-community`, picked with `NODEGLOW_BACKEND_IMAGE` in
+`.env`. Nothing needs to be done about it:
+
+- The updater (Administration → System status → Software updates) and
+  `install.sh` switch an installation of either image to `nodeglow-backend` on
+  the next update and remove `NODEGLOW_BACKEND_IMAGE` from `.env`. The
+  database and `/data` stay as they are; the previous `.env` is kept as
+  `.env.bak-*`. A value naming an image of your own is left alone.
+- The first update of a 2.0.0 installation is done by its 2.0.0 updater, which
+  still uses the old name. So every 2.x release also publishes
+  `nodeglow-backend-community` as an alias: the same manifest list (same
+  digest, same signature identity), not a separate build. The alias will be
+  dropped in 3.0.0; update to any 2.x release before that.
+- If you pull from your own mirror (`NODEGLOW_REGISTRY`, `--registry`) and
+  ran `nodeglow-backend-community`, mirror both `nodeglow-backend` and
+  `nodeglow-backend-community` for every 2.x release until the installation
+  has been switched (its `.env` no longer has `NODEGLOW_BACKEND_IMAGE`). The
+  first update, done by the 2.0.0 updater, asks the mirror for the old name;
+  every later one asks for the new name. If a name is missing, the update
+  stops with a signature or "manifest unknown" error before the installation
+  is changed, and the running version stays as it is.
+- `--edition` of `install.sh` and `scripts/make-offline-bundle.sh` is accepted
+  and ignored, with a warning.
+
+`NODEGLOW_DISABLE_EE=1` in `.env` turns `ee/` off. See [LICENSING.md](../LICENSING.md) for the license terms.
 
 The release images never contain the proprietary Ookla speedtest CLI
 (`BUNDLE_OOKLA` is a build option for your own builds only).
@@ -87,7 +100,7 @@ sudo sh install.sh                  # latest stable release into /opt/nodeglow
 ```
 
 Options: `--version 1.2.0` (a specific release), `--dir /srv/nodeglow`,
-`--edition community`, `--registry mirror.example.com/nodeglow` (a mirror),
+`--registry mirror.example.com/nodeglow` (a mirror),
 `--require-signature` (fail unless cosign verifies everything), `--no-start`,
 `--yes`. `sh install.sh --help` lists them all.
 
@@ -110,6 +123,10 @@ reaches port 8000 can claim the instance.
 
 The wizard asks for the **setup token**, so that only the person installing can create the admin account: `install.sh` prints it (it is `NODEGLOW_SETUP_TOKEN` in `.env`). Started without the installer, the backend logs it at start (`docker compose logs nodeglow | grep 'Setup token'`).
 
+> **Not in 2.0.0.** The setup token comes with the next release. 2.0.0 prints
+> no token and its wizard asks for none: whoever reaches port 8000 first can
+> create the admin account, so finish the wizard right after the install.
+
 Then:
 
 - **Back up `.env`** off the host. `SECRET_KEY` decrypts every stored
@@ -124,6 +141,92 @@ downloading them.
 
 ---
 
+## First steps
+
+After the wizard, Nodeglow monitors nothing and sends nothing. These steps
+take you to the first monitored host and an alert that actually arrives.
+
+### 1. Add a host
+
+On the **Overview** of a new installation, choose **Add host** under
+"1. Add a host" (or **Infrastructure → Hosts → Add host**). Enter a name and
+the hostname or IP address, without `http://`, and pick the check:
+
+| Check type | Use it for |
+|---|---|
+| Ping (ICMP) | Servers and network devices that answer ping (the default) |
+| HTTP / HTTPS | Websites and web UIs; the port is optional, the HTTP check options are below the form |
+| TCP port | A service that does not answer ping, e.g. a database; the port is required |
+| DNS | A DNS server |
+
+Nodeglow starts checking right after you save, once a minute by default
+(Settings → Monitoring). Within a minute or two the host shows as Up.
+
+> **Not in 2.0.0.** In 2.0.0, "Add Host →" on the Overview opens the host
+> list; choose **Add host** there once more to open the form.
+
+The other two ways in, an integration or an agent, are on the same Overview
+card. An agent creates its host itself ([Install an agent](../README.md#install-an-agent)).
+
+### 2. Set up a notification channel and switch notifications on
+
+Channels are under **Administration → Settings → Notifications**, not under
+"Incidents & Alerting".
+
+1. Fill in one channel (Telegram, Discord, e-mail, Teams, Slack, ntfy, a
+   webhook, or an on-call service: PagerDuty, Opsgenie, Jira Service
+   Management, which are not in 2.0.0). Most cards have short setup steps.
+   Teams, Slack, ntfy and the on-call channels also have their own switch on
+   the card: turn it on.
+2. Turn on **Send notifications** at the top of the page, under "Delivery".
+   It is **off on a new installation**. While it is off, no alert goes out
+   on any channel.
+3. Save.
+4. Choose **Send test** on the channel and check that the message arrives.
+   The result is also listed in the notification history at the bottom of
+   the page.
+
+**Send test does not check the switch.** It goes to the channel even while
+"Send notifications" is off, so a successful test alone does not mean that
+alerts are delivered. Nodeglow points this out: while a channel is set up and
+the switch is off, the result of Send test says so, the Delivery section shows
+a warning, and the Overview lists "Alerts are not sent" under "Needs a look"
+for admins.
+
+### 3. What happens when a host goes down
+
+With the default settings (Settings → Notifications → Delivery):
+
+- A host counts as offline after 3 failed checks in a row ("Min.
+  consecutive ping failures"), so about 2 to 3 minutes at the default check
+  interval of 60 s.
+- It then has to stay offline for about the **grace period** (5 minutes);
+  brief outages within it do not alert. After that a `host_down` incident
+  opens and notifies you.
+- In practice the first alert arrives about **7 minutes** after the host
+  stops answering. The correlation that opens incidents runs every 60 s.
+- When the host answers again, the incident resolves within a minute or two
+  and you get a "Resolved" notification.
+
+To try it, add a host you can switch off (or a TCP check on a port you can
+close), stop it, and wait for the alert. Shorten the grace period for the
+test if you like (with 0 the alert comes after about 4 to 5 minutes), and
+set it back afterwards.
+
+> **Not in 2.0.0.** 2.0.0 opens no incident for a single host that is down;
+> it sends a "Host offline: …" notification once the grace period has
+> passed since the first failed check (so about 5 to 6 minutes with the
+> defaults), and a "Host back online: …" one when it returns. See
+> [Host down, and when you hear about it](OPERATIONS.md#host-down-and-when-you-hear-about-it).
+
+Nodeglow also tells you about its own problems, such as a channel that keeps
+failing ([Nodeglow tells you first](OPERATIONS.md#nodeglow-tells-you-first)).
+For the case that Nodeglow itself stops, set up an external monitor
+([Who tells you when Nodeglow itself is down](OPERATIONS.md#who-tells-you-when-nodeglow-itself-is-down);
+not in 2.0.0).
+
+---
+
 ## Install (offline / air-gapped)
 
 Each release attaches `nodeglow-X.Y.Z-offline-amd64.tar.gz` (when it fits the
@@ -132,14 +235,14 @@ Nodeglow images with the default backend, plus the pinned Postgres and
 ClickHouse), the compose file, the ClickHouse config, `install.sh`, a
 `SHA256SUMS` of its contents and `VERIFY.md`.
 
-arm64 hosts or the community edition: build the bundle on any machine with
+arm64 hosts: build the bundle on any machine with
 Docker and internet access (it pulls the images for `--platform`, whatever the
 machine's own architecture):
 
 ```sh
 git clone https://github.com/jubacCH/Nodeglow.git && cd Nodeglow
 git checkout v1.2.0
-sh scripts/make-offline-bundle.sh --version 1.2.0 --platform linux/arm64 --edition community
+sh scripts/make-offline-bundle.sh --version 1.2.0 --platform linux/arm64
 # → dist/nodeglow-1.2.0-offline-arm64.tar.gz (+ its SHA-256 printed)
 ```
 
@@ -180,7 +283,9 @@ signatures (`cosign copy ghcr.io/jubacch/nodeglow-backend:1.2.0
 registry.example/nodeglow/nodeglow-backend:1.2.0`, same for the others) and
 install with `--registry registry.example/nodeglow`. Signatures copied with
 `cosign copy` still verify, because they are bound to the image digest, not
-the registry.
+the registry. During 2.x, also mirror `nodeglow-backend-community` while any
+installation that used it is not switched yet (see
+[Backend image](#backend-image)).
 
 ---
 
@@ -193,7 +298,7 @@ matching database dump).
 
 ### From the UI (online installs)
 
-**Administration → System status → Software updates** lists newer releases
+**Administration** (gear icon at the bottom of the side rail) **→ System status → Software updates** lists newer releases
 (stable only, unless `NODEGLOW_UPDATE_CHANNEL=prerelease`). **Update now**
 runs, observable step by step:
 
@@ -265,6 +370,15 @@ removes step containers left behind, continues after that version and never
 starts an older one on the data. The updater reads and writes the same file.
 The file is removed when ClickHouse runs on the new version.
 
+**If `install.sh` in the installation directory is still the one from
+2.0.0:** that copy overwrites itself while it runs. Updates through the UI do
+not replace `install.sh`, so this also applies after any number of UI updates
+since 2.0.0. The first upgrade with that copy prints one syntax error after it
+has finished and exits with status 2. The error is harmless: check with
+`docker compose ps` that the containers are up and `cat VERSION` that the new
+version is in place. That upgrade puts the current `install.sh` in place,
+which replaces itself by rename, so later upgrades with it exit with status 0.
+
 ### Customising the compose file
 
 `docker-compose.yml` in the installation directory belongs to the release and
@@ -303,17 +417,77 @@ sudo sh install.sh --version 1.2.0 --no-start     # the version the dump came fr
 cd /opt/nodeglow
 cp /safe/place/.env .env                          # your saved .env (SECRET_KEY!)
 cp -a /safe/place/data/. data/                    # if you saved data/
-docker compose up -d db
-gunzip -c backup.dump.gz | docker compose exec -T db \
-  pg_restore -U nodeglow -d nodeglow --clean --if-exists
+docker compose up -d --wait db
+```
+
+Then restore the dump. Paste the block as a whole: each step runs only if the
+one before it succeeded, and `restore-ok` comes last.
+
+<!-- restore-block: tested by backend/tests/restore_fresh_host.sh -->
+```sh
+gunzip -t backup.dump.gz \
+  && docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore \
+  && docker compose exec -T db createdb -U nodeglow nodeglow_restore \
+  && gunzip -c backup.dump.gz | docker compose exec -T db \
+       pg_restore -U nodeglow -d nodeglow_restore --no-privileges --exit-on-error \
+  && docker compose exec -T db psql -U nodeglow -d postgres -1 -v ON_ERROR_STOP=1 \
+       -c 'ALTER DATABASE nodeglow RENAME TO nodeglow_before_restore' \
+       -c 'ALTER DATABASE nodeglow_restore RENAME TO nodeglow' \
+  && echo restore-ok
+```
+
+Only after `restore-ok`, drop the empty database that the `db` container
+created on its first start, and start everything:
+
+```sh
+docker compose exec -T db dropdb -U nodeglow nodeglow_before_restore
 docker compose up -d
 ```
 
-If you are restoring into an installation that already ran, stop the app first
-(`docker compose stop nodeglow frontend`) and restore as above. The backend
-applies outstanding migrations on start, so a dump from an older version is
-fine. Check afterwards that the backend log line
-`Encryption key fingerprint: …` matches the fingerprint you escrowed.
+Without `restore-ok` nothing was swapped: fix the cause (a wrong path, a
+damaged file, a full disk) and run the restore block again. A `pg_restore`
+that stopped part-way leaves a half-filled `nodeglow_restore` behind, which the
+block drops on its next run. If you do not run it again, or the disk is full,
+remove it yourself:
+
+<!-- restore-cleanup: tested by backend/tests/restore_fresh_host.sh -->
+```sh
+docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore
+```
+
+If you are restoring into an installation that already ran, follow
+[OPERATIONS.md → Restoring](OPERATIONS.md#restoring). It runs the same block,
+but stops everything that uses the database first (`nodeglow`, `frontend` and
+`updater`, which runs the scheduled backups), and keeps
+`nodeglow_before_restore`, which then holds the data from before the restore,
+until the restored installation looks right. Until the swap the current
+database is not touched, so a wrong path or a truncated dump leaves the data as
+it was. Do not restore over the existing tables (`pg_restore --clean`) instead:
+that only drops what is in the dump, so tables and foreign keys that a newer
+version added stay and the restore fails half-way, leaving current and restored
+rows mixed. Into the empty database a dump from an older version is fine: the
+backend applies outstanding migrations on start.
+
+`--no-privileges` leaves out the dump's grants to the app user
+`nodeglow_app`: on a fresh host that user does not exist until the backend
+first starts, and the backend grants it everything it needs on every start.
+A successful restore:
+
+- The restore block prints nothing but the two lines `ALTER DATABASE` of the
+  swap and `restore-ok` (the first `dropdb` may say that `nodeglow_restore`
+  does not exist, which is fine).
+- After `docker compose up -d`, `docker compose logs nodeglow` shows
+  `row-level security enabled and forced on N tenant tables; app role
+  nodeglow_app` (or `prepared, switched off` with `NODEGLOW_RLS=off`) and
+  `Encryption key fingerprint: …`, which must match the fingerprint you
+  escrowed. A different fingerprint means a different `SECRET_KEY`: stop and
+  put the right `.env` in place.
+
+Restored without `--no-privileges` and `--exit-on-error`, `pg_restore`
+reports one error per grant, `role "nodeglow_app" does not exist`, and exits
+with 1. Those errors are harmless — the data is restored and the next start
+adds the grants — but any other error is not. Do not use `SKIP_MIGRATIONS=1`
+for the first start after a restore; that start is what re-applies the grants.
 
 ---
 
@@ -398,7 +572,7 @@ sh tools/agent-release-key/sign.sh verify release-pub.pem nodeglow-agent-linux
 `install.sh` writes `<install dir>/.env` (mode 600) with:
 
 - `NODEGLOW_VERSION` (the installed release; updates change it),
-  `NODEGLOW_BACKEND_IMAGE` (edition), `NODEGLOW_REGISTRY`, `HOST_PROJECT_DIR`;
+  `NODEGLOW_REGISTRY`, `HOST_PROJECT_DIR`;
 - fresh random `POSTGRES_PASSWORD`, `UPDATE_SIDECAR_TOKEN` and `SECRET_KEY` —
   **back up `.env`**;
 - two database users: `POSTGRES_USER` owns the schema and runs the

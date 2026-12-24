@@ -1,0 +1,46 @@
+name: Feature wish
+description: Suggest something Nodeglow should do, or do differently.
+title: "feature: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Describing the problem matters more than the solution:
+        it helps to find the smallest change that solves it for many operators.
+
+        Please search the [existing issues](https://github.com/jubacCH/Nodeglow/issues) first and
+        add a 👍 to a wish that is already there instead of opening a new one.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way today?
+      placeholder: e.g. I get an alert for every host when the core switch goes down, so I miss the one that matters.
+    validations:
+      required: true
+  - type: textarea
+    id: who
+    attributes:
+      label: Who has this problem
+      description: What kind of setup (home lab, small business, MSP …), roughly how many hosts, how often it comes up.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: How would you like it to work? A rough sketch is fine.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Workarounds you use today, or how other tools solve it.
+  - type: input
+    id: version
+    attributes:
+      label: Nodeglow version
+      description: Optional — the version you use (Administration → System status).
+      placeholder: e.g. 2.0.0

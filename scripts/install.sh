@@ -19,12 +19,12 @@ set -eu
 
 REPO_SLUG="${NODEGLOW_REPO:-jubacCH/Nodeglow}"
 DEFAULT_REGISTRY="ghcr.io/jubacch"
+BACKEND_IMAGE="nodeglow-backend"
 CERT_IDENTITY_RE='^https://github\.com/jubacCH/Nodeglow/\.github/workflows/release\.yml@refs/tags/v.*$'
 OIDC_ISSUER="https://token.actions.githubusercontent.com"
 
 INSTALL_DIR="/opt/nodeglow"
 VERSION=""
-EDITION=""
 OFFLINE_BUNDLE=""
 REGISTRY=""
 VERIFY="auto"        # auto | require | skip
@@ -57,9 +57,6 @@ Usage: install.sh [options]
 
   --version X.Y.Z        release to install (default: the latest release)
   --dir PATH             installation directory (default: /opt/nodeglow)
-  --edition NAME         enterprise (default; enterprise features need a
-                         license key, otherwise it runs as community) or
-                         community (pure AGPL image without ee/)
   --offline BUNDLE       install from an offline bundle (.tar.gz), no network
   --registry HOST/ORG    pull from a mirror instead of ghcr.io/jubacch
   --require-signature    fail unless cosign can verify the release signatures
@@ -177,6 +174,17 @@ env_set() {
             print
         }
         END { if (!done) print k "=" v }
+    ' "$1" > "$tmp"
+    chmod 600 "$tmp"
+    mv "$tmp" "$1"
+}
+
+env_unset() {
+    # env_unset FILE KEY — drop every assignment of KEY, keep the rest
+    tmp="$1.tmp.$$"
+    awk -v k="$2" '
+        { line = $0; sub(/^[ \t]*(export[ \t]+)?/, "", line) }
+        index(line, k "=") != 1 { print }
     ' "$1" > "$tmp"
     chmod 600 "$tmp"
     mv "$tmp" "$1"
@@ -459,7 +467,10 @@ parse_args() {
         case "$1" in
             --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION=${2#v}; shift 2 ;;
             --dir) [ $# -ge 2 ] || die "--dir needs a value"; INSTALL_DIR=$2; shift 2 ;;
-            --edition) [ $# -ge 2 ] || die "--edition needs a value"; EDITION=$2; shift 2 ;;
+            # Up to 2.0.0 there were two backend images; now there is one.
+            --edition) [ $# -ge 2 ] || die "--edition needs a value"
+                warn "--edition is no longer needed: there is one backend image; ignoring it"
+                shift 2 ;;
             --offline) [ $# -ge 2 ] || die "--offline needs a bundle"; OFFLINE_BUNDLE=$2; shift 2 ;;
             --registry) [ $# -ge 2 ] || die "--registry needs a value"; REGISTRY=$2; shift 2 ;;
             --require-signature) VERIFY=require; shift ;;
@@ -471,10 +482,6 @@ parse_args() {
             *) usage >&2; die "unknown option: $1" ;;
         esac
     done
-    case "$EDITION" in
-        ""|enterprise|community) ;;
-        *) die "--edition must be enterprise or community" ;;
-    esac
     case "$INSTALL_DIR" in
         /*) ;;
         *) INSTALL_DIR="$(pwd)/$INSTALL_DIR" ;;
@@ -605,15 +612,9 @@ obtain_offline() {
         die "--version $VERSION but the bundle holds $bundle_version"
     fi
     VERSION=$bundle_version
-    bundle_backend=$(cat "$SRC_DIR/BACKEND_IMAGE" 2>/dev/null || echo nodeglow-backend)
-    case "$EDITION" in
-        community) want=nodeglow-backend-community ;;
-        enterprise) want=nodeglow-backend ;;
-        *) want=$bundle_backend ;;
-    esac
-    [ "$want" = "$bundle_backend" ] \
-        || die "this bundle carries $bundle_backend; build one for --edition $EDITION (scripts/make-offline-bundle.sh)"
-    EDITION_IMAGE=$bundle_backend
+    bundle_backend=$(cat "$SRC_DIR/BACKEND_IMAGE" 2>/dev/null || echo "$BACKEND_IMAGE")
+    [ "$bundle_backend" = "$BACKEND_IMAGE" ] \
+        || die "this bundle carries $bundle_backend, an image of an older release; use a bundle built for $VERSION or later (scripts/make-offline-bundle.sh)"
 }
 
 detect_existing() {
@@ -649,6 +650,25 @@ backup_before_upgrade() {
     ok "pre-upgrade dump ($(du -h "$dump" | awk '{print $1}'))"
 }
 
+# The documented upgrade runs the copy in $INSTALL_DIR, which sh is still
+# reading. cp would rewrite that file in place and the shell would continue at
+# its old byte offset in the new content; mv gives it a new inode instead.
+install_self() {
+    src="$SRC_DIR/install.sh"
+    dst="$INSTALL_DIR/install.sh"
+    [ -f "$src" ] || return 0
+    # Same file or same content: nothing to do (without cmp it just copies).
+    if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
+        return 0
+    fi
+    tmp="$dst.new.$$"
+    if cp "$src" "$tmp" 2>/dev/null && mv -f "$tmp" "$dst"; then
+        return 0
+    fi
+    rm -f "$tmp"
+    warn "could not update $dst; download the new install.sh from the release"
+}
+
 install_files() {
     mkdir -p "$INSTALL_DIR/clickhouse" "$INSTALL_DIR/data"
     if [ "$UPGRADE" = 1 ]; then
@@ -664,8 +684,19 @@ install_files() {
     # ClickHouse 26.8 reads them as its own user, not as root: a umask of
     # 027 on the host would leave them unreadable and the server down.
     chmod 644 "$INSTALL_DIR/clickhouse/config.xml" "$INSTALL_DIR/clickhouse/init.sql"
-    cp "$SRC_DIR/install.sh" "$INSTALL_DIR/install.sh" 2>/dev/null || true
+    install_self
     printf '%s\n' "$VERSION" > "$INSTALL_DIR/VERSION"
+}
+
+# 2.0.0 had two backend images (NODEGLOW_BACKEND_IMAGE); now there is one.
+# Drop the old names, so the compose default applies. Keep any other value, as it was.
+switch_backend_image() {
+    current=$(env_get "$1" NODEGLOW_BACKEND_IMAGE)
+    case "$current" in
+        "$BACKEND_IMAGE"|nodeglow-backend-community)
+            env_unset "$1" NODEGLOW_BACKEND_IMAGE
+            [ "$current" = "$BACKEND_IMAGE" ] || ok "switched from $current to $BACKEND_IMAGE (one backend image)" ;;
+    esac
 }
 
 write_env() {
@@ -674,7 +705,7 @@ write_env() {
         env_set "$env_file" NODEGLOW_VERSION "$VERSION"
         [ -n "$(env_get "$env_file" HOST_PROJECT_DIR)" ] || env_set "$env_file" HOST_PROJECT_DIR "$INSTALL_DIR"
         [ -n "$REGISTRY" ] && env_set "$env_file" NODEGLOW_REGISTRY "$REGISTRY"
-        [ -n "$EDITION_IMAGE" ] && env_set "$env_file" NODEGLOW_BACKEND_IMAGE "$EDITION_IMAGE"
+        switch_backend_image "$env_file"
         [ -n "$OFFLINE_BUNDLE" ] && env_set "$env_file" NODEGLOW_RELEASES_URL off
         ok "kept .env, NODEGLOW_VERSION=$VERSION"
         return 0
@@ -690,9 +721,6 @@ write_env() {
 
 # Release to run. The updater changes this when it installs a new release.
 NODEGLOW_VERSION=$VERSION
-# nodeglow-backend (enterprise features, need a license) or
-# nodeglow-backend-community (pure AGPL).
-NODEGLOW_BACKEND_IMAGE=${EDITION_IMAGE:-nodeglow-backend}
 NODEGLOW_REGISTRY=${REGISTRY:-$DEFAULT_REGISTRY}
 # Host directory of this installation (the updater needs it).
 HOST_PROJECT_DIR=$INSTALL_DIR
@@ -745,7 +773,7 @@ load_or_pull_images() {
     dc pull --quiet
     if can_verify; then
         registry=$(env_get "$INSTALL_DIR/.env" NODEGLOW_REGISTRY); registry=${registry:-$DEFAULT_REGISTRY}
-        backend=$(env_get "$INSTALL_DIR/.env" NODEGLOW_BACKEND_IMAGE); backend=${backend:-nodeglow-backend}
+        backend=$(env_get "$INSTALL_DIR/.env" NODEGLOW_BACKEND_IMAGE); backend=${backend:-$BACKEND_IMAGE}
         for image in "$backend" nodeglow-frontend nodeglow-updater; do
             cosign verify "$registry/$image:$VERSION" \
                 --certificate-identity-regexp "$CERT_IDENTITY_RE" \
@@ -811,7 +839,7 @@ EOF
     * Put TLS in front (reverse proxy) and set UI_BIND=127.0.0.1 in .env.
     * Copy the database dumps off the host: docs/OPERATIONS.md#backups
     * Manage:   cd $INSTALL_DIR && docker compose ps | logs | down
-    * Updates:  System -> Status -> Software Updates in the UI, or run
+    * Updates:  Administration -> System status -> Software updates in the UI, or run
                 sh $INSTALL_DIR/install.sh again (--offline BUNDLE when air-gapped).
 
 EOF
@@ -823,11 +851,6 @@ main() {
     WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/nodeglow-install.XXXXXX")
     trap cleanup EXIT
     trap 'exit 130' INT TERM
-    EDITION_IMAGE=""
-    case "$EDITION" in
-        community) EDITION_IMAGE=nodeglow-backend-community ;;
-        enterprise) EDITION_IMAGE=nodeglow-backend ;;
-    esac
 
     script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || echo "")
     if [ -n "$OFFLINE_BUNDLE" ]; then
@@ -895,4 +918,6 @@ start_or_prepare() {
 }
 
 # NODEGLOW_INSTALL_SOURCED=1 loads the functions without running (tests).
-[ "${NODEGLOW_INSTALL_SOURCED:-0}" = 1 ] || main "$@"
+# The exit keeps the shell from reading on if this file is rewritten in place
+# while it runs.
+[ "${NODEGLOW_INSTALL_SOURCED:-0}" = 1 ] || { main "$@"; exit $?; }

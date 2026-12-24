@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   blacklistAsLines, buildDigestBody, buildGeneralParams, buildLdapFormData, buildNotificationParams,
   digestFromSettings, generalEquals, generalFromSettings, ldapFromSettings, linesToBlacklistJson,
-  notifFromSettings, type SettingsData,
+  mutedChannels, notifFromSettings, type SettingsData,
 } from './settingsForm';
 
 const base = {
@@ -85,5 +85,40 @@ describe('ldap settings', () => {
     expect(buildLdapFormData(f, true).get('ldap_enabled')).toBe('1');
     expect(buildLdapFormData(f).get('ldap_tls_verify')).toBe('1');
     expect(ldapFromSettings({ ...base, ldap_tls_verify: '0' }).ldapTlsVerify).toBe(false);
+  });
+});
+
+describe('mutedChannels', () => {
+  // The shared base has Telegram and SMTP set up; start from nothing here.
+  const settings = (over: Partial<SettingsData> = {}) => ({
+    ...base, notify_enabled: '0', telegram_bot_token_has_value: false, smtp_host: '', teams_enabled: '0', ...over,
+  }) as SettingsData;
+
+  it('lists set-up channels while Send notifications is off', () => {
+    const s = settings({ discord_webhook_url_has_value: true, teams_has_url: true });
+    const f = notifFromSettings(s);
+    expect(mutedChannels(s, f)).toEqual(['discord']); // Teams has its own switch, still off
+    expect(mutedChannels(s, { ...f, teamsEnabled: true })).toEqual(['discord', 'teams']);
+  });
+
+  it('is empty when nothing is set up or the switch is on', () => {
+    const s = settings();
+    expect(mutedChannels(s, notifFromSettings(s))).toEqual([]);
+    const on = settings({ notify_enabled: '1', discord_webhook_url_has_value: true });
+    expect(mutedChannels(on, notifFromSettings(on))).toEqual([]);
+  });
+
+  it('counts Telegram and email by their stored values', () => {
+    expect(mutedChannels(base as SettingsData, { ...notifFromSettings(base as SettingsData), notifyEnabled: false }))
+      .toEqual(['telegram', 'email']);
+  });
+
+  it('does not count email without SMTP user and password, like the backend', () => {
+    const s = { ...base, notify_enabled: '0', telegram_bot_token_has_value: false, smtp_user: '', smtp_has_pw: false } as SettingsData;
+    const f = notifFromSettings(s);
+    expect(mutedChannels(s, f)).toEqual([]);
+    expect(mutedChannels(s, { ...f, smtpUser: 'u' })).toEqual([]); // still no password
+    expect(mutedChannels({ ...s, smtp_has_pw: true }, { ...f, smtpUser: '' })).toEqual([]);
+    expect(mutedChannels(s, { ...f, smtpUser: 'u', smtpPassword: 'p' })).toEqual(['email']); // typed, not saved yet
   });
 });

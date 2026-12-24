@@ -370,7 +370,7 @@ impl Shared {
         let entry = RelayEntry {
             raw: text.to_string(),
             source_ip: plain_ip(ip).to_string(),
-            received_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            received_at: crate::timefmt::rfc3339_millis(crate::timefmt::now()),
             transport,
         };
         let (dropped, buffered) = {

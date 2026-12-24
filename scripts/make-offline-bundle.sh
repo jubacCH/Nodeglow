@@ -2,7 +2,7 @@
 # Build release archives for a Nodeglow version.
 #
 #   scripts/make-offline-bundle.sh --version 1.2.0 [--platform linux/amd64] \
-#       [--edition enterprise|community] [--out dist]
+#       [--out dist]
 #       → dist/nodeglow-1.2.0-offline-amd64.tar.gz   (air-gapped installs)
 #
 #   scripts/make-offline-bundle.sh --deploy-only --version 1.2.0 [--out dist]
@@ -29,7 +29,9 @@ REPO_ROOT=$(dirname -- "$SCRIPT_DIR")
 
 VERSION=""
 PLATFORM="linux/amd64"
-EDITION="enterprise"
+# The one backend image. The name is also written to BACKEND_IMAGE in the
+# bundle, which the install.sh of 2.0.0 reads.
+BACKEND_IMAGE="nodeglow-backend"
 REGISTRY="ghcr.io/jubacch"
 OUT_DIR="dist"
 DEPLOY_ONLY=0
@@ -58,7 +60,10 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION=${2#v}; shift 2 ;;
         --platform) [ $# -ge 2 ] || die "--platform needs a value"; PLATFORM=$2; shift 2 ;;
-        --edition) [ $# -ge 2 ] || die "--edition needs a value"; EDITION=$2; shift 2 ;;
+        # Up to 2.0.0 there were two backend images; now there is one.
+        --edition) [ $# -ge 2 ] || die "--edition needs a value"
+            printf 'warning: --edition is no longer needed (one backend image); ignoring it\n' >&2
+            shift 2 ;;
         --registry) [ $# -ge 2 ] || die "--registry needs a value"; REGISTRY=$2; shift 2 ;;
         --out) [ $# -ge 2 ] || die "--out needs a value"; OUT_DIR=$2; shift 2 ;;
         --deploy-only) DEPLOY_ONLY=1; shift ;;
@@ -71,11 +76,6 @@ done
 [ -n "$VERSION" ] || VERSION=$(sed -n '/^[[:space:]]*[^#[:space:]]/{p;q;}' "$REPO_ROOT/VERSION" | tr -d '[:space:]')
 printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' \
     || die "not a release version: $VERSION"
-case "$EDITION" in
-    enterprise) BACKEND_IMAGE=nodeglow-backend ;;
-    community) BACKEND_IMAGE=nodeglow-backend-community ;;
-    *) die "--edition must be enterprise or community" ;;
-esac
 ARCH=${PLATFORM#linux/}
 ARCH=$(printf '%s' "$ARCH" | tr '/' '-')
 
@@ -181,7 +181,7 @@ done
 cat > "$stage/VERIFY.md" <<EOF
 # Verifying this bundle
 
-Nodeglow $VERSION, offline bundle for $PLATFORM ($EDITION edition).
+Nodeglow $VERSION, offline bundle for $PLATFORM.
 
 1. **Before transfer** (on a machine with internet access), check the bundle
    against the release's signed checksum list. Download SHA256SUMS and

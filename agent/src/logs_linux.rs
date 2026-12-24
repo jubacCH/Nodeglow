@@ -74,8 +74,7 @@ pub async fn collect_journal_logs() -> Vec<LogEntry> {
             .and_then(|v| v.as_str())
             .and_then(|s| s.parse::<i64>().ok())
             .and_then(|us| {
-                chrono::DateTime::from_timestamp_micros(us)
-                    .map(|dt| dt.to_rfc3339())
+                crate::timefmt::from_micros(us).map(crate::timefmt::rfc3339_offset)
             })
             .unwrap_or_default();
 
@@ -152,7 +151,7 @@ async fn collect_syslog_file() -> Vec<LogEntry> {
             }
 
             Some(LogEntry {
-                timestamp: chrono::Utc::now().to_rfc3339(),
+                timestamp: crate::timefmt::rfc3339_offset(crate::timefmt::now()),
                 severity: 4, // Default to warning
                 app_name: app.to_string(),
                 message,

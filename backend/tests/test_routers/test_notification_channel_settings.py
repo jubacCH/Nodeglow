@@ -84,3 +84,71 @@ async def test_test_endpoint_reports_channel_error():
         assert r.status_code == 500
         assert r.json()["message"] == "slack: not configured"
         assert log.await_args.args[4] == "failed"
+
+
+def _fresh_rate_limits():
+    # Earlier tests of this module use up the 10 saves a minute.
+    from services import shared_state
+    shared_state.reset()
+
+
+async def test_test_result_says_when_send_notifications_is_off():
+    _fresh_rate_limits()
+    async with make_client() as (client, _sf):
+        r = await client.post("/settings/notifications/save", headers=_JSON, data={
+            "teams_webhook_url": TEAMS_URL,
+        })
+        assert r.status_code == 200, r.text
+        with patch.object(nc, "send_teams", new_callable=AsyncMock), \
+             patch("notifications._log_notification", new_callable=AsyncMock):
+            r = await client.post("/settings/notifications/test", json={"channel": "teams"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is True and body["notify_off"] is True
+        assert "Send notifications is off" in body["message"]
+
+        r = await client.post("/settings/notifications/save", headers=_JSON, data={
+            "notify_enabled": "on",
+        })
+        assert r.status_code == 200, r.text
+        with patch.object(nc, "send_teams", new_callable=AsyncMock), \
+             patch("notifications._log_notification", new_callable=AsyncMock):
+            r = await client.post("/settings/notifications/test", json={"channel": "teams"})
+        body = r.json()
+        assert body["notify_off"] is False
+        assert body["message"] == "Test notification sent"
+
+
+async def test_muted_channels_lists_set_up_channels_only_while_the_switch_is_off():
+    from notifications import muted_channels
+    from services.tenancy import tenant_scope
+
+    async def muted(sf):
+        async with sf() as db:
+            with tenant_scope(1):
+                return await muted_channels(db)
+
+    _fresh_rate_limits()
+    async with make_client() as (client, sf):
+        assert await muted(sf) == []
+        # Teams stored but its own switch off, ntfy without a topic: not set up.
+        r = await client.post("/settings/notifications/save", headers=_JSON, data={
+            "teams_webhook_url": TEAMS_URL, "ntfy_enabled": "1",
+            "discord_webhook_url": "https://discord.com/api/webhooks/1/abc",
+            "smtp_host": "smtp.example.com", "smtp_to": "ops@example.com",
+        })
+        assert r.status_code == 200, r.text
+        # Email without user and password is not sent either.
+        assert await muted(sf) == ["discord"]
+
+        r = await client.post("/settings/notifications/save", headers=_JSON, data={
+            "teams_enabled": "1", "ntfy_enabled": "1", "ntfy_topic": "alerts",
+        })
+        assert r.status_code == 200, r.text
+        assert await muted(sf) == ["discord", "teams", "ntfy"]
+
+        r = await client.post("/settings/notifications/save", headers=_JSON, data={
+            "notify_enabled": "on", "teams_enabled": "1", "ntfy_enabled": "1",
+        })
+        assert r.status_code == 200, r.text
+        assert await muted(sf) == []

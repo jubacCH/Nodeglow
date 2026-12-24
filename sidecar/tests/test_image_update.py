@@ -45,10 +45,11 @@ CH_OLD = "clickhouse/clickhouse-server:24.8-alpine"
 CH_NEW = "clickhouse/clickhouse-server:26.8-alpine"
 
 
-def compose_config(version, data="/opt/nodeglow/data", clickhouse=CH_OLD):
+def compose_config(version, data="/opt/nodeglow/data", clickhouse=CH_OLD,
+                   backend="nodeglow-backend"):
     return json.dumps({"services": {
         "clickhouse": {"image": clickhouse},
-        "nodeglow": {"image": f"{REG}/nodeglow-backend:{version}",
+        "nodeglow": {"image": f"{REG}/{backend}:{version}",
                      "volumes": [{"type": "bind", "source": data, "target": "/data"}]},
         "frontend": {"image": f"{REG}/nodeglow-frontend:{version}"},
         "updater": {"image": f"{REG}/nodeglow-updater:{version}"},
@@ -58,6 +59,8 @@ def compose_config(version, data="/opt/nodeglow/data", clickhouse=CH_OLD):
 
 DIGESTS = {"nodeglow-backend": DIGEST_B, "nodeglow-frontend": DIGEST_F,
            "nodeglow-updater": DIGEST_U}
+# The 2.0.0 community name is an alias of the same manifest list (release.yml).
+ALIASES = {"nodeglow-backend-community": "nodeglow-backend"}
 
 NEW_DEPLOY = {"docker-compose.yml": "# compose 1.1.0\n",
               "clickhouse/config.xml": "<new/>\n",
@@ -112,12 +115,24 @@ class Docker:
         self.cosign_rc = cosign_rc
         self.pull_digest_override = pull_digest_override
         self.running_data = running_data
+        # .env of the installation, read like compose does when the shell
+        # environment does not set the backend image.
+        self.env_file = None
+        self.running_backend = None
 
     def _version_from(self, argv):
         for a in argv:
             if a.startswith("NODEGLOW_VERSION="):
                 return a.split("=", 1)[1]
         return "1.0.0"
+
+    def _backend_from(self, argv):
+        for a in argv:
+            if a.startswith("NODEGLOW_BACKEND_IMAGE="):
+                return a.split("=", 1)[1]
+        if self.env_file:
+            return iu.read_env_value(self.env_file, "NODEGLOW_BACKEND_IMAGE") or "nodeglow-backend"
+        return "nodeglow-backend"
 
     def _clickhouse(self, argv):
         """Answers for the ClickHouse commands; None when argv is not one."""
@@ -194,11 +209,13 @@ class Docker:
             return ch
         if "compose" in argv and "up" in argv:
             self.running_version = self._version_from(argv)
+            self.running_backend = self._backend_from(argv)
         if argv[:3] == ["docker", "inspect", "--format"] and ".State.Health" in argv[3]:
             return CmdResult(0, self.health.get(self.running_version, "healthy"), "")
         if "config" in argv and "json" in argv:
             return CmdResult(0, compose_config(self._version_from(argv),
-                                               clickhouse=self.ch_target), "")
+                                               clickhouse=self.ch_target,
+                                               backend=self._backend_from(argv)), "")
         if argv[:3] == ["docker", "inspect", "-f"] and argv[3] == "{{.State.Running}}":
             return CmdResult(0, "true", "")
         if argv[:3] == ["docker", "inspect", "-f"] and argv[3] == "{{json .Mounts}}":
@@ -209,13 +226,13 @@ class Docker:
             repo = image.rsplit("/", 1)[1].split(":")[0]
             if self.cosign_rc:
                 return CmdResult(self.cosign_rc, "", "no matching signatures")
-            out = [{"critical": {"image": {"docker-manifest-digest": DIGESTS[repo]}}}]
+            out = [{"critical": {"image": {"docker-manifest-digest": DIGESTS[ALIASES.get(repo, repo)]}}}]
             return CmdResult(0, json.dumps(out), "")
         if argv[:3] == ["docker", "image", "inspect"]:
             image = argv[-1]
             name = image.rsplit(":", 1)[0]
             repo = name.rsplit("/", 1)[1]
-            digest = self.pull_digest_override or DIGESTS[repo]
+            digest = self.pull_digest_override or DIGESTS[ALIASES.get(repo, repo)]
             return CmdResult(0, json.dumps([f"{name}@{digest}"]), "")
         if argv[:2] == ["docker", "run"]:
             return CmdResult(0, "abc123", "")
@@ -1070,3 +1087,111 @@ def test_running_server_wins_over_the_progress_record(tmp_path):
 
     assert state.status == "done", state.error
     assert state.by_name("clickhouse").detail == "ClickHouse 26.3 → 26.8"
+
+
+# ── One backend image (2.0.0 had nodeglow-backend and -community) ────────────
+
+def _backend_cosign_calls(docker):
+    return [c[2] for c in docker.calls if c[0] == "cosign" and "backend" in c[2]]
+
+
+def test_community_install_is_switched_to_the_one_backend_image(tmp_path):
+    repo = str(tmp_path / "install")
+    write_env(repo, extra="NODEGLOW_BACKEND_IMAGE=nodeglow-backend-community\nSECRET_KEY=keep\n")
+    docker = Docker()
+    docker.env_file = os.path.join(repo, ".env")
+    ctx = make_ctx(tmp_path, docker, sleep=lambda seconds: None)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "done", state.error
+    env = os.path.join(repo, ".env")
+    assert iu.read_env_value(env, "NODEGLOW_BACKEND_IMAGE") == ""
+    assert "NODEGLOW_BACKEND_IMAGE" not in read(repo, ".env")
+    assert iu.read_env_value(env, "NODEGLOW_VERSION") == "1.1.0"
+    assert iu.read_env_value(env, "SECRET_KEY") == "keep"
+    # the old .env is kept as it was
+    assert "nodeglow-backend-community" in read(repo, ".env.bak-2026-10-10T12-00-00")
+    # verified, pulled and started as nodeglow-backend, never the old name
+    assert _backend_cosign_calls(docker) == [f"{REG}/nodeglow-backend:1.1.0"]
+    for verb in ("pull", "up"):
+        call = next(c for c in docker.calls if "compose" in c and verb in c and c[0] == "env")
+        assert "NODEGLOW_BACKEND_IMAGE=nodeglow-backend" in call
+    assert docker.running_backend == "nodeglow-backend"
+    assert "nodeglow-backend-community → nodeglow-backend" in state.by_name("resolve").detail
+    # the recreated updater sees the same image choice
+    handoff = next(c for c in docker.calls if c[:2] == ["docker", "run"])
+    assert "NODEGLOW_BACKEND_IMAGE=nodeglow-backend" in handoff[-1]
+
+
+def test_default_install_keeps_its_image_and_drops_the_key(tmp_path):
+    repo = str(tmp_path / "install")
+    write_env(repo, extra="NODEGLOW_BACKEND_IMAGE=nodeglow-backend\n")
+    docker = Docker()
+    docker.env_file = os.path.join(repo, ".env")
+    ctx = make_ctx(tmp_path, docker, sleep=lambda seconds: None)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "done", state.error
+    # the key is dropped like the community value, no override is needed
+    with open(os.path.join(repo, ".env"), encoding="utf-8") as fh:
+        assert "NODEGLOW_BACKEND_IMAGE" not in fh.read()
+    assert iu.read_env_value(os.path.join(repo, ".env"), "NODEGLOW_VERSION") == "1.1.0"
+    assert _backend_cosign_calls(docker) == [f"{REG}/nodeglow-backend:1.1.0"]
+    assert not any("NODEGLOW_BACKEND_IMAGE=" in a for c in docker.calls for a in c)
+    assert docker.running_backend == "nodeglow-backend"
+
+
+def test_custom_backend_image_is_left_alone(tmp_path):
+    repo = str(tmp_path / "install")
+    write_env(repo, extra="NODEGLOW_BACKEND_IMAGE=my-backend\n")
+    docker = Docker()
+    docker.env_file = os.path.join(repo, ".env")
+    ctx = make_ctx(tmp_path, docker)
+    iu.make_step_resolve(fetch_json=lambda url: releases("v1.1.0"), cfg_fn=lambda: cfg())(ctx)
+    assert "NODEGLOW_BACKEND_IMAGE" not in ctx.compose_env
+    assert ctx.plan["images"]["nodeglow"] == f"{REG}/my-backend:1.1.0"
+    assert not ctx.plan.get("drop_backend_image_key")
+
+
+def test_rollback_of_a_switched_community_install_restores_the_old_image(tmp_path):
+    repo = str(tmp_path / "install")
+    write_env(repo, extra="NODEGLOW_BACKEND_IMAGE=nodeglow-backend-community\n")
+    docker = Docker(health={"1.1.0": "unhealthy"})
+    docker.env_file = os.path.join(repo, ".env")
+    ctx = make_ctx(tmp_path, docker, sleep=lambda seconds: None)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "Rolled back to 1.0.0" in state.error
+    env = os.path.join(repo, ".env")
+    assert iu.read_env_value(env, "NODEGLOW_BACKEND_IMAGE") == "nodeglow-backend-community"
+    assert iu.read_env_value(env, "NODEGLOW_VERSION") == "1.0.0"
+    # the previous version starts with the image it ran with, already on the host
+    assert docker.running_version == "1.0.0"
+    assert docker.running_backend == "nodeglow-backend-community"
+
+
+def test_failed_migration_of_a_community_install_keeps_its_env(tmp_path):
+    repo = str(tmp_path / "install")
+    write_env(repo, extra="NODEGLOW_BACKEND_IMAGE=nodeglow-backend-community\n")
+    docker = Docker(migrate_rc=1)
+    docker.env_file = os.path.join(repo, ".env")
+    ctx = make_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert iu.read_env_value(os.path.join(repo, ".env"),
+                             "NODEGLOW_BACKEND_IMAGE") == "nodeglow-backend-community"
+
+
+def test_remove_env_value(tmp_path):
+    path = tmp_path / ".env"
+    path.write_text("A=1\nexport B=2\nC=3\nB=4\n")
+    assert iu.remove_env_value(str(path), "B") is True
+    assert path.read_text() == "A=1\nC=3\n"
+    assert iu.remove_env_value(str(path), "B") is False
+    assert iu.remove_env_value(str(tmp_path / "missing"), "B") is False
