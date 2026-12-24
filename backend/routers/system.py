@@ -201,13 +201,22 @@ async def _heartbeat_status(db) -> dict:
     return heartbeat.status(time.time(), mode, source)
 
 
-def _scheduler_state() -> dict:
+def _scheduler_state(include_error: bool) -> dict:
+    """Scheduler coordination state for System status.
+
+    ``error`` is the text of the last Redis failure and can name internal
+    host names and ports, so only operators get it. Everyone else sees
+    whether jobs run, not why they do not.
+    """
     try:
         from scheduler import scheduler_state
-        return scheduler_state()
+        state = dict(scheduler_state())
     except Exception as exc:  # noqa: BLE001
-        return {"mode": "unknown", "state": "unknown", "jobs_running": None,
-                "error": f"{type(exc).__name__}: {exc}"}
+        state = {"mode": "unknown", "state": "unknown", "jobs_running": None,
+                 "error": f"{type(exc).__name__}: {exc}"}
+    if not include_error:
+        state.pop("error", None)
+    return state
 
 
 @router.get("/api/system/status")
@@ -647,7 +656,7 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
         "top_tables": top_tables,
         "pool": pool_info,
         "scheduler_jobs": scheduler_jobs,
-        "scheduler": _scheduler_state(),
+        "scheduler": _scheduler_state(include_error=_is_admin),
         "integrations": integration_summary,
         "operational": {
             "ping_stats": ping_stats,
