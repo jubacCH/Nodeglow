@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 
 # ── API Client ────────────────────────────────────────────────────────────────
 
-# Subnets kept in the snapshot, fullest first; the count covers all of them.
+# Subnets kept in the snapshot (all over their threshold, then the fullest);
+# the count covers all of them.
 SUBNET_LIMIT = 500
 # phpIPAM's address tag "Offline" (tag ids are fixed: 1 Offline, 2 Used,
 # 3 Reserved, 4 DHCP).
@@ -119,11 +120,34 @@ class PhpIpamClient:
 
     async def _list(self, client: httpx.AsyncClient, path: str) -> list[dict]:
         resp = await client.get(self._api(path), headers=self._headers())
-        # phpIPAM answers 404 ("No addresses found") for an empty list.
-        if resp.status_code == 404:
+        # phpIPAM answers an empty list with its own 404 ("No subnets
+        # found"), or, for addresses/all/ on a table without addresses, with
+        # 500 "Unable to read addresses" (1.9.5; a database error ends with
+        # its own message instead). Any other 404 (phpIPAM's "Invalid Id", a
+        # reverse proxy without a JSON body) means a wrong URL and must not
+        # pass as "nothing there".
+        msg = _message(resp)
+        if resp.status_code == 404 and msg.startswith("No "):
             return []
+        if resp.status_code == 500 and msg == "Unable to read addresses":
+            return []
+        if resp.status_code == 404:
+            raise PhpIpamError(
+                f"phpIPAM answered 404{': ' + msg if msg else ''} for {path}. Check that the "
+                "address points at phpIPAM itself (without /api)."
+            )
         _check(resp, self.app_id)
-        body = resp.json()
+        try:
+            body = resp.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            # A redirect to the login page or a proxy's HTML page.
+            raise PhpIpamError(
+                f"{self._api(path)} did not answer like the phpIPAM API (HTTP "
+                f"{resp.status_code}). Check that the address points at phpIPAM itself "
+                "(without /api)."
+            )
         if not body.get("success"):
             raise PhpIpamError(f"phpIPAM answered: {body.get('message', 'unknown error')}")
         data = body.get("data") or []
@@ -179,6 +203,21 @@ def summarise_subnets(subnets: list[dict]) -> list[dict]:
         })
     rows.sort(key=lambda r: (-r["percent"], r["cidr"]))
     return rows
+
+
+def _over_threshold(s: dict) -> bool:
+    threshold = s.get("threshold") or 0
+    return threshold > 0 and (s.get("percent") or 0) >= threshold
+
+
+def _keep_subnets(rows: list[dict]) -> list[dict]:
+    """The subnets kept in the snapshot: every one over its threshold (the
+    alerts are read from the snapshot), then the fullest up to the limit."""
+    over = [r for r in rows if _over_threshold(r)]
+    rest = [r for r in rows if not _over_threshold(r)][:max(0, SUBNET_LIMIT - len(over))]
+    kept = over + rest
+    kept.sort(key=lambda r: (-r["percent"], r["cidr"]))
+    return kept
 
 
 def _inactive(addr: dict) -> bool:
@@ -330,7 +369,7 @@ class PhpIpamIntegration(BaseIntegration):
                 "addresses_active": len(active),
                 "addresses_inactive": len(addresses) - len(active),
                 "subnets_count": len(subnets),
-                "subnets": subnets[:SUBNET_LIMIT],
+                "subnets": _keep_subnets(subnets),
                 "addresses": all_addrs,
                 # Where the addresses came from: the imported hosts'
                 # source_detail when they are applied from this snapshot.
@@ -344,14 +383,16 @@ class PhpIpamIntegration(BaseIntegration):
         # a full /30 or a DHCP pool is normal.
         alerts: list[Alert] = []
         for s in data.get("subnets") or []:
-            threshold = s.get("threshold") or 0
-            if threshold > 0 and (s.get("percent") or 0) >= threshold:
+            if _over_threshold(s):
                 name = f" ({s['description']})" if s.get("description") else ""
+                # The title and entity are the incident key: they stay the
+                # same while the usage changes; the figures go into detail.
                 alerts.append(Alert(
                     severity="warning",
-                    title=f"Subnet {s['cidr']}{name} is {s['percent']:g}% used",
-                    detail=f"{s.get('used')} of {s.get('maxhosts')} addresses used; the phpIPAM "
-                           f"threshold of this subnet is {threshold}%.",
+                    title=f"Subnet {s['cidr']} is over its phpIPAM threshold",
+                    detail=f"Subnet {s['cidr']}{name} is {s['percent']:g}% used: {s.get('used')} "
+                           f"of {s.get('maxhosts')} addresses; the phpIPAM threshold of this "
+                           f"subnet is {s['threshold']}%.",
                     entity=f"subnet: {s['cidr']}",
                 ))
         return alerts

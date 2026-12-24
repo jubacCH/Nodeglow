@@ -15,6 +15,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   shows each address's subnet. A subnet used up to its phpIPAM threshold opens
   a warning incident, which resolves when it falls below again; subnets
   without a threshold raise none. Tested against phpIPAM 1.9.5.
+- phpIPAM: an installation without addresses collects instead of failing,
+  and an address that does not point at the phpIPAM API fails with a worded
+  error instead of passing with zero addresses.
 - Home Assistant: the detail view lists unavailable entities (their device or
   integration does not answer) and pending updates (Home Assistant, add-ons,
   device firmware) with installed and latest version, and shows whether Home
