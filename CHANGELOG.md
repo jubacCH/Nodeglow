@@ -453,6 +453,21 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- The sign-in limits and the audit log no longer believe an
+  `X-Forwarded-For` header that a client sent itself: the frontend now works
+  out the client address and passes only that on. It believes the header only
+  from trusted proxies, by default loopback, the private ranges and
+  `100.64.0.0/10` (CGNAT, Tailscale/Headscale), so a reverse proxy on the LAN
+  or on a tailnet keeps working unchanged. With this default, clients
+  that themselves have a private or tailnet address can still name their own
+  address, directly and through the proxy; set `TRUSTED_PROXIES` in `.env` to
+  the proxy's own address to close that. A proxy outside these ranges (e.g. a CDN edge) must be added to
+  `TRUSTED_PROXIES`, or all its clients share one sign-in throttle. With
+  rootless Docker or Docker Desktop, and for IPv6 clients that Docker's
+  `docker-proxy` carries into an IPv4-only network (the default), clients can
+  still name their own address: put a reverse proxy on the host in front and
+  set `UI_BIND=127.0.0.1`. See "Client addresses" in
+  [docs/OPERATIONS.md](docs/OPERATIONS.md).
 - The edit dialog of an integration shows the stored settings: address,
   checkboxes such as **Verify SSL**, text and number fields and the poll
   interval were empty or unchecked although they were stored. Secrets stay

@@ -111,9 +111,14 @@ ENTRYPOINT ["/entrypoint.sh"]
 # the shipped compose file port 8000 is only `expose`d on the internal
 # network, so that is just the frontend. If you publish 8000, or your LAN
 # itself uses 172.16/12, pin this to the frontend network's exact subnet.
-# Note that Next.js 14 passes a client-sent X-Forwarded-For through unchanged
-# (it does not append the peer address), so the IP is only trustworthy when a
-# reverse proxy in front of the frontend (NPM, Traefik, Caddy) sets the header.
+# Next.js itself passes a client-sent X-Forwarded-For through unchanged, so
+# the frontend image works out the client itself (frontend/server/
+# client-address.cjs, its TRUSTED_PROXIES setting) and sends only that address.
+# Where Docker shows every client as the network gateway (rootless Docker,
+# Docker Desktop, connections through docker-proxy from the host, and IPv6
+# clients that docker-proxy carries into the IPv4-only network), the frontend
+# trusts that gateway as a private address, so a client can still name its own
+# address there: bind the UI to 127.0.0.1 behind a reverse proxy on the host.
 ENV FORWARDED_ALLOW_IPS="127.0.0.1,172.16.0.0/12"
 
 # asyncio loop, not uvloop: uvloop resolves hostnames in C and would bypass

@@ -33,13 +33,15 @@
 #
 # Needs docker, bash, python with backend/requirements*.txt, run from backend/.
 # Container names and host ports can be overridden (RESTORE_TEST_PREFIX,
-# RESTORE_TEST_PORT_A, RESTORE_TEST_PORT_B).
+# RESTORE_TEST_PORT_A, RESTORE_TEST_PORT_B). The default ports lie below the
+# Linux ephemeral range (32768-60999): a port inside it can still be held by
+# an outgoing connection of an earlier test step, and docker then cannot bind it.
 
 set -eu
 
 PREFIX="${RESTORE_TEST_PREFIX:-ng-restore-test}"
-PORT_A="${RESTORE_TEST_PORT_A:-55432}"
-PORT_B="${RESTORE_TEST_PORT_B:-55433}"
+PORT_A="${RESTORE_TEST_PORT_A:-25432}"
+PORT_B="${RESTORE_TEST_PORT_B:-25433}"
 IMAGE="${RESTORE_TEST_IMAGE:-postgres:16-alpine}"
 PYTHON="${PYTHON:-python}"
 # Operators paste the blocks into an interactive shell, usually bash.

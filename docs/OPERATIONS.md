@@ -79,6 +79,58 @@ is wrong behind NAT or a proxy.
 bind to — `UI_BIND=127.0.0.1` when a reverse proxy on the same host is the only
 way in.
 
+**Client addresses.** The sign-in limits and the audit log use the address of
+the client. The frontend works it out and passes only that address on to the
+backend: it starts with the address that connected to it, and as long as that
+address is a trusted proxy, it takes the next address to the left in the
+`X-Forwarded-For` header that proxy sent. The trusted proxies are set with
+`TRUSTED_PROXIES` in `.env` (addresses or CIDR ranges, comma-separated). By
+default that is loopback, the private ranges and the shared address space of
+carrier-grade NAT and Tailscale/Headscale (`127.0.0.0/8`, `10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `::1`, `fc00::/7`), so a
+reverse proxy on the LAN, on the Docker host or on a tailnet passes the real client on without configuration
+in Nodeglow, and an IPv4 client reaching Nodeglow from a public address cannot
+choose its address (for IPv6 clients see the list below). The proxy itself
+has to set or append `X-Forwarded-For`. Caddy, Traefik and Nginx Proxy Manager
+do that by default. Plain nginx does not: add
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` next to
+`proxy_pass`, otherwise every request seems to come from the proxy, all clients
+share one sign-in limit and the audit log shows only the proxy's address.
+
+What the default does not cover:
+
+- Any client whose own address is in the trusted ranges (on your LAN, in a
+  ULA range or on a tailnet) can name its own address, both when it connects
+  to port 8000 directly and when it goes through the proxy: the proxy appends
+  the client's real address, which is trusted, so the frontend takes the value
+  the client sent left of it. Such a client can get around the per-address
+  sign-in limits and put a made-up address into the audit log. Keeping port
+  8000 reachable only from the proxy does not close this. Only setting
+  `TRUSTED_PROXIES` to the proxy's own address does (for example
+  `TRUSTED_PROXIES=192.168.1.10`).
+- With rootless Docker or Docker Desktop, and for connections through
+  `docker-proxy` from the Docker host itself, every client reaches the frontend
+  from the Docker network gateway, which is a private address. There a client
+  can write any address into the header, which defeats the per-address sign-in
+  limits and puts a made-up address into the audit log. A reverse proxy is
+  required there, not just recommended: run it on the same host and set
+  `UI_BIND=127.0.0.1`, so the proxy is the only way in.
+- IPv6 clients, when the published port accepts IPv6 connections but the
+  Docker network has no IPv6 (the default of the shipped compose files):
+  Docker's `docker-proxy` carries these connections, so they too arrive from
+  the network gateway and can name any address, from anywhere on the internet.
+  The remedy is the same: a reverse proxy on the host and `UI_BIND=127.0.0.1`.
+  Narrowing `TRUSTED_PROXIES` instead does not help here: all IPv6 clients
+  would then share the gateway's address and one sign-in limit. To check your
+  installation, sign in over IPv6 and look at the audit log: an address like
+  `172.18.0.1` there means the connection came through the gateway.
+- A proxy whose address is outside these ranges (a public address such as a
+  CDN edge, or a link-local address) is taken as the client itself: all its
+  clients then share one sign-in limit, a few wrong passwords from anyone lock
+  everybody out for a while, and the audit log shows only the proxy. Add the
+  proxy to `TRUSTED_PROXIES`. If you set `TRUSTED_PROXIES`, it replaces the
+  default list, so include every proxy in front of Nodeglow.
+
 ### Hardening checklist
 
 - [ ] `POSTGRES_PASSWORD` and `UPDATE_SIDECAR_TOKEN` are random
@@ -89,6 +141,9 @@ way in.
 - [ ] TLS terminates at a reverse proxy (Caddy, nginx, Traefik, NPM) in front of
       port 8000; plain 8000 is not reachable from untrusted networks
       (`UI_BIND=127.0.0.1` or a firewall rule).
+- [ ] `TRUSTED_PROXIES` is set to the reverse proxy's own address
+      ([Client addresses](#ports-and-firewall)), so clients on the LAN cannot
+      choose the address the sign-in limits and the audit log use.
 - [ ] Syslog ports are reachable only from the networks that send logs
       (`SYSLOG_BIND` or a firewall rule); consider the syslog host allowlist in
       Settings.
@@ -1237,6 +1292,7 @@ start from `.env.example`.
 | `NODEGLOW_ALLOW_SHARED_ENROLLMENT` | unset | `1` re-enables the legacy shared agent enrollment key; leave unset | both |
 | `UI_BIND` | `0.0.0.0` | Host address for the UI port 8000 (`127.0.0.1` behind a local reverse proxy) | both |
 | `SYSLOG_BIND` | `0.0.0.0` | Host address for the syslog ports 514/udp, 1514/tcp | both |
+| `TRUSTED_PROXIES` | loopback, private ranges, `100.64.0.0/10` | Reverse proxies whose `X-Forwarded-For` the frontend believes (addresses or CIDR ranges, comma-separated); replaces the default list — see Client addresses under [Ports and firewall](#ports-and-firewall) | both |
 | `NODEGLOW_NO_NEW_PRIVILEGES` | `false` | `true` enables no-new-privileges for the backend; verify ICMP checks afterwards | both |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | both |
 | `LOG_FORMAT` | `text` | `json` for one JSON object per line | both |
