@@ -389,6 +389,25 @@ backup_before_upgrade() {
     ok "pre-upgrade dump ($(du -h "$dump" | awk '{print $1}'))"
 }
 
+# The documented upgrade runs the copy in $INSTALL_DIR, which sh is still
+# reading. cp would rewrite that file in place and the shell would continue at
+# its old byte offset in the new content; mv gives it a new inode instead.
+install_self() {
+    src="$SRC_DIR/install.sh"
+    dst="$INSTALL_DIR/install.sh"
+    [ -f "$src" ] || return 0
+    # Same file or same content: nothing to do (without cmp it just copies).
+    if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
+        return 0
+    fi
+    tmp="$dst.new.$$"
+    if cp "$src" "$tmp" 2>/dev/null && mv -f "$tmp" "$dst"; then
+        return 0
+    fi
+    rm -f "$tmp"
+    warn "could not update $dst; download the new install.sh from the release"
+}
+
 install_files() {
     mkdir -p "$INSTALL_DIR/clickhouse" "$INSTALL_DIR/data"
     if [ "$UPGRADE" = 1 ]; then
@@ -401,7 +420,7 @@ install_files() {
     cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"
     cp "$SRC_DIR/clickhouse/config.xml" "$INSTALL_DIR/clickhouse/config.xml"
     cp "$SRC_DIR/clickhouse/init.sql" "$INSTALL_DIR/clickhouse/init.sql"
-    cp "$SRC_DIR/install.sh" "$INSTALL_DIR/install.sh" 2>/dev/null || true
+    install_self
     printf '%s\n' "$VERSION" > "$INSTALL_DIR/VERSION"
 }
 
@@ -548,7 +567,7 @@ EOF
     * Put TLS in front (reverse proxy) and set UI_BIND=127.0.0.1 in .env.
     * Copy the database dumps off the host: docs/OPERATIONS.md#backups
     * Manage:   cd $INSTALL_DIR && docker compose ps | logs | down
-    * Updates:  System -> Status -> Software Updates in the UI, or run
+    * Updates:  Administration -> System status -> Software updates in the UI, or run
                 sh $INSTALL_DIR/install.sh again (--offline BUNDLE when air-gapped).
 
 EOF
@@ -604,4 +623,6 @@ main() {
 }
 
 # NODEGLOW_INSTALL_SOURCED=1 loads the functions without running (tests).
-[ "${NODEGLOW_INSTALL_SOURCED:-0}" = 1 ] || main "$@"
+# The exit keeps the shell from reading on if this file is rewritten in place
+# while it runs.
+[ "${NODEGLOW_INSTALL_SOURCED:-0}" = 1 ] || { main "$@"; exit $?; }
