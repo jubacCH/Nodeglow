@@ -12,6 +12,7 @@ import { Table, TableContainer, TBody, Td, Th, THead, Tr } from '@/components/ui
 import { Code, Notice, SaveBar, SettingsSection, SetupGuide, type SaveStatus } from './formKit';
 import { channelConfigured, mutedChannels, type ChannelId, type DigestForm, type LegacySecretKey, type NotifForm, type SettingsData } from './settingsForm';
 import { channelLabel } from '@/lib/overview';
+import { useIsOperator } from '@/stores/auth';
 
 export interface NotifLog {
   id: number;
@@ -167,6 +168,8 @@ export function NotificationsTab({
     configured: channelConfigured(ch, settings, form),
   });
   const muted = mutedChannels(settings, form);
+  // The public URL is the installation's, shared by every tenant.
+  const isOperator = useIsOperator();
 
   return (
     <div className="space-y-4">
@@ -447,8 +450,12 @@ export function NotificationsTab({
           title="Public URL"
           description="Address of this Nodeglow as users open it. Teams, Slack, ntfy and on-call alerts link to the incident when set."
         >
-          <Field label="Public URL" className="max-w-xl">
-            <Input inputMode="url" value={form.publicUrl} onChange={(e) => set('publicUrl', e.target.value)} placeholder="https://nodeglow.example.com" />
+          <Field
+            label="Public URL"
+            className="max-w-xl"
+            hint={isOperator ? undefined : 'Set by the installation operator for every tenant.'}
+          >
+            <Input inputMode="url" value={form.publicUrl} onChange={(e) => set('publicUrl', e.target.value)} placeholder="https://nodeglow.example.com" disabled={!isOperator} />
           </Field>
         </SettingsSection>
 
