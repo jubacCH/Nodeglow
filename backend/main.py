@@ -204,6 +204,16 @@ async def livez():
     return {"status": "ok"}
 
 
+# /readyz needs no session: only these scheduler fields go out there. The
+# error text of the last Redis failure can name internal addresses; it stays
+# in the signed-in System status and in the backend log.
+_PUBLIC_SCHEDULER_FIELDS = ("mode", "state", "jobs_running", "redis_unanswered_seconds")
+
+
+def _public_scheduler_state(state: dict) -> dict:
+    return {k: state[k] for k in _PUBLIC_SCHEDULER_FIELDS if k in state}
+
+
 @app.get("/readyz")
 async def readyz():
     """Readiness: Postgres and ClickHouse both answer. 503 otherwise."""
@@ -224,7 +234,7 @@ async def readyz():
             "db": "connected" if pg_ok else "connection failed",
             "clickhouse": "connected" if ch_ok else "connection failed",
             "scheduler_last_tick_seconds_ago": None if tick is None else round(time.time() - tick),
-            "scheduler": _scheduler.scheduler_state(),
+            "scheduler": _public_scheduler_state(_scheduler.scheduler_state()),
         },
         status_code=200 if ok else 503,
     )
