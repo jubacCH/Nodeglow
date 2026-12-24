@@ -11,13 +11,12 @@ import logging
 
 log = logging.getLogger("nodeglow.features")
 
-_registered: set[int] = set()
-
 
 def register(registry) -> None:
     """Add the routers, hooks, backends and feature flags of every feature to
-    ``registry``. Idempotent per registry."""
-    if id(registry) in _registered:
+    ``registry``. Idempotent per registry: the registry itself records it in
+    ``registry.plugins``, so a reset registry registers again."""
+    if "features" in registry.plugins:
         return
     from extensions import EDITION_ENTERPRISE
     from features import ai, ha, sso, tenancy
@@ -28,5 +27,5 @@ def register(registry) -> None:
     sso.register(registry)
     # GET /api/v2/features keeps reporting what the 2.0 image reported.
     registry.edition = EDITION_ENTERPRISE
-    _registered.add(id(registry))
+    registry.plugins.append("features")
     log.info("Features registered: HA, AI, multi-tenancy, SSO")
