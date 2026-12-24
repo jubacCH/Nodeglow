@@ -4,6 +4,11 @@ Thanks for helping. Bug reports, fixes, integrations and docs are all welcome.
 
 ## Before you start
 
+- **Bug reports and feature wishes:** use the issue forms under
+  [New issue](https://github.com/jubacCH/Nodeglow/issues/new/choose). The bug
+  form asks for the version, install type, OS and Docker version, steps and
+  logs — remove passwords, tokens and addresses from logs before posting.
+  Questions about setup are often answered in the [docs](docs/README.md).
 - **Bugs and small fixes:** open a pull request directly, or an issue first if
   you're unsure it's a bug.
 - **Larger changes** (new integrations, schema changes, new pages): open an
