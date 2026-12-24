@@ -340,9 +340,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   documented `pg_restore --clean` dropped only the tables in the dump; tables
   and foreign keys added by a newer version stayed, the restore failed with
   errors, and current and restored rows ended up mixed. The documented restore
-  now recreates the database (`dropdb --force`, `createdb`) and restores into
-  the empty one. A CI job runs the documented commands against a fresh cluster,
-  an existing database and with a dump one migration older than the database.
+  now restores into a new, empty database (`nodeglow_restore`) and swaps it in
+  only after `pg_restore` exited cleanly, keeping the previous database as
+  `nodeglow_before_restore` until the operator drops it. A wrong path or a
+  truncated dump leaves the current data in place. The `updater` service,
+  which runs the scheduled backups, is now stopped during a restore as well. A
+  CI job runs the documented commands against a fresh cluster, an existing
+  database, a dump one migration older than the database, and missing,
+  truncated and cut-short dumps.
 - The docs no longer end at the setup wizard: a "First steps" section in
   docs/INSTALL.md, linked from the README and the website, covers the first
   host, a notification channel, the "Send notifications" switch that is off

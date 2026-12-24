@@ -10,18 +10,22 @@
 #
 #   1. source cluster: migrate.py with the app login and NODEGLOW_RLS=on,
 #      one host, dump with the documented pg_dump command;
-#   2. a second, fresh cluster: the documented pg_restore command must exit 0
-#      and print nothing;
+#   2. a second, fresh cluster: the documented restore must exit 0 and print
+#      only restore-ok and the two renames of the swap;
 #   3. migrate.py on it (what the backend entrypoint does on start): the
 #      privileges must equal the source's, RLS must be forced, and the app
 #      login must see the host in its tenant and nothing without one;
 #   4. the same restore over the now running database ("an installation
 #      that already ran") must also exit 0 and leave the privileges as they
 #      were after the next start;
+#   4b. a missing file, a truncated gzip file and dumps cut short must make
+#      pg_restore fail before the swap, leaving that database as it was (the
+#      documented restore writes into nodeglow_restore and renames it only
+#      after a clean exit);
 #   5. a dump one migration older than the running database (going back to a
-#      pre-update backup) restored over it: exit 0, nothing printed, and after
-#      the next start the schema is at head again and holds only the backup's
-#      rows. A restore over the existing tables (pg_restore --clean) fails
+#      pre-update backup) restored over it: exit 0, only restore-ok and the
+#      swap printed, and after the next start the schema is at head again and
+#      holds only the backup's rows. A restore over the existing tables (pg_restore --clean) fails
 #      here, because the newer revision's tables and foreign keys stay.
 #
 # Needs docker, python with backend/requirements*.txt, run from backend/.
@@ -101,19 +105,46 @@ documented_dump() {
     docker exec "$1" pg_dump -U nodeglow -Fc nodeglow | gzip >"$WORK/backup.dump.gz"
 }
 
+# Restore into nodeglow_restore, swap it in only after a clean pg_restore and
+# drop the previous database. $2: the dump, default the last documented_dump.
 documented_restore() {
-    docker exec "$1" dropdb -U nodeglow --force --if-exists nodeglow &&
-    docker exec "$1" createdb -U nodeglow nodeglow &&
-    gunzip -c "$WORK/backup.dump.gz" | docker exec -i "$1" \
-        pg_restore -U nodeglow -d nodeglow --no-privileges
+    dump="${2:-$WORK/backup.dump.gz}"
+    docker exec "$1" dropdb -U nodeglow --if-exists nodeglow_restore &&
+    docker exec "$1" createdb -U nodeglow nodeglow_restore &&
+    gunzip -c "$dump" | docker exec -i "$1" \
+        pg_restore -U nodeglow -d nodeglow_restore --no-privileges --exit-on-error &&
+    echo restore-ok &&
+    docker exec "$1" psql -U nodeglow -d postgres -1 -v ON_ERROR_STOP=1 \
+        -c 'ALTER DATABASE nodeglow RENAME TO nodeglow_before_restore' \
+        -c 'ALTER DATABASE nodeglow_restore RENAME TO nodeglow' &&
+    docker exec "$1" dropdb -U nodeglow nodeglow_before_restore
 }
+
+printf 'restore-ok\nALTER DATABASE\nALTER DATABASE\n' >"$WORK/restore.expected"
 
 restore_cleanly() {
     if ! documented_restore "$1" >"$WORK/restore.log" 2>&1; then
         cat "$WORK/restore.log" >&2
         fail "documented restore exited non-zero ($2)"
     fi
-    [ ! -s "$WORK/restore.log" ] || { cat "$WORK/restore.log" >&2; fail "documented restore printed messages ($2)"; }
+    # dropdb --if-exists says so when there is no leftover nodeglow_restore.
+    grep -v '^NOTICE:  database "nodeglow_restore" does not exist, skipping$' \
+        "$WORK/restore.log" >"$WORK/restore.out" || true
+    diff -u "$WORK/restore.expected" "$WORK/restore.out" >&2 \
+        || fail "documented restore printed more than restore-ok and the swap ($2)"
+}
+
+# A bad dump must fail before the swap and leave the current database alone.
+restore_fails_keeping_data() {
+    if documented_restore "$1" "$2" >"$WORK/restore.log" 2>&1; then
+        cat "$WORK/restore.log" >&2
+        fail "documented restore succeeded with $3"
+    fi
+    ! grep -q restore-ok "$WORK/restore.log" || fail "restore-ok printed for $3"
+    hosts="$(psql_owner "$1" "SET nodeglow.system = 'on'; SELECT string_agg(name, ',' ORDER BY name) FROM ping_hosts" | tail -n 1)"
+    [ "$hosts" = "restore-probe" ] || fail "hosts after a failed restore from $3: '$hosts'"
+    [ "$(psql_owner "$1" "SELECT version_num FROM alembic_version")" = "$head" ] \
+        || fail "schema changed by a failed restore from $3"
 }
 
 check_restored() {
@@ -155,6 +186,19 @@ restore_cleanly "$B" "existing database"
 migrate "$PORT_B"
 check_restored "$B"
 
+echo "== missing, truncated and corrupt dumps leave the running database alone"
+restore_fails_keeping_data "$B" "$WORK/no-such-backup.dump.gz" "a missing file"
+size="$(wc -c <"$WORK/backup.dump.gz")"
+head -c "$((size / 2))" "$WORK/backup.dump.gz" >"$WORK/cut.dump.gz"
+restore_fails_keeping_data "$B" "$WORK/cut.dump.gz" "a truncated gzip file"
+gunzip -c "$WORK/backup.dump.gz" | head -c 300 | gzip >"$WORK/short.dump.gz"
+restore_fails_keeping_data "$B" "$WORK/short.dump.gz" "a dump cut after 300 bytes"
+gunzip -c "$WORK/backup.dump.gz" >"$WORK/plain.dump"
+plain_size="$(wc -c <"$WORK/plain.dump")"
+head -c "$((plain_size - 2000))" "$WORK/plain.dump" | gzip >"$WORK/tail.dump.gz"
+restore_fails_keeping_data "$B" "$WORK/tail.dump.gz" "a dump missing its last 2000 bytes"
+check_restored "$B"
+
 echo "== older dump (one migration back) over the newer database"
 backend_env "$PORT_A" "$PYTHON" -m alembic downgrade -1
 older="$(psql_owner "$A" "SELECT version_num FROM alembic_version")"
@@ -168,4 +212,4 @@ restore_cleanly "$B" "older dump over a newer database"
 migrate "$PORT_B"
 check_restored "$B"
 
-echo "OK: documented restore is clean on a fresh cluster, on an existing one and with an older dump"
+echo "OK: documented restore is clean on a fresh cluster, on an existing one and with an older dump; bad dumps leave the data alone"
