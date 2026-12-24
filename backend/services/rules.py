@@ -5,7 +5,6 @@ Supports dot-notation field paths into JSON snapshot data and multiple operators
 """
 import json
 import logging
-import re
 from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
@@ -13,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.alert_rule import AlertRule
 from models.integration import IntegrationConfig, Snapshot
+from utils import user_regex
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +31,10 @@ OPERATORS = {
     "ne":           ("not equals",       lambda v, t: str(v).lower() != str(t).lower()),
     "contains":     ("contains",         lambda v, t: str(t).lower() in str(v).lower()),
     "not_contains": ("not contains",     lambda v, t: str(t).lower() not in str(v).lower()),
-    "regex":        ("matches regex",    lambda v, t: bool(re.search(str(t), str(v)))),
-    "not_regex":    ("not matches regex",lambda v, t: not bool(re.search(str(t), str(v)))),
+    # RE2 (utils.user_regex), not re: a rule's pattern must not be able to
+    # stall the process. An unusable pattern matches neither way.
+    "regex":        ("matches regex",    lambda v, t: user_regex.search(str(t), str(v)) is True),
+    "not_regex":    ("not matches regex",lambda v, t: user_regex.search(str(t), str(v)) is False),
     "is_true":      ("is true",          lambda v, _: _truthy(v)),
     "is_false":     ("is false",         lambda v, _: not _truthy(v)),
 }
@@ -111,6 +113,33 @@ def discover_fields(data: dict, prefix: str = "") -> list[dict]:
 
 # ── Evaluation ───────────────────────────────────────────────────────────────
 
+REGEX_OPERATORS = ("regex", "not_regex")
+
+# (rule id, pattern) pairs already reported as unusable, so the warning is
+# logged once per pattern and not on every evaluation cycle.
+_reported_patterns: set[tuple[int, str]] = set()
+
+
+def pattern_error(rule) -> str | None:
+    """Why a regex rule's stored pattern cannot be used, or None.
+
+    New patterns are checked when saved; this catches ones stored before
+    (e.g. lookaround or backreferences accepted by Python's re up to 2.0.0)."""
+    if rule.operator not in REGEX_OPERATORS:
+        return None
+    return user_regex.problem(str(rule.threshold or ""))
+
+
+def _report_unusable_pattern(rule, reason: str) -> None:
+    key = (rule.id, str(rule.threshold or ""))
+    if key in _reported_patterns:
+        return
+    _reported_patterns.add(key)
+    logger.warning(
+        "Rule %s (%s) is not evaluated: its regular expression cannot be used (%s). "
+        "Edit the rule and change the pattern.", rule.id, rule.name, reason)
+
+
 async def evaluate_rules(db: AsyncSession) -> int:
     """
     Evaluate all enabled rules. Returns number of rules that triggered.
@@ -136,6 +165,11 @@ async def evaluate_rules(db: AsyncSession) -> int:
 
             min_consecutive = max(1, rule.required_consecutive or 2)
             matched = False
+
+            if reason := pattern_error(rule):
+                _report_unusable_pattern(rule, reason)
+                _consecutive_matches.pop(rule.id, None)
+                continue
 
             # Syslog rules use a special evaluation path
             if rule.source_type == "syslog":

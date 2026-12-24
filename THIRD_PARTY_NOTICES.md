@@ -72,6 +72,7 @@ attribution requirements apply to those binaries.
 | maxminddb | 3.3.0 | Apache-2.0 |
 | anthropic | 2.23.0 | Apache-2.0 |
 | ldap3 | 2.9.1 | LGPL-3.0 |
+| google-re2 | 1.1.20251105 | BSD-3-Clause (the wheel links Abseil, Apache-2.0) |
 | redis | 8.2.1 | MIT (Python client only; no Redis server is shipped) |
 | prometheus-client | 0.27.0 | Apache-2.0 AND BSD-2-Clause |
 | opentelemetry-api | 1.45.2 | Apache-2.0 |
@@ -81,7 +82,7 @@ attribution requirements apply to those binaries.
 | opentelemetry-instrumentation-sqlalchemy | 0.66b2 | Apache-2.0 |
 | opentelemetry-instrumentation-httpx | 0.66b2 | Apache-2.0 |
 
-All 79 installed packages: MIT, BSD-2/3-Clause, Apache-2.0 (alone or
+All 80 installed packages: MIT, BSD-2/3-Clause, Apache-2.0 (alone or
 combined with BSD/MIT), PSF-2.0 (`typing_extensions`, `greenlet` together with
 MIT), MIT-0 (`cffi`), plus the three packages in the summary table
 (`asyncssh`, `ldap3`, `certifi`).

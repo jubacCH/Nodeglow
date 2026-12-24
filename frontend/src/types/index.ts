@@ -314,6 +314,8 @@ export interface AlertRule {
   required_consecutive: number;
   last_triggered_at: string | null;
   created_at: string;
+  /** Why the stored regex cannot be used; the rule is not evaluated until it is changed. */
+  pattern_error?: string | null;
 }
 
 // ── API Keys ──
