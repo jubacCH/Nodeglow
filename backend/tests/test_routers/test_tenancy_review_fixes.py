@@ -148,6 +148,22 @@ async def test_system_status_reports_tenant_channels():
     assert ch["telegram"] is True and ch["ntfy"] is True and ch["discord"] is False
 
 
+async def test_system_status_reports_webhook_only_channel():
+    """A webhook-only setup (Alertmanager-style, n8n, own scripts) is a channel too."""
+    from tests.conftest import put_settings
+    from tests.test_routers.conftest import make_client
+
+    async with make_client() as (client, sf):
+        data = (await client.get("/api/system/status")).json()
+        assert data["operational"]["notification_channels"]["webhook"] is False
+        async with sf() as s:
+            await put_settings(s, webhook_url="https://hooks.example.com/nodeglow")
+        data = (await client.get("/api/system/status")).json()
+    ch = data["operational"]["notification_channels"]
+    assert ch["webhook"] is True
+    assert [k for k, on in ch.items() if on] == ["webhook"]
+
+
 # ── 6) long-lived streams re-check access; caches are LRU ───────────────────
 
 async def test_revalidate_access_notices_revocation_and_switch(auth_client):

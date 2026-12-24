@@ -113,8 +113,9 @@ jobs:
           echo "$new" | grep -F 'DATABASE_URL: postgresql+asyncpg://nodeglow_app:app@db:5432/nodeglow'
           echo "$new" | grep -F 'POSTGRES_APP_USER: nodeglow_app'
 
-      # The release compose file (image mode) must render as well, for both
-      # editions, and both files must define the same services.
+      # The release compose file (image mode) must render as well, also with
+      # the .env of a 2.0.0 community installation (which the 2.0.0 updater
+      # renders it with), and both files must define the same services.
       - name: docker compose config (release)
         env:
           POSTGRES_PASSWORD: ci
@@ -137,6 +138,9 @@ jobs:
       - name: shellcheck (scripts)
         run: shellcheck -s sh scripts/*.sh
 
+      - name: DCO check (scripts/test-check-dco.sh)
+        run: sh scripts/test-check-dco.sh
+
   sidecar:
     name: Sidecar (pytest)
     runs-on: ubuntu-latest
@@ -155,6 +159,19 @@ jobs:
 
       - name: Run tests
         run: python -m pytest tests -q
+
+  # security.yml builds the updater image for amd64 on every PR. This builds
+  # it natively for arm64, as the release workflow does, so a wrong pinned
+  # arm64 checksum or base image digest fails here and not at release time.
+  # The Dockerfile itself checks that the bundled binaries run.
+  updater-arm64:
+    name: Updater image (arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build updater image
+        run: docker build -t nodeglow-updater:ci-arm64 ./sidecar
 
   # The unit tests mock ClickHouse. This job talks to a real server, so a
   # client-library change that breaks the connection fails here, not in
@@ -305,6 +322,14 @@ jobs:
           SECRET_KEY: ci-secret-key
           DATA_DIR: ${{ runner.temp }}/nodeglow-data
         run: python -m pytest -q -rs tests/test_migrations_tenancy_pg.py tests/test_pg_rls.py tests/test_tenant_keys_pg.py
+
+      # The documented pg_dump command and the restore blocks taken from
+      # INSTALL.md and OPERATIONS.md, run as pasted, on two clusters of their own: a fresh one, where nodeglow_app does not
+      # exist yet, the same database again after a start, and a dump one
+      # migration older than that database, and bad dumps that must leave it alone.
+      - name: documented restore onto a fresh host is clean
+        working-directory: backend
+        run: sh tests/restore_fresh_host.sh
 
       - name: entrypoint runs migrations and honours SKIP_MIGRATIONS
         working-directory: backend

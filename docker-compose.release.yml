@@ -70,10 +70,10 @@ services:
     logging: *default-logging
 
   nodeglow:
-    # NODEGLOW_BACKEND_IMAGE picks the edition:
-    #   nodeglow-backend            includes ee/ (enterprise features need a
-    #                               license; without one it runs as community)
-    #   nodeglow-backend-community  pure AGPL, built without ee/
+    # One backend image. NODEGLOW_BACKEND_IMAGE stays for 2.0.0 installations
+    # whose .env names nodeglow-backend-community, which is published as an
+    # alias of the same image through 2.x; the updater and install.sh remove
+    # that entry (docs/INSTALL.md, "Backend image").
     image: ${NODEGLOW_REGISTRY:-ghcr.io/jubacch}/${NODEGLOW_BACKEND_IMAGE:-nodeglow-backend}:${NODEGLOW_VERSION:?Set NODEGLOW_VERSION in .env (e.g. 1.0.0)}
     container_name: nodeglow
     ports:
@@ -146,7 +146,8 @@ services:
     container_name: nodeglow-updater
     volumes:
       # The installation directory (compose file, .env, clickhouse/). In image
-      # mode the updater rewrites NODEGLOW_VERSION in .env and nothing else.
+      # mode the updater rewrites NODEGLOW_VERSION in .env (and drops the
+      # 2.0.0 NODEGLOW_BACKEND_IMAGE=nodeglow-backend-community), nothing else.
       - .:/opt/repo
       - /var/run/docker.sock:/var/run/docker.sock
       - backups:/backups

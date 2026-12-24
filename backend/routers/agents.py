@@ -838,11 +838,10 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
             count += 1
             continue
 
-        ts_str = entry.get("timestamp", "")
-        try:
-            ts = datetime.strptime(ts_str, "%Y-%m-%dT%H:%M:%SZ")
-        except Exception:
-            ts = now
+        # The time the agent logged the line (journal, syslog file or event
+        # log), not the time it arrived; the receive time when it is missing
+        # or the agent's clock is off.
+        ts = syslog_svc.agent_time(entry.get("timestamp"), now)
 
         parsed = {
             "timestamp": ts,

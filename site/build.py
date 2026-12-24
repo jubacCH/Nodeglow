@@ -135,7 +135,7 @@ def page(name: str, title: str, desc: str, body: str) -> None:
 </div></header>
 <main id="main">{body}</main>
 <footer><div class="wrap">
-<p>Nodeglow is developed in the open. <a href="{REPO}/blob/main/LICENSING.md">Licensing</a>, <a href="{REPO}/blob/main/SECURITY.md">security policy</a>, <a href="{REPO}/blob/main/CONTRIBUTING.md">contributing</a>, <a href="feed.xml">RSS</a>.</p>
+<p>Nodeglow is free and open source software under the <a href="{REPO}/blob/main/LICENSING.md">AGPL-3.0</a>, developed in the open. <a href="{REPO}/blob/main/SECURITY.md">Security policy</a>, <a href="{REPO}/blob/main/CONTRIBUTING.md">contributing</a>, <a href="feed.xml">RSS</a>.</p>
 </div></footer>
 </body>
 </html>
@@ -151,6 +151,7 @@ def build() -> None:
     shutil.rmtree(OUT, ignore_errors=True)
     (OUT / "img").mkdir(parents=True)
     log, posts, feats, ints = changelog(), news(), features(), integrations()
+    # The latest stable release: what install.sh installs, so its docs are the ones to follow.
     release = next(r for r in log if r["date"] and "-" not in r["version"])
 
     tokens = read("frontend/src/styles/tokens.gen.css")
@@ -184,7 +185,9 @@ the seven hosts behind it, not eight alarms.</p>
 <div class="install"><pre tabindex="0"><code>curl -fsSLO https://github.com/jubacCH/Nodeglow\\
 /releases/latest/download/install.sh
 sudo sh install.sh</code></pre>
-<p>Linux with Docker, 2 vCPU and 4 GB RAM or more. <a href="{REPO}/blob/main/docs/INSTALL.md">Installation guide</a></p></div>
+<p>Linux with Docker, 2 vCPU and 4 GB RAM or more. <a href="{REPO}/blob/v{release['version']}/docs/INSTALL.md">Installation guide</a>
+(for {release['version']}, the version this installs).
+After the setup wizard: <a href="{REPO}/blob/main/docs/INSTALL.md#first-steps">first host and first alert</a>.</p></div>
 </div>
 <div class="wrap shot"><picture><source srcset="img/branch-light.png" media="(max-width: 560px) and (prefers-color-scheme: light)">
 <source srcset="img/branch-dark.png" media="(max-width: 560px)"><source srcset="img/topology-light.png" media="(prefers-color-scheme: light)">

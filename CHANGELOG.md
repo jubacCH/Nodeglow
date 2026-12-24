@@ -10,6 +10,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- A warning when notification channels are set up but **Send notifications**
+  is off, so alerts go nowhere: on the Overview under "Needs a look" (admins),
+  in the Delivery section of Settings → Notifications, and in the result of
+  **Send test**, which ignores the switch. The switch keeps its default (#146).
 - Metric rollups. Ping, agent and bandwidth metrics are kept at 5-minute
   (90 days), hourly (400 days) and daily (5 years) resolution in nine new
   ClickHouse tables, filled by materialized views and a one-time backfill of
@@ -240,6 +244,18 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   probe-only.
 
 ### Changed
+- One backend image. Releases publish `nodeglow-backend` only, labelled
+  `AGPL-3.0-only`; the community build is gone. Installations of either 2.0.0
+  image need nothing: the updater and `install.sh` switch them to
+  `nodeglow-backend` on the next update and remove `NODEGLOW_BACKEND_IMAGE`
+  from `.env` (data and `/data` untouched, the old `.env` kept as a backup).
+  For the first update, which the 2.0.0 updater still does with the old name,
+  every 2.x release also publishes `nodeglow-backend-community` as a signed
+  alias of the same image; it is dropped in 3.0.0. `--edition` of
+  `install.sh` and `scripts/make-offline-bundle.sh` is ignored with a
+  warning. Installations that pull from their own mirror and ran the
+  community image need both names in the mirror until they are switched. See
+  [docs/INSTALL.md](docs/INSTALL.md#backend-image).
 - A log volume anomaly is shown, not sent. The `log_anomaly` incident opens
   with severity `info` (no status colour, no glow) and notifies no channel:
   not when it opens, not when it times out, not when it is resolved by hand.
@@ -327,8 +343,68 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - An agent's own log entries are attributed to its own host by name, no
   longer by the address the request came from (behind NAT that was the
   customer's router).
+- Nodeglow is fully open source. All of it, including the former enterprise
+  features (high availability, the AI features, multi-tenancy, single
+  sign-on), is licensed under the AGPL-3.0-only; the draft Nodeglow
+  Enterprise License no longer applies to any part of it. There is one
+  edition and nothing to buy. The license check that still gates these
+  features in the code is removed in a separate change.
+- Contributions need a DCO sign-off (`git commit -s`) instead of the
+  contributor license agreement, which is gone. A CI check ("DCO") verifies
+  the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Agent logs keep the time they were logged. The server parsed an agent
+  log entry's timestamp in one format the agent never sends (journal and
+  syslog file send `+00:00` with a fraction, the Windows event log seven
+  fraction digits and `Z`) and stored the receive time for every entry. A
+  timestamp more than 5 minutes ahead or older than 7 days, or one that
+  cannot be parsed, still falls back to the receive time.
+- System status → Operations showed "Notification channels: None configured"
+  when the generic webhook was the only channel, although alerts were
+  delivered through it. The webhook is now listed like the other channels.
+- The documented database restore (INSTALL.md "Restore onto a fresh host",
+  OPERATIONS.md "Restoring") now uses `pg_restore --no-privileges`. On a fresh
+  host the app user `nodeglow_app` does not exist before the first start, so
+  the previous command reported one error per grant and exited 1 although the
+  restore had worked; the backend re-applies the grants on every start. Both
+  documents now say what a successful restore looks like.
+- Restoring an older dump over an installation that already ran, such as a
+  backup from before an update, no longer leaves a half-restored database. The
+  documented `pg_restore --clean` dropped only the tables in the dump; tables
+  and foreign keys added by a newer version stayed, the restore failed with
+  errors, and current and restored rows ended up mixed. The documented restore
+  now checks the file with `gunzip -t`, restores into a new, empty database
+  (`nodeglow_restore`) and swaps it in, all in one `&&` chain, so the swap
+  runs only after every earlier step succeeded, even when the block is pasted
+  as a whole. The previous database stays as `nodeglow_before_restore` until
+  the operator drops it in a separate step. A wrong path, a damaged gzip file
+  or a truncated dump leaves the current data in place; the docs say how to
+  remove the half-filled `nodeglow_restore` such a restore leaves. The `updater`
+  service, which runs the scheduled backups, is now stopped during a restore
+  as well. A CI job takes the restore blocks from INSTALL.md and
+  OPERATIONS.md and runs them unchanged against a fresh cluster, an existing
+  database, a dump one migration older than the database, and missing,
+  truncated, cut-short and damaged dumps.
+- `install.sh` replaced its own running copy in place when run from the
+  installation directory (`cd /opt/nodeglow && sudo sh install.sh`), so the
+  shell read on in the new file and ended with a syntax error and exit status
+  2 after a successful upgrade. It now writes the new copy next to it and
+  renames it. This takes effect once this `install.sh` is in the installation
+  directory. If the copy there is still the one from 2.0.0 (also after updates
+  through the UI, which do not replace it), the first upgrade with it still
+  ends with one harmless syntax error and exit status 2 after it has finished.
+  The closing hint names the right place for updates in the UI.
+- The docs no longer end at the setup wizard: a "First steps" section in
+  docs/INSTALL.md, linked from the README and the website, covers the first
+  host, a notification channel, the "Send notifications" switch that is off
+  on a new installation (and that "Send test" does not check), and how long
+  it takes until a down host alerts.
+- The website's "Installation guide" link points to the docs of the latest
+  release instead of `main`, and the README, INSTALL.md and OPERATIONS.md
+  mark what 2.0.0 does not have yet (setup token, `host_down` incident for a
+  single host, external monitor, PagerDuty, Opsgenie and Jira Service
+  Management), so a new installation matches the docs it is installed with.
 - Proxmox backups no longer read as overdue when the API token is read-only
   (`PVEAuditor`). Proxmox hides backup files from such a token without an
   error. Nodeglow now also reads the results from the vzdump task logs, which
@@ -594,10 +670,17 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   in the Go standard library (crypto/x509, crypto/tls, net/http) and in Go
   modules (containerd, klauspost/compress, golang.org/x/net). pip, which the
   updater never used, is removed together with the old setuptools it vendored
-  (1 high advisory). Compose and buildx are still built with Go 1.27.4 and
-  cosign with Go 1.27.3 upstream, so 19 high advisories in the Go standard
-  library, golang.org/x/net and moby/go-archive remain until their next
-  releases (none critical).
+  (1 high advisory). Compose, buildx and cosign are now built from source in
+  the updater image with Go 1.27.5 and patched golang.org/x/net and
+  moby/go-archive, instead of the upstream binaries built with Go 1.27.3/1.27.4:
+  this removes the remaining 19 high advisories, and the image scans clean.
+  Building the updater locally (git mode) takes a few minutes longer.
+- Updater image: the docker CLI download is checked against a pinned SHA-256
+  per architecture, and the build fails on a mismatch. The image now fetches
+  the CLI-only archive (11 MB) instead of the full engine bundle (75 MB). The
+  Python and Go base images are pinned by digest as well as by tag, so a
+  re-pushed tag cannot change what a release bundles. CI also builds the
+  updater image natively for arm64.
 - Frontend image: the runtime stage now applies Alpine package updates
   (busybox 1.38.0-r13) and no longer ships npm, npx, corepack or yarn, which
   carried one critical and many high advisories in their own dependencies

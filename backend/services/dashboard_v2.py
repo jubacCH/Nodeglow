@@ -1011,6 +1011,14 @@ async def build_dashboard(db, *, user_id: int | None, is_admin: bool,
         }
     if out.get("health") is not None:
         out["health"]["failing_integrations"] = integrations.get("failing", [])[:10]
+        # Set-up channels that get no alerts because "Send notifications" is
+        # off. Only admins can turn the switch on, so only they see it.
+        try:
+            from notifications import muted_channels
+            out["health"]["muted_channels"] = await muted_channels(db) if is_admin else []
+        except Exception:
+            log.exception("dashboard v2: muted channels failed")
+            out["health"]["muted_channels"] = []
 
     out["errors"] = errors
     out["timings_ms"] = {**timings, "total": round((time.perf_counter() - t0) * 1000, 1)}

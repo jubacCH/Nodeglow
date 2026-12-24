@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
-import { Award, HardDrive, Plug, Radio, ScanSearch, Server, Wrench } from 'lucide-react';
+import { Award, BellOff, HardDrive, Plug, Radio, ScanSearch, Server, Wrench } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { buttonClasses } from '@/components/ui/Button';
 import { DashboardCard, useDashboardCtx } from '@/components/dashboard/DashboardCard';
@@ -15,6 +15,7 @@ const CAP = 6;
 
 const ICON: Record<NeedIcon, typeof Server> = {
   probe: Radio, host: Server, integration: Plug, disk: HardDrive, certificate: Award, discovery: ScanSearch,
+  notification: BellOff,
 };
 
 const TONE: Record<NeedTone, string> = {

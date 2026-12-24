@@ -221,7 +221,27 @@ def test_relayed_entry_respects_the_allowlist():
     (1760000000, NOW),
 ])
 def test_relay_receive_time_is_sanitised(value, expected):
-    assert syslog._relay_received_at(value, NOW) == expected
+    assert syslog.agent_time(value, NOW) == expected
+
+
+@pytest.mark.parametrize("value, expected", [
+    # What the agent actually sends (#141): journal and syslog file on Linux,
+    # ``ToString('o')`` of the Windows event log.
+    ("2026-10-11T11:30:12.123456+00:00", datetime(2026, 10, 11, 11, 30, 12, 123456)),
+    ("2026-10-11T13:30:12.123456+02:00", datetime(2026, 10, 11, 11, 30, 12, 123456)),
+    ("2026-10-11T11:30:12.1234567Z", datetime(2026, 10, 11, 11, 30, 12, 123456)),
+    ("2026-10-11T11:30:12Z", datetime(2026, 10, 11, 11, 30, 12)),
+    ("2026-10-11T12:04:00Z", datetime(2026, 10, 11, 12, 4, 0)),   # clock slightly ahead
+    ("2026-10-11T12:06:00Z", NOW),           # more than five minutes ahead
+    ("2020-01-01T00:00:00Z", NOW),           # far outside retention
+    ("0001-01-01T00:00:00+14:00", NOW),      # overflows when converted to UTC
+    ("9999-12-31T23:59:59-14:00", NOW),
+    ("not a time", NOW),
+    ("", NOW),
+    ({"t": 1}, NOW),
+])
+def test_agent_log_time_is_the_agents_within_bounds(value, expected):
+    assert syslog.agent_time(value, NOW) == expected
 
 
 # ── direct listener modes ───────────────────────────────────────────────────
@@ -329,4 +349,4 @@ async def test_listener_off_binds_nothing_but_runs_the_pipeline():
 
 def test_received_at_window_is_generous_but_bounded():
     late = NOW - timedelta(days=6, hours=23)
-    assert syslog._relay_received_at(late.isoformat(), NOW) == late
+    assert syslog.agent_time(late.isoformat(), NOW) == late

@@ -35,7 +35,7 @@ Two installation types, one set of docs:
 
 | Document | Read it for |
 |---|---|
-| [../CONTRIBUTING.md](../CONTRIBUTING.md) | Workflow, CLA and DCO sign-off, tests and checks, commit style |
+| [../CONTRIBUTING.md](../CONTRIBUTING.md) | Workflow, DCO sign-off, tests and checks, commit style |
 | [../frontend/README.md](../frontend/README.md) | Frontend development: dev server, tokens, navigation registry, tests |
 | [design/04-design-system.md](design/04-design-system.md) | **The** design system: tokens, components, glow and state rules, app shell (German) |
 | [design/02-information-architecture.md](design/02-information-architecture.md) | Navigation, object model and workflows behind the UI (German); `frontend/src/lib/navigation.ts` is the source of truth for sections and routes |
@@ -45,9 +45,8 @@ Two installation types, one set of docs:
 
 | Document | |
 |---|---|
-| [../LICENSING.md](../LICENSING.md) | Overview: AGPL core, `ee/` under the Nodeglow Enterprise License, images, commercial licensing |
-| [../LICENSE](../LICENSE) / [../ee/LICENSE](../ee/LICENSE) | License texts (the enterprise license is a draft pending legal review) |
-| [../CLA.md](../CLA.md) | Contributor License Agreement (draft) |
+| [../LICENSING.md](../LICENSING.md) | Overview: everything AGPL-3.0-only, images, contributions, earlier versions |
+| [../LICENSE](../LICENSE) | License text (GNU AGPL-3.0) |
 | [../NOTICE](../NOTICE), [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | Copyright notice, third-party licenses |
 
 ## In progress
