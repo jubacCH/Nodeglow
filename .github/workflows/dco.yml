@@ -24,4 +24,17 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: sh scripts/check-dco.sh "$BASE" "$HEAD"
+        # Run the checker as it is on the base commit, so a pull request
+        # cannot change the script that judges it. The head's copy is used
+        # only while the base has none (the PR that adds the check).
+        # scripts/test-check-dco.sh runs this block; keep the markers.
+        run: |
+          # begin dco-run
+          if git cat-file -e "$BASE:scripts/check-dco.sh" 2>/dev/null; then
+            echo "Using scripts/check-dco.sh from the base commit."
+            git show "$BASE:scripts/check-dco.sh" | sh -s "$BASE" "$HEAD"
+          else
+            echo "Base has no scripts/check-dco.sh; using the head's copy."
+            sh scripts/check-dco.sh "$BASE" "$HEAD"
+          fi
+          # end dco-run

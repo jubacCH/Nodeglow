@@ -32,7 +32,9 @@ git commit -s -m "fix: …"
 
 The e-mail address in it must be the commit author's (`git config
 user.email`). A CI check ("DCO") looks at every commit of a
-pull request. Forgot it? Add it to the commits of your branch and push again:
+pull request. It runs `scripts/check-dco.sh` as it is on the target branch, so
+a change to that script takes effect once it is merged. Forgot the sign-off?
+Add it to the commits of your branch and push again:
 
 ```bash
 git rebase --signoff origin/main   # or: git commit --amend -s --no-edit
