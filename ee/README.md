@@ -225,5 +225,5 @@ variant.
 
 ## Contributing
 
-Contributions to `ee/` are welcome under the same [CLA](../CLA.md) as the core.
+Contributions to `ee/` are welcome under the same terms as the core: AGPL-3.0-only and a DCO sign-off on every commit.
 See [`../CONTRIBUTING.md`](../CONTRIBUTING.md).

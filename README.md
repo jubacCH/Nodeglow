@@ -7,8 +7,8 @@ broken right now, and what changed since I last looked".
 
 Nodeglow runs as a small Docker Compose stack (PostgreSQL, ClickHouse, a
 FastAPI backend, a Next.js UI and an update sidecar) on a single Linux host.
-It is Open Core: the core is AGPL-3.0, a few enterprise features are
-source-available under a commercial license (see [Editions](#editions)).
+It is free and open source under the [AGPL-3.0](LICENSE): one edition, no
+license keys, no paid features.
 
 ![Overview during an outage: health ring, incidents, topology with the affected branch glowing](docs/screenshots/overview-dark.png)
 
@@ -92,7 +92,17 @@ source-available under a commercial license (see [Editions](#editions)).
 - **AI (opt-in)** — off until an admin enables it; Anthropic, Azure OpenAI or
   any OpenAI-compatible endpoint including local models (Ollama, vLLM, LM
   Studio); personal data and secrets are redacted before anything is sent.
-  The AI features themselves are part of the enterprise edition.
+  On top of it: Glow (an assistant chat), postmortem drafts for resolved
+  incidents and a daily summary.
+- **High availability (optional)** — run several backend processes against
+  one Redis (`REDIS_URL`); they elect a leader through a Redis lease and only
+  the leader runs scheduled jobs.
+- **Multi-tenancy (optional)** — several customers (tenants) on one
+  installation whose data is kept apart, also by PostgreSQL row-level
+  security; per-tenant retention plans, suspend, resume and delete (purged
+  after 30 days), and support access for operators.
+  Per-tenant single sign-on (OIDC) can be configured and checked already;
+  signing in through it is not released yet.
 - **UI** — keyboard-driven (command palette, `g …` shortcuts), light, dark or
   system theme, works on phones; fonts are self-hosted, nothing is loaded from
   third-party CDNs.
@@ -136,26 +146,6 @@ source-available under a commercial license (see [Editions](#editions)).
 
 ---
 
-## Editions
-
-| | Community | Enterprise |
-|---|---|---|
-| License | [AGPL-3.0-only](LICENSE) | AGPL core + [Nodeglow Enterprise License](ee/LICENSE) (draft) for `ee/` |
-| Image | `nodeglow-backend` with `NODEGLOW_DISABLE_EE=1` | `nodeglow-backend` |
-| Everything listed above except the AI features | ✓ | ✓ |
-| High availability (scheduler leader election across backends) | — | ✓ |
-| Glow AI assistant, AI postmortems, AI daily summary | — | ✓ |
-
-The default image contains `ee/`, but the enterprise features stay inactive
-until an offline-verified license key is installed (Settings → License, or
-`NODEGLOW_LICENSE`). Without a key it behaves exactly like the community
-edition. Planned enterprise features include multi-tenancy for MSPs
-([design, in progress](docs/specs/2026-10-10-multi-tenancy-design.md)), SSO
-and SCIM, custom roles, on-call escalation and per-customer SLA reports.
-Details: [LICENSING.md](LICENSING.md), [ee/README.md](ee/README.md).
-
----
-
 ## Quick start
 
 ### Install a release (recommended)
@@ -194,7 +184,7 @@ installation until you turn on **Send notifications** under Settings →
 Notifications.
 
 Requirements: Linux x86_64 or arm64, Docker Engine 20.10+ with Compose v2,
-2 vCPU / 4 GB RAM / 20 GB SSD. Everything else — editions, upgrades, backups,
+2 vCPU / 4 GB RAM / 20 GB SSD. Everything else — upgrades, backups,
 signature verification — is in **[docs/INSTALL.md](docs/INSTALL.md)**.
 
 ### Run from source
@@ -274,7 +264,7 @@ incidents; the UI reads everything through the REST API (`/api/v1`,
 
 | | |
 |---|---|
-| [docs/INSTALL.md](docs/INSTALL.md) | Installing and upgrading a release, editions, offline installs, verifying signatures |
+| [docs/INSTALL.md](docs/INSTALL.md) | Installing and upgrading a release, offline installs, verifying signatures |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Sizing, ports, hardening, updates, backups, the encryption key, license, AI, troubleshooting, **configuration reference** |
 | [docs/API.md](docs/API.md) | REST API: authentication, v1 and v2 endpoints |
 | [docs/README.md](docs/README.md) | Index of all documentation, current and historical |
@@ -284,16 +274,13 @@ incidents; the UI reads everything through the REST API (`/api/v1`,
 
 ## Contributing
 
-Bug reports, fixes, integrations and docs are welcome. Contributions need the
-[CLA](CLA.md) (once) and a DCO sign-off on every commit — see
+Bug reports, fixes, integrations and docs are welcome. Every commit needs a
+DCO sign-off (`git commit -s`), nothing else — see
 [CONTRIBUTING.md](CONTRIBUTING.md). Security issues: please use GitHub's
 private vulnerability reporting, not a public issue.
 
 ## License
 
-Everything outside `ee/` is licensed under the
-[GNU AGPL-3.0-only](LICENSE). The `ee/` directory is source-available under
-the [Nodeglow Enterprise License](ee/LICENSE) (draft): free for development
-and testing, production use needs a license. Details and commercial
-licensing: [LICENSING.md](LICENSING.md). Third-party licenses:
+Nodeglow is licensed under the [GNU AGPL-3.0-only](LICENSE), all of it.
+Details: [LICENSING.md](LICENSING.md). Third-party licenses:
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
