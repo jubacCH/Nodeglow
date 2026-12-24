@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/jubacCH/Nodeglow/security/advisories/new
+    about: Please report security problems privately, never in a public issue. See SECURITY.md.
+  - name: Documentation
+    url: https://github.com/jubacCH/Nodeglow/blob/main/docs/README.md
+    about: Installation, operations, upgrades, backups and the API.
