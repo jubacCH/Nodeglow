@@ -13,7 +13,7 @@ NOW = datetime(2026, 12, 24, 12, 0, 0)
 
 
 def _status(hours_ago, error="Hash verification failed"):
-    return json.dumps({"error": error, "attempts": 3,
+    return json.dumps({"error": error, "attempts": 3, "reported_at": NOW.isoformat(),
                        "failed_since": (NOW - timedelta(hours=hours_ago)).isoformat()})
 
 
@@ -51,7 +51,12 @@ async def test_a_day_of_failed_updates_is_an_incident_and_a_working_check_resolv
 
     assert await _sync(db) == [], "one notification, not one per run"
 
+    # A restarted agent says nothing before its first check: the incident stays.
     web.update_status = upd.merge_status(web.update_status, None, NOW)
+    assert await _sync(db) == []
+    assert len(await _open(db)) == 1
+
+    web.update_status = upd.merge_status(web.update_status, {"ok": True}, NOW)
     notes = await _sync(db)
     assert [n.title for n in notes] == ["✅ Resolved: Self-update failing: web"]
     assert await _open(db) == []
@@ -78,3 +83,34 @@ def test_an_offset_timestamp_is_stored_as_utc():
     got = json.loads(upd.merge_status(None, {"error": "e", "failed_since": "2026-12-24T10:00:00+02:00",
                                              "attempts": 2}, NOW))
     assert got["failed_since"] == "2026-12-24T08:00:00"
+
+
+def test_only_a_working_check_or_a_new_version_clears_a_failure():
+    stored = _status(30)
+    for nothing in (None, "broken", 7, [], {}, {"ok": False}, {"ok": "yes"}, {"error": ""}):
+        assert upd.merge_status(stored, nothing, NOW) == stored, nothing
+    assert upd.merge_status(stored, {"ok": True}, NOW) is None
+    # The update went through (or the agent was reinstalled): a new start.
+    assert upd.merge_status(stored, None, NOW, version_changed=True) is None
+    got = json.loads(upd.merge_status(stored, {"error": "e", "failed_since": NOW.isoformat(),
+                                               "attempts": 1}, NOW, version_changed=True))
+    assert got["failed_since"] == NOW.isoformat()
+
+
+def test_a_failure_not_reported_again_for_an_hour_lapses():
+    """An agent replaced by a build that cannot report says nothing forever:
+    its last failure must not stay (and keep an incident open) for good."""
+    stored = _status(30)
+    later = NOW + upd.KEEP_UNREPORTED
+    assert upd.merge_status(stored, None, later) == stored
+    assert upd.merge_status(stored, None, later + timedelta(seconds=1)) is None
+    # Reported again in time: the clock restarts from the latest report.
+    again = upd.merge_status(stored, {"error": "e", "failed_since": NOW.isoformat(),
+                                      "attempts": 1}, later)
+    assert json.loads(again)["reported_at"] == later.isoformat()
+    assert json.loads(again)["failed_since"] == (NOW - timedelta(hours=30)).isoformat()
+    assert upd.merge_status(again, None, later + upd.KEEP_UNREPORTED) == again
+    # A failing report after the lapse starts a new run.
+    fresh = json.loads(upd.merge_status(stored, {"error": "e", "failed_since": later.isoformat(),
+                                                 "attempts": 1}, later + timedelta(hours=1, seconds=1)))
+    assert fresh["failed_since"] == later.isoformat()

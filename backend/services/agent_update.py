@@ -6,8 +6,11 @@ end in the agent's local log only: the agent stayed on its old version,
 missing every fix, while the server showed it healthy.
 
 Agents that know about it send ``"update": {"error", "failed_since",
-"attempts"}`` with every heartbeat while their update checks fail, and leave
-the key out once one succeeds. The server keeps the last report on the agent
+"attempts"}`` with every heartbeat while their update checks fail, and
+``"update": {"ok": true}`` once one succeeds. Before its first check after a
+start an agent leaves the key out: that says nothing, so the server keeps what
+it knew and a restart neither clears a failure nor restarts its clock. The
+server keeps the last report on the agent
 (``agents.update_status``), shows it on the agent pages, and after a day of
 failures opens a warning incident (rule ``agent_update_failing``), resolved by
 the same job once the agent reports a working update check.
@@ -30,6 +33,13 @@ RULE = "agent_update_failing"
 FAILING_AFTER = timedelta(days=1)
 
 MAX_ERROR_LEN = 300
+
+# How long a failure is kept without being reported again. An agent checks
+# every five minutes and right after its start, and says nothing only before
+# that first check (or while a deploy runs): a restart stays well inside.
+# Longer silence means an agent that cannot report (replaced by an older
+# build): its last word is no longer news.
+KEEP_UNREPORTED = timedelta(hours=1)
 
 
 def _parse_ts(value: Any) -> Optional[datetime]:
@@ -55,22 +65,35 @@ def _load(raw: Optional[str]) -> Optional[dict]:
     return data if isinstance(data, dict) and data.get("error") else None
 
 
-def merge_status(stored: Optional[str], reported: Any, now: datetime) -> Optional[str]:
+def merge_status(stored: Optional[str], reported: Any, now: datetime,
+                 version_changed: bool = False) -> Optional[str]:
     """The ``update_status`` to keep after a heartbeat.
 
-    ``reported`` is the heartbeat's ``update`` value; anything without an
-    error text (the key missing, an old agent) means updates work. The start
-    of the failures never lies in the future, and survives an agent restart:
-    the agent counts from its own start, the server keeps the earlier time.
+    ``reported`` is the heartbeat's ``update`` value. An explicit
+    ``{"ok": true}`` or a new agent version (the update went through, or the
+    agent was reinstalled) clears a failure. Anything else without an error
+    text (the key missing before the agent's first check, an old agent, a
+    malformed value) keeps what is stored; an old agent never reported a
+    failure, so nothing is stored for it. The start of the failures never lies
+    in the future, and survives an agent restart: the agent counts from its
+    own start, the server keeps the earlier time. A failure not reported again
+    for ``KEEP_UNREPORTED`` is dropped by the next heartbeat without one.
     """
+    keep = None if version_changed else stored
+    previous = _load(keep)
+    if previous is not None:
+        reported_at = _parse_ts(previous.get("reported_at"))
+        if reported_at is None or now - reported_at > KEEP_UNREPORTED:
+            keep, previous = None, None
     if not isinstance(reported, dict):
+        return keep
+    if reported.get("ok") is True:
         return None
     error = reported.get("error")
     if not isinstance(error, str) or not error.strip():
-        return None
+        return keep
     since = _parse_ts(reported.get("failed_since")) or now
     since = min(since, now)
-    previous = _load(stored)
     if previous is not None:
         before = _parse_ts(previous.get("failed_since"))
         if before is not None and before < since:
@@ -82,6 +105,7 @@ def merge_status(stored: Optional[str], reported: Any, now: datetime) -> Optiona
         "error": error.strip()[:MAX_ERROR_LEN],
         "failed_since": since.replace(microsecond=0).isoformat(),
         "attempts": min(attempts, 2**31 - 1),
+        "reported_at": now.replace(microsecond=0).isoformat(),
     }, sort_keys=True)
 
 

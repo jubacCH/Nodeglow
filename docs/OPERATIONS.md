@@ -421,8 +421,10 @@ hash and then requires a signature according to its **trust mode**:
   checks failed with every heartbeat until a check succeeds. The agent list,
   the agent page and the host's agent card show "Self-update failing since …";
   after a day of failures a warning incident **Self-update failing** opens,
-  and it resolves once a check succeeds or the agent is disabled or removed.
-  Agents older than this change do not report failures.
+  and it resolves once a check succeeds, the agent runs a new version, or the
+  agent is disabled or removed. Restarting the agent does not clear the
+  failure or restart the day: the server keeps what it knew until the agent's
+  next check. Agents older than this change do not report failures.
 
 ---
 

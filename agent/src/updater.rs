@@ -311,7 +311,10 @@ impl TrustState {
 // A failed update check used to end in the agent's local log only, so an agent
 // could stay on an old version for months while the server showed it healthy.
 // The last failure, when the failures began and how many checks failed since
-// travel with every heartbeat until a check succeeds again.
+// travel with every heartbeat until a check succeeds again. A success is sent
+// explicitly (`{"ok": true}`), and nothing is sent before the first check after
+// a start: the server keeps what it knew, so a restart neither clears a failure
+// nor restarts its clock.
 
 /// Longest error text sent to the server.
 const MAX_ERROR_LEN: usize = 300;
@@ -327,10 +330,19 @@ pub struct UpdateFailure {
     pub attempts: u32,
 }
 
-/// Consecutive update check failures, kept in memory between heartbeats.
+/// The `"update"` key of a heartbeat: the last check worked, or checks fail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum UpdateReport {
+    Ok { ok: bool },
+    Failing(UpdateFailure),
+}
+
+/// The result of the update checks since the start, kept in memory between
+/// heartbeats. None until the first check has run.
 #[derive(Debug, Default)]
 pub struct UpdateStatus {
-    failure: Option<UpdateFailure>,
+    last: Option<UpdateReport>,
 }
 
 impl UpdateStatus {
@@ -338,7 +350,7 @@ impl UpdateStatus {
     /// update applied) clears the failure.
     pub fn observe(&mut self, result: &anyhow::Result<bool>, now: jiff::Timestamp) {
         match result {
-            Ok(_) => self.failure = None,
+            Ok(_) => self.last = Some(UpdateReport::Ok { ok: true }),
             Err(e) => {
                 let mut error = format!("{e:#}");
                 if error.len() > MAX_ERROR_LEN {
@@ -348,26 +360,26 @@ impl UpdateStatus {
                     }
                     error.truncate(cut);
                 }
-                match self.failure.as_mut() {
-                    Some(f) => {
+                match self.last.as_mut() {
+                    Some(UpdateReport::Failing(f)) => {
                         f.error = error;
                         f.attempts = f.attempts.saturating_add(1);
                     }
-                    None => {
-                        self.failure = Some(UpdateFailure {
+                    _ => {
+                        self.last = Some(UpdateReport::Failing(UpdateFailure {
                             error,
                             failed_since: crate::timefmt::rfc3339_secs(now),
                             attempts: 1,
-                        })
+                        }))
                     }
                 }
             }
         }
     }
 
-    /// What the next heartbeat sends; None while updates work.
-    pub fn report(&self) -> Option<&UpdateFailure> {
-        self.failure.as_ref()
+    /// What the next heartbeat sends; None before the first check.
+    pub fn report(&self) -> Option<&UpdateReport> {
+        self.last.as_ref()
     }
 }
 
@@ -522,19 +534,19 @@ mod tests {
         );
         assert_eq!(
             st.report(),
-            Some(&UpdateFailure {
+            Some(&UpdateReport::Failing(UpdateFailure {
                 error: "download failed: connection refused".into(),
                 failed_since: "2026-12-24T10:00:00Z".into(),
                 attempts: 2,
-            })
+            }))
         );
 
         st.observe(&Ok(false), at("2026-12-24T10:10:00Z"));
-        assert_eq!(st.report(), None);
+        assert_eq!(st.report(), Some(&UpdateReport::Ok { ok: true }));
 
         // A new run of failures starts over.
         st.observe(&Err(anyhow::anyhow!("x")), at("2026-12-24T11:00:00Z"));
-        let f = st.report().unwrap();
+        let Some(UpdateReport::Failing(f)) = st.report() else { panic!("not failing") };
         assert_eq!((f.failed_since.as_str(), f.attempts), ("2026-12-24T11:00:00Z", 1));
     }
 
@@ -542,7 +554,7 @@ mod tests {
     fn a_long_error_is_cut_on_a_char_boundary() {
         let mut st = UpdateStatus::default();
         st.observe(&Err(anyhow::anyhow!("ä".repeat(400))), at("2026-12-24T10:00:00Z"));
-        let f = st.report().unwrap();
+        let Some(UpdateReport::Failing(f)) = st.report() else { panic!("not failing") };
         assert!(f.error.len() <= MAX_ERROR_LEN && f.error.len() >= MAX_ERROR_LEN - 1);
         assert!(f.error.chars().all(|c| c == 'ä'));
     }

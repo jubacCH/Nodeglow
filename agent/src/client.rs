@@ -54,9 +54,9 @@ struct ReportPayload<'a> {
     /// Answers to commands of earlier heartbeats.
     #[serde(skip_serializing_if = "no_command_results")]
     command_results: &'a [crate::deploy::CommandResult],
-    /// The self-update keeps failing; absent while updates work.
+    /// The result of the last update check; absent before the first one.
     #[serde(skip_serializing_if = "Option::is_none")]
-    update: Option<&'a crate::updater::UpdateFailure>,
+    update: Option<&'a crate::updater::UpdateReport>,
 }
 
 fn no_command_results(results: &&[crate::deploy::CommandResult]) -> bool {
@@ -193,7 +193,7 @@ impl ApiClient {
         syslog_relay: Option<&RelayStatus>,
         deploy: Option<&serde_json::Value>,
         command_results: &[crate::deploy::CommandResult],
-        update: Option<&crate::updater::UpdateFailure>,
+        update: Option<&crate::updater::UpdateReport>,
     ) -> anyhow::Result<ReportResponse> {
         let resp = self
             .client
@@ -549,11 +549,11 @@ mod tests {
     #[test]
     fn a_failing_self_update_rides_along_at_the_top_level() {
         let metrics = sample_metrics();
-        let failure = crate::updater::UpdateFailure {
+        let failure = crate::updater::UpdateReport::Failing(crate::updater::UpdateFailure {
             error: "Hash verification failed".into(),
             failed_since: "2026-12-24T10:00:00Z".into(),
             attempts: 12,
-        };
+        });
         let payload = ReportPayload {
             metrics: &metrics,
             check_results: &[],
@@ -570,6 +570,11 @@ mod tests {
             serde_json::json!({"error": "Hash verification failed",
                                "failed_since": "2026-12-24T10:00:00Z", "attempts": 12})
         );
+
+        let working = crate::updater::UpdateReport::Ok { ok: true };
+        let payload = ReportPayload { update: Some(&working), ..payload };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["update"], serde_json::json!({"ok": true}));
     }
 
     #[test]
