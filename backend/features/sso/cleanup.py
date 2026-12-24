@@ -7,8 +7,9 @@ handled like a user removed from the tenant in ``routers.users``:
 
 * the sessions opened through the provider end;
 * its pending flows and its linked identities go;
-* a single sign-on user (``auth_source = 'oidc'``) left without any linked
-  identity loses the membership in this tenant, and is deleted when no
+* a single sign-on user (``auth_source = 'oidc'``) left without another
+  linked identity in this tenant (identities in other tenants do not count)
+  loses the membership in this tenant, and is deleted when no
   membership is left (unless an operator or provider member — not the
   tenant's to delete).
 """
@@ -22,7 +23,6 @@ from models.identity import AUTH_SOURCE_OIDC, IdentityProvider, SsoFlow, UserIde
 from models.settings import Session, User
 from models.tenant import ProviderMembership, TenantMembership
 from services import memberships as ms
-from services.tenancy import system_scope
 
 
 @dataclass
@@ -61,12 +61,13 @@ async def _losing_membership(db, idp: IdentityProvider, user_ids: list[int]) -> 
         user = await db.get(User, uid)
         if user is None or (user.auth_source or "local") != AUTH_SOURCE_OIDC:
             continue
-        # Identities of other tenants are not visible in this tenant's scope.
-        with system_scope("sso: does a single sign-on user have other identities"):
-            others = (await db.execute(
-                select(func.count()).select_from(UserIdentity)
-                .where(UserIdentity.user_id == uid, UserIdentity.identity_provider_id != idp.id)
-            )).scalar() or 0
+        # Only another provider of this tenant is a way into this tenant: an
+        # identity in another tenant keeps that tenant's membership, not this.
+        others = (await db.execute(
+            select(func.count()).select_from(UserIdentity)
+            .where(UserIdentity.tenant_id == idp.tenant_id, UserIdentity.user_id == uid,
+                   UserIdentity.identity_provider_id != idp.id)
+        )).scalar() or 0
         if not others:
             out.append(user)
     return out
