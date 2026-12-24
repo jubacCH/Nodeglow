@@ -36,10 +36,11 @@ jobs:
       - name: Run tests
         run: pytest -q
 
-      # The core must pass on its own: the community image ships without
-      # ee/. With ee/ moved away the loader finds no ee package and
-      # pytest.ini skips the missing ee test path.
-      - name: Run tests without ee/ (community image)
+      # Boundary check: the core must not depend on code in ee/, so it
+      # passes on its own until ee/ is moved into the core (#152). With ee/
+      # moved away the loader finds no ee package and pytest.ini skips the
+      # missing ee test path.
+      - name: Run tests without ee/ (core boundary)
         run: |
           mv ../ee "$RUNNER_TEMP/ee"
           trap 'mv "$RUNNER_TEMP/ee" ../ee' EXIT

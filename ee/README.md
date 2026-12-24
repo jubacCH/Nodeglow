@@ -5,9 +5,9 @@ under the [Nodeglow Enterprise License](LICENSE) (draft, pending legal review),
 **not** under the AGPL-3.0 that covers the rest of the repository. See
 [`../LICENSING.md`](../LICENSING.md) for the overview.
 
-In short: the code is visible, you may modify it for your own use and run it
-for development and testing; production use needs a valid subscription /
-license key; redistribution is not permitted.
+The license text still describes the former subscription terms; it is being
+replaced by AGPL-3.0-only. No license key or subscription is needed: the code
+contains no license check (since 2.1).
 
 ## What is here
 
