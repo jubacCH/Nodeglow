@@ -487,6 +487,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Proxmox: the backup task logs kept in memory are kept per API token. Two
+  integrations pointing at the same Proxmox with different tokens each read
+  a log with their own token.
 - The sign-in limits and the audit log no longer believe an
   `X-Forwarded-For` header that a client sent itself: the frontend now works
   out the client address and passes only that on. It believes the header only
