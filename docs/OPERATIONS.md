@@ -364,37 +364,52 @@ docker compose exec -T db pg_dump -U nodeglow -Fc nodeglow | gzip > backup.dump.
 
 ### Restoring
 
+Paste the block as a whole. Each step runs only if the one before it
+succeeded, so the databases are swapped only after a clean restore:
+
+<!-- restore-block: tested by backend/tests/restore_fresh_host.sh -->
 ```bash
 # Stop everything that uses the database, the scheduled backup in `updater` included
 docker compose stop nodeglow frontend updater
 
-# Restore into a new, empty database next to the current one
-docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore
-docker compose exec -T db createdb -U nodeglow nodeglow_restore
-gunzip -c backup.dump.gz | docker compose exec -T db \
-  pg_restore -U nodeglow -d nodeglow_restore --no-privileges --exit-on-error \
+# Check the file, restore into a new, empty database next to the current one,
+# and swap the two only if every step succeeded, keeping the current one
+gunzip -t backup.dump.gz \
+  && docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore \
+  && docker compose exec -T db createdb -U nodeglow nodeglow_restore \
+  && gunzip -c backup.dump.gz | docker compose exec -T db \
+       pg_restore -U nodeglow -d nodeglow_restore --no-privileges --exit-on-error \
+  && docker compose exec -T db psql -U nodeglow -d postgres -1 -v ON_ERROR_STOP=1 \
+       -c 'ALTER DATABASE nodeglow RENAME TO nodeglow_before_restore' \
+       -c 'ALTER DATABASE nodeglow_restore RENAME TO nodeglow' \
   && echo restore-ok
 
-# Only after `restore-ok`: swap the databases, keeping the current one
-docker compose exec -T db psql -U nodeglow -d postgres -1 -v ON_ERROR_STOP=1 \
-  -c 'ALTER DATABASE nodeglow RENAME TO nodeglow_before_restore' \
-  -c 'ALTER DATABASE nodeglow_restore RENAME TO nodeglow'
-
 docker compose start nodeglow frontend updater
-
-# Once the restored installation looks right, remove the previous database
-docker compose exec -T db dropdb -U nodeglow nodeglow_before_restore
 ```
 
 The current database stays untouched until the swap. If the backup path is
-wrong or the file is truncated or corrupt, `pg_restore` fails, `restore-ok` is
-not printed and `nodeglow` still holds the current data: drop
-`nodeglow_restore`, fix the cause and start again. The swap runs in one
+wrong, or the file is truncated or corrupt, `gunzip -t` or `pg_restore` fails,
+nothing after it runs, `restore-ok` is not printed and `nodeglow` still holds
+the current data: fix the cause and run the block again. The swap runs in one
 transaction, so it either renames both databases or neither; it fails with
 `database "nodeglow" is being accessed by other users` while anything still
-connects to it. To go back after the swap, stop the services again and rename
-the databases the other way round. If a `nodeglow_before_restore` is left over
-from an earlier restore, drop it first.
+connects to it. The `db` health check connects for a moment every few seconds,
+so this error can show up even with every service stopped; it is harmless, run
+the block again. If a `nodeglow_before_restore` is left over from an earlier
+restore, the swap fails too: drop that database first (below).
+
+Only once `restore-ok` was printed and the restored installation looks right,
+remove the previous database:
+
+```bash
+docker compose exec -T db dropdb -U nodeglow nodeglow_before_restore
+```
+
+Until then it holds the data from before the restore. To go back, stop the
+services again and rename the databases the other way round. The restore needs
+free disk space for a second copy of the PostgreSQL database until
+`nodeglow_before_restore` is dropped (ClickHouse is not part of it); if the
+disk fills up, `pg_restore` fails before the swap and the current data stays.
 
 Do not restore over the existing tables with `pg_restore --clean` instead.
 It drops only the objects that are in the dump: tables and foreign keys that a
@@ -409,7 +424,8 @@ new PostgreSQL cluster); the backend grants them again on every start, so do
 not start it with `SKIP_MIGRATIONS=1` right after a restore.
 
 Apart from `NOTICE: database "nodeglow_restore" does not exist, skipping`
-from the first `dropdb`, a successful restore prints only `restore-ok`. Check the backend log
+from the `dropdb`, a successful restore prints only the two lines
+`ALTER DATABASE` of the swap and `restore-ok`. Check the backend log
 afterwards: `row-level security enabled and forced on N tenant tables; app
 role nodeglow_app` (or `prepared, switched off` with `NODEGLOW_RLS=off`), and
 the line `Encryption key fingerprint: …` must match the fingerprint you
@@ -547,10 +563,11 @@ the life of the installation.
    first `docker compose up` put the **original** `SECRET_KEY` and
    `POSTGRES_PASSWORD` into `.env`. Generate a new `UPDATE_SIDECAR_TOKEN`.
 2. `docker compose up -d db` and wait until it is healthy.
-3. Restore the newest off-host dump as in [Restoring](#restoring), from
-   `dropdb … nodeglow_restore` to the swap (`nodeglow`, `frontend` and
-   `updater` are not running yet), then drop the empty
-   `nodeglow_before_restore`.
+3. Restore the newest off-host dump with the block in
+   [Restoring](#restoring). Its stop and start lines have nothing to act on
+   yet (`nodeglow`, `frontend` and `updater` were never started) and may say so. After `restore-ok`, drop
+   `nodeglow_before_restore`: on a new host it is the empty database the `db`
+   container created.
 4. `docker compose up -d`.
 5. Compare `Encryption key fingerprint` in the backend log with the escrowed
    one, then spot-check an integration that uses a stored password.

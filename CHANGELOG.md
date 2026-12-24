@@ -340,14 +340,17 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   documented `pg_restore --clean` dropped only the tables in the dump; tables
   and foreign keys added by a newer version stayed, the restore failed with
   errors, and current and restored rows ended up mixed. The documented restore
-  now restores into a new, empty database (`nodeglow_restore`) and swaps it in
-  only after `pg_restore` exited cleanly, keeping the previous database as
-  `nodeglow_before_restore` until the operator drops it. A wrong path or a
-  truncated dump leaves the current data in place. The `updater` service,
-  which runs the scheduled backups, is now stopped during a restore as well. A
-  CI job runs the documented commands against a fresh cluster, an existing
+  now checks the file with `gunzip -t`, restores into a new, empty database
+  (`nodeglow_restore`) and swaps it in, all in one `&&` chain, so the swap
+  runs only after every earlier step succeeded, even when the block is pasted
+  as a whole. The previous database stays as `nodeglow_before_restore` until
+  the operator drops it in a separate step. A wrong path, a damaged gzip file
+  or a truncated dump leaves the current data in place. The `updater`
+  service, which runs the scheduled backups, is now stopped during a restore
+  as well. A CI job takes the restore blocks from INSTALL.md and
+  OPERATIONS.md and runs them unchanged against a fresh cluster, an existing
   database, a dump one migration older than the database, and missing,
-  truncated and cut-short dumps.
+  truncated, cut-short and damaged dumps.
 - `install.sh` replaced its own running copy in place when run from the
   installation directory (`cd /opt/nodeglow && sudo sh install.sh`), so the
   shell read on in the new file and ended with a syntax error and exit status

@@ -366,40 +366,56 @@ cd /opt/nodeglow
 cp /safe/place/.env .env                          # your saved .env (SECRET_KEY!)
 cp -a /safe/place/data/. data/                    # if you saved data/
 docker compose up -d --wait db
-docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore
-docker compose exec -T db createdb -U nodeglow nodeglow_restore
-gunzip -c backup.dump.gz | docker compose exec -T db \
-  pg_restore -U nodeglow -d nodeglow_restore --no-privileges --exit-on-error \
+```
+
+Then restore the dump. Paste the block as a whole: each step runs only if the
+one before it succeeded, and `restore-ok` comes last.
+
+<!-- restore-block: tested by backend/tests/restore_fresh_host.sh -->
+```sh
+gunzip -t backup.dump.gz \
+  && docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore \
+  && docker compose exec -T db createdb -U nodeglow nodeglow_restore \
+  && gunzip -c backup.dump.gz | docker compose exec -T db \
+       pg_restore -U nodeglow -d nodeglow_restore --no-privileges --exit-on-error \
+  && docker compose exec -T db psql -U nodeglow -d postgres -1 -v ON_ERROR_STOP=1 \
+       -c 'ALTER DATABASE nodeglow RENAME TO nodeglow_before_restore' \
+       -c 'ALTER DATABASE nodeglow_restore RENAME TO nodeglow' \
   && echo restore-ok
-# only after restore-ok: put the restored database in place of the empty one
-docker compose exec -T db psql -U nodeglow -d postgres -1 -v ON_ERROR_STOP=1 \
-  -c 'ALTER DATABASE nodeglow RENAME TO nodeglow_before_restore' \
-  -c 'ALTER DATABASE nodeglow_restore RENAME TO nodeglow'
+```
+
+Only after `restore-ok`, drop the empty database that the `db` container
+created on its first start, and start everything:
+
+```sh
 docker compose exec -T db dropdb -U nodeglow nodeglow_before_restore
 docker compose up -d
 ```
 
-If you are restoring into an installation that already ran, stop everything
-that uses the database first (`docker compose stop nodeglow frontend updater`;
-the updater runs the scheduled backups) and run the same commands, but drop
-`nodeglow_before_restore` only once the restored installation looks right: it
-holds the data from before the restore. Until the rename the current database
-is not touched, so a wrong path or a truncated dump makes `pg_restore` fail
-without `restore-ok` and leaves the data as it was. Do not restore over the
-existing tables (`pg_restore --clean`) instead: that only drops what is in the
-dump, so tables and foreign keys that a newer version added stay and the
-restore fails half-way, leaving current and restored rows mixed. Into the
-empty database a dump from an older version is fine: the backend applies
-outstanding migrations on start. [OPERATIONS.md](OPERATIONS.md#restoring)
-explains the steps and how to go back.
+Without `restore-ok` nothing was swapped: fix the cause (a wrong path, a
+damaged file) and run the restore block again.
+
+If you are restoring into an installation that already ran, follow
+[OPERATIONS.md → Restoring](OPERATIONS.md#restoring). It runs the same block,
+but stops everything that uses the database first (`nodeglow`, `frontend` and
+`updater`, which runs the scheduled backups), and keeps
+`nodeglow_before_restore`, which then holds the data from before the restore,
+until the restored installation looks right. Until the swap the current
+database is not touched, so a wrong path or a truncated dump leaves the data as
+it was. Do not restore over the existing tables (`pg_restore --clean`) instead:
+that only drops what is in the dump, so tables and foreign keys that a newer
+version added stay and the restore fails half-way, leaving current and restored
+rows mixed. Into the empty database a dump from an older version is fine: the
+backend applies outstanding migrations on start.
 
 `--no-privileges` leaves out the dump's grants to the app user
 `nodeglow_app`: on a fresh host that user does not exist until the backend
 first starts, and the backend grants it everything it needs on every start.
 A successful restore:
 
-- `pg_restore` prints nothing but `restore-ok` (the first `dropdb` may say
-  that `nodeglow_restore` does not exist, which is fine).
+- The restore block prints nothing but the two lines `ALTER DATABASE` of the
+  swap and `restore-ok` (the first `dropdb` may say that `nodeglow_restore`
+  does not exist, which is fine).
 - After `docker compose up -d`, `docker compose logs nodeglow` shows
   `row-level security enabled and forced on N tenant tables; app role
   nodeglow_app` (or `prepared, switched off` with `NODEGLOW_RLS=off`) and
