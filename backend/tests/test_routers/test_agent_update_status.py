@@ -127,3 +127,9 @@ async def test_a_malformed_update_report_never_breaks_the_heartbeat():
                                       "attempts": "many"})
         got = (await client.get(f"/api/v1/agents/{agent_id}")).json()["update_error"]
         assert len(got["error"]) == 300 and got["attempts"] == 1 and got["failed_since"]
+        # Valid ISO, but before year 1 once converted to UTC.
+        for edge in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:00:00-05:00"):
+            assert (await _report(client, update={"error": "e\x00", "failed_since": edge,
+                                                 "attempts": 1})).status_code == 200, edge
+        got = (await client.get(f"/api/v1/agents/{agent_id}")).json()["update_error"]
+        assert got["error"] == "e" and got["failed_since"]

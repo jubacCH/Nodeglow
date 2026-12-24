@@ -114,3 +114,69 @@ def test_a_failure_not_reported_again_for_an_hour_lapses():
     fresh = json.loads(upd.merge_status(stored, {"error": "e", "failed_since": later.isoformat(),
                                                  "attempts": 1}, later + timedelta(hours=1, seconds=1)))
     assert fresh["failed_since"] == later.isoformat()
+
+
+def test_control_characters_in_the_error_come_out_clean():
+    """The text goes into incident summaries: a NUL makes Postgres refuse the row."""
+    got = json.loads(upd.merge_status(None, {"error": "boom\x00x\r\n\tnext\x1b[31m\u202eend",
+                                             "attempts": 1}, NOW))
+    assert got["error"] == "boom x next [31m end"
+    for nothing in ("\x00", "\x00\x01 \n"):
+        assert upd.merge_status(None, {"error": nothing}, NOW) is None
+    # A text stored before the cleaning comes out clean as well.
+    dirty = _agent("web", _status(30, error="bad\x00byte"))
+    assert upd.update_view(dirty)["error"] == "bad byte"
+    assert "Last error: bad byte." in upd.failing_condition(dirty, NOW).summary
+
+
+def test_timestamps_at_the_edge_of_the_date_range_are_ignored():
+    for edge in ("0001-01-01T00:00:00+01:00", "9999-12-31T23:00:00-05:00"):
+        got = json.loads(upd.merge_status(None, {"error": "e", "failed_since": edge,
+                                                 "attempts": 1}, NOW))
+        assert got["failed_since"] == NOW.isoformat(), edge
+
+
+async def test_a_broken_update_rule_never_costs_the_silence_incidents(db, monkeypatch):
+    import sys
+    from contextlib import ExitStack, asynccontextmanager
+    from unittest.mock import AsyncMock, patch
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    import scheduler
+    from services import agent_silence
+
+    db.add(_agent("quiet", _status(30), last_seen=datetime.utcnow() - timedelta(hours=2)))
+    await db.commit()
+
+    maker = async_sessionmaker(db.bind, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def factory():
+        async with maker() as session:
+            yield session
+
+    monkeypatch.setenv("NODEGLOW_START_TIME", "0")
+    holders = [m for m in list(sys.modules.values())
+               if m is not None and getattr(m, "__name__", "").startswith(
+                   ("services.", "routers.", "models", "database", "scheduler"))
+               and hasattr(m, "AsyncSessionLocal")]
+    with ExitStack() as stack:
+        for mod in holders:
+            stack.enter_context(patch.object(mod, "AsyncSessionLocal", factory))
+        stack.enter_context(patch("notifications.notify", new=AsyncMock()))
+        stack.enter_context(patch.object(upd, "failing_conditions",
+                                         AsyncMock(side_effect=RuntimeError("bad report"))))
+        try:
+            await scheduler.check_agent_silence()
+        except RuntimeError:
+            pass  # the job may report its failure; the silence incident must stand
+
+    from services.tenancy import system_scope
+
+    async with maker() as check:
+        with system_scope("test: read incidents", audit=False):
+            rules = (await check.execute(
+                select(Incident.rule).where(Incident.status == "open")
+            )).scalars().all()
+    assert rules == [agent_silence.RULE]

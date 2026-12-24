@@ -51,8 +51,22 @@ def _parse_ts(value: Any) -> Optional[datetime]:
     except ValueError:
         return None
     if ts.tzinfo is not None:
-        ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
+        try:
+            ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
+        except OverflowError:  # "0001-01-01T00:00:00+01:00" lies before year 1 in UTC
+            return None
     return ts
+
+
+def _clean(text: str) -> str:
+    """The agent's error text as one printable line of at most MAX_ERROR_LEN.
+
+    It ends up in incident summaries and notifications. A NUL would make
+    Postgres refuse the incident row; other control characters (line breaks,
+    escapes, bidi overrides) have no place in a one-line summary either.
+    """
+    printable = "".join(ch if ch.isprintable() else " " for ch in text)
+    return " ".join(printable.split())[:MAX_ERROR_LEN]
 
 
 def _load(raw: Optional[str]) -> Optional[dict]:
@@ -62,7 +76,10 @@ def _load(raw: Optional[str]) -> Optional[dict]:
         data = json.loads(raw)
     except (TypeError, ValueError):
         return None
-    return data if isinstance(data, dict) and data.get("error") else None
+    if not isinstance(data, dict) or not isinstance(data.get("error"), str):
+        return None
+    data["error"] = _clean(data["error"])
+    return data if data["error"] else None
 
 
 def merge_status(stored: Optional[str], reported: Any, now: datetime,
@@ -90,7 +107,8 @@ def merge_status(stored: Optional[str], reported: Any, now: datetime,
     if reported.get("ok") is True:
         return None
     error = reported.get("error")
-    if not isinstance(error, str) or not error.strip():
+    error = _clean(error) if isinstance(error, str) else ""
+    if not error:
         return keep
     since = _parse_ts(reported.get("failed_since")) or now
     since = min(since, now)
@@ -102,7 +120,7 @@ def merge_status(stored: Optional[str], reported: Any, now: datetime,
     if isinstance(attempts, bool) or not isinstance(attempts, int) or attempts < 1:
         attempts = 1
     return json.dumps({
-        "error": error.strip()[:MAX_ERROR_LEN],
+        "error": error,
         "failed_since": since.replace(microsecond=0).isoformat(),
         "attempts": min(attempts, 2**31 - 1),
         "reported_at": now.replace(microsecond=0).isoformat(),
