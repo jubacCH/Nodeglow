@@ -848,9 +848,10 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
             "received_at": now,
             "source_ip": client_ip,
             "hostname": hostname,
-            "facility": entry.get("facility"),
-            "severity": entry.get("severity", 6),
-            "app_name": entry.get("app_name", ""),
+            # Values as the columns take them (see syslog._coerce_row_types).
+            "facility": syslog_svc.clean_facility(entry.get("facility")),
+            "severity": syslog_svc.clean_severity(entry.get("severity")),
+            "app_name": app_name[:128] if isinstance(app_name := entry.get("app_name"), str) else "",
             "message": str(entry.get("message", ""))[:2000],
             "host_id": own_host_id,
             "site_id": site_id or 0,

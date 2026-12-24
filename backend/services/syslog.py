@@ -801,16 +801,67 @@ def _clean_rows(batch: list[dict]) -> list[dict]:
         row = {k: v for k, v in msg.items() if k not in _transient}
         row["tenant_id"] = int(tenant_id)
         if isinstance(row.get("tags"), list):
-            row["tags"] = ",".join(row["tags"]) if row["tags"] else ""
+            row["tags"] = ",".join(str(t) for t in row["tags"]) if row["tags"] else ""
         row.setdefault("tags", "")
         row.setdefault("template_hash", "")
         row.setdefault("noise_score", 50)
         row.setdefault("received_at", datetime.utcnow())
-        # Ensure extracted_fields is a dict
-        if not isinstance(row.get("extracted_fields"), dict):
-            row["extracted_fields"] = {}
+        _coerce_row_types(row)
         cleaned.append(row)
     return cleaned
+
+
+def _small_int(value, lo: int, hi: int, default):
+    """``value`` as an int in ``lo..hi`` (an int or a string of digits), else
+    ``default``. Booleans and fractions are not numbers here."""
+    if isinstance(value, str):
+        text = value.strip()
+        if not re.fullmatch(r"-?[0-9]{1,10}", text):
+            return default
+        value = int(text)
+    if not isinstance(value, int) or isinstance(value, bool):
+        return default
+    return value if lo <= value <= hi else default
+
+
+def clean_severity(value) -> int:
+    """A syslog severity (0..7) from what a sender gave; 6 (info) otherwise."""
+    return _small_int(value, 0, 7, 6)
+
+
+def clean_facility(value) -> Optional[int]:
+    """A syslog facility (0..23) from what a sender gave; None otherwise."""
+    return _small_int(value, 0, 23, None)
+
+
+_STRING_COLUMNS = ("source_ip", "hostname", "app_name", "message", "template_hash", "tags",
+                   "geo_country", "geo_city")
+
+
+def _coerce_row_types(row: dict) -> None:
+    """Fit a row to the column types of ``syslog_messages``, in place:
+    numbers in their range, strings as strings, a value that fits neither
+    replaced by the column's default."""
+    row["severity"] = clean_severity(row.get("severity"))
+    row["facility"] = clean_facility(row.get("facility"))
+    row["noise_score"] = _small_int(row.get("noise_score"), 0, 100, 50)
+    row["site_id"] = _small_int(row.get("site_id"), 0, 2**32 - 1, 0)
+    row["host_id"] = _small_int(row.get("host_id"), -2**31, 2**31 - 1, None)
+    for key in _STRING_COLUMNS:
+        value = row.get(key)
+        if value is None:
+            row[key] = ""
+        elif not isinstance(value, str):
+            row[key] = str(value) if isinstance(value, (int, float)) else ""
+    now = datetime.utcnow()
+    for key in ("timestamp", "received_at"):
+        if not isinstance(row.get(key), datetime):
+            row[key] = now
+    fields = row.get("extracted_fields")
+    row["extracted_fields"] = (
+        {str(k): str(v) for k, v in fields.items() if v is not None}
+        if isinstance(fields, dict) else {}
+    )
 
 
 async def _write_batch(batch: list[dict]) -> None:

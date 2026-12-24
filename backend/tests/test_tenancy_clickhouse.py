@@ -648,3 +648,32 @@ def test_every_sql_string_reading_a_tenant_table_has_the_predicate():
     assert len(verdicts) > 50  # the scan actually sees the queries
     problems = [f"{f}:{line}: {text}" for (f, line), (ok, text) in sorted(verdicts.items()) if not ok]
     assert not problems, "\n".join(problems)
+
+
+def test_syslog_rows_fit_the_column_types_whoever_made_them():
+    """Every row leaves _clean_rows with values of its column's type."""
+    from datetime import datetime
+
+    from services import syslog
+
+    when = datetime(2026, 12, 24, 10, 0, 0)
+    good = {syslog.TENANT_KEY: A, "message": "ok", "severity": 3, "facility": 4,
+            "timestamp": when, "received_at": when, "source_ip": "10.0.0.1",
+            "hostname": "h", "app_name": "sshd", "host_id": 5, "site_id": 2,
+            "noise_score": 10, "tags": ["auth", "ssh"], "extracted_fields": {"user": "bob"}}
+    bad = {syslog.TENANT_KEY: B, "message": None, "severity": "x", "facility": {"a": 1},
+           "timestamp": "yesterday", "received_at": None, "source_ip": None,
+           "hostname": ["h"], "app_name": {"n": 1}, "host_id": "nine", "site_id": -1,
+           "noise_score": 1000, "tags": [1, 2], "extracted_fields": {"n": 1, "none": None},
+           "geo_country": 5}
+    rows = syslog._clean_rows([good, bad])
+    g, b = rows
+    assert (g["severity"], g["facility"], g["host_id"], g["site_id"], g["noise_score"]) == \
+        (3, 4, 5, 2, 10)
+    assert (g["timestamp"], g["tags"], g["extracted_fields"]) == (when, "auth,ssh", {"user": "bob"})
+    assert (b["severity"], b["facility"], b["host_id"], b["site_id"], b["noise_score"]) == \
+        (6, None, None, 0, 50)
+    assert (b["message"], b["source_ip"], b["hostname"], b["app_name"], b["geo_country"]) == \
+        ("", "", "", "", "5")
+    assert isinstance(b["timestamp"], datetime) and isinstance(b["received_at"], datetime)
+    assert (b["tags"], b["extracted_fields"]) == ("1,2", {"n": "1"})
