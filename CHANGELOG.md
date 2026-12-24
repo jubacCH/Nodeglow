@@ -329,6 +329,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   customer's router).
 
 ### Fixed
+- System status → Operations showed "Notification channels: None configured"
+  when the generic webhook was the only channel, although alerts were
+  delivered through it. The webhook is now listed like the other channels.
 - The documented database restore (INSTALL.md "Restore onto a fresh host",
   OPERATIONS.md "Restoring") now uses `pg_restore --no-privileges`. On a fresh
   host the app user `nodeglow_app` does not exist before the first start, so
