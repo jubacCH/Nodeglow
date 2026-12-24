@@ -1,113 +1,74 @@
 # Licensing
 
-Nodeglow is developed as **Open Core**: a free and open source core plus a
-separately licensed set of commercial features.
+Nodeglow is free and open source software. The whole repository — backend,
+frontend, Rust agent, update sidecar, Python agents, ClickHouse
+configuration, scripts and documentation — is licensed under the
+**GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`).
 
 | Part of the repository | License | File |
 |---|---|---|
-| Everything **outside** the `ee/` directory (backend, frontend, Rust agent, sidecar, Python agents, ClickHouse config, docs) | GNU Affero General Public License v3.0 only (`AGPL-3.0-only`) | [`LICENSE`](LICENSE) |
-| Everything **inside** the `ee/` directory | Nodeglow Enterprise License (proprietary, source-available) — **draft** | [`ee/LICENSE`](ee/LICENSE) |
+| Everything in this repository, unless a file says otherwise | `AGPL-3.0-only` | [`LICENSE`](LICENSE) |
 | Third-party components | Their respective licenses | [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) |
 
-If a file does not say otherwise, its license is determined by its location:
-inside `ee/` → Nodeglow Enterprise License, anywhere else → AGPL-3.0-only.
+There is one edition and nothing to buy. High availability, the AI
+features, single sign-on and multi-tenancy are licensed exactly like the rest
+of Nodeglow.
 
-## The core (AGPL-3.0-only)
+## No license keys
 
-You may use, study, modify and redistribute the core under the terms of the
-AGPL-3.0. In particular, AGPL §13 applies: if you run a **modified** version of
-Nodeglow and let users interact with it over a network, you must offer those
-users the Corresponding Source of your modified version.
-
-The core is complete on its own — it builds and runs without the `ee/`
-directory. Removing `ee/` removes the commercial features and nothing else.
-
-## Commercial features (`ee/`)
-
-Features intended for businesses and service providers live in `ee/`.
-
-**In `ee/` today:**
-
-- **High availability** — scheduler leader election across several backend
-  processes/replicas (Redis lease; only the holder runs scheduled jobs).
-  The core runs single-instance. The Redis-backed **rate limiter stays in
-  the core**: it is a security control every installation needs.
-- **AI features** — Glow (the AI assistant chat), AI postmortem drafts for
-  resolved incidents (automatic and on demand), and the AI daily summary
-  (scheduled and test send). The AI *plumbing* stays in the core: the
-  provider abstraction (`services/ai_client.py`), the opt-in and provider
-  settings (`services/ai_config.py`, Settings → AI), redaction
-  (`services/ai_redaction.py`) and token-usage accounting.
-
-**Planned for `ee/`:**
-
-- multi-tenancy and the MSP portal (design and first phases in progress, see
-  [`docs/specs/2026-10-10-multi-tenancy-design.md`](docs/specs/2026-10-10-multi-tenancy-design.md))
-- SSO via SAML / OIDC, and SCIM provisioning
-- custom roles (RBAC beyond admin / editor / read-only)
-- on-call schedules and escalation
-- SLA reports per customer (PDF) and long-term rollups
-- audit log export / SIEM integration and long audit retention
-
-**What stays AGPL even though it serves `ee/`:** the frontend. All UI code,
-including the screens for enterprise features, lives in `frontend/` under the
-AGPL; it asks `GET /api/v2/features` which features are installed and shows
-only those. The commercial part is the backend logic in `ee/`. See
-[`ee/README.md`](ee/README.md) for the structure and the reasons.
-
-The license text in [`ee/LICENSE`](ee/LICENSE) still describes the former
-subscription terms; it is being replaced by AGPL-3.0-only. No key or
-subscription is needed to run any of it.
-
-**No license keys.** Since 2.1 the code contains no license check and no
-key: every feature in `ee/` is usable without one and stays off until it is
-configured. A key stored by 2.0 is ignored
+Up to and including 2.0.0 these features needed a license key. Since 2.1 the
+code contains no license check and no key: every feature is usable without
+one and stays off until it is configured. A key stored by 2.0 is ignored
 ([`docs/OPERATIONS.md`](docs/OPERATIONS.md#former-license-keys)).
 
-**Running without `ee/`:** delete the directory or build without it. The result is the community edition: every core
-feature works, the enterprise endpoints do not exist, and the UI hides them
-(with a one-line note where a user would look for them).
+## What the AGPL means for you
+
+You may use, study, modify and redistribute Nodeglow under the terms of the
+AGPL-3.0, for any purpose, including commercial use.
+
+AGPL §13 applies: if you run a **modified** version of Nodeglow and let users
+interact with it over a network, you must offer those users the Corresponding
+Source of your modified version. Running an unmodified release, for yourself
+or as a service for customers, needs nothing beyond keeping the license
+notices intact. Handing copies to others (for example a prepared image or
+appliance) is conveying under AGPL §6: you must offer the Corresponding Source
+with them.
 
 ## Published images
 
 Releases publish one backend image, `nodeglow-backend`, plus the frontend
 and updater images (see [docs/INSTALL.md](docs/INSTALL.md#images)). The
 2.0.0 name `nodeglow-backend-community` is an alias of the same backend image
-through 2.x. Each image states its license in the
+through 2.x. Each image states its license, `AGPL-3.0-only`, in the
 `org.opencontainers.image.licenses` label.
-
-## Obtaining a commercial license
-
-A commercial license covers production use of `ee/`, and can also be
-offered for use of the core without the AGPL obligations (dual licensing).
-
-Contact: the repository owner, [@jubacCH on GitHub](https://github.com/jubacCH).
-
-<!-- TODO(owner): add a dedicated licensing email address, e.g. licensing@<domain>. -->
-A dedicated licensing e-mail address will be published here; until then,
-please get in touch through GitHub.
 
 ## Contributions
 
-External contributions are accepted under the
-[Contributor License Agreement](CLA.md), which lets the project offer the code
-under both the AGPL and commercial terms. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Contributions are accepted under the same license as the project
+(AGPL-3.0-only, "inbound = outbound"). There is no contributor license
+agreement. Instead, every commit carries a `Signed-off-by:` line, which
+certifies the [Developer Certificate of Origin](https://developercertificate.org/):
+that you wrote the change or otherwise have the right to submit it under the
+project's license. CI checks the sign-off on every pull request. See
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Earlier versions
 
-This licensing structure applies from the commit that introduced this file
-onwards.
-
-- Versions of Nodeglow published **before** this change did not ship a license
-  file. Except as noted below, those versions were not licensed to the public
-  and remain "all rights reserved".
+- Versions of Nodeglow published **before** the first license file did not
+  ship one. Except as noted below, those versions were not licensed to the
+  public and remain "all rights reserved".
 - The Rust agent crate (`agent/`) declared `license = "MIT"` in its
-  `Cargo.toml` before this change. Earlier agent versions published under MIT
-  remain available under MIT. From this change onwards, the agent is licensed
-  under AGPL-3.0-only.
+  `Cargo.toml` before the first license file. Agent versions published under
+  MIT remain available under MIT; later versions are AGPL-3.0-only.
+- Up to and including 2.0.0, Nodeglow was Open Core: the `ee/` directory
+  (high availability, AI features, multi-tenancy, single sign-on) was under a
+  draft, source-available "Nodeglow Enterprise License" and its features
+  needed a license key. That code was written by the copyright holder, who
+  relicensed it under AGPL-3.0-only for the releases after 2.0.0. The
+  Enterprise License no longer applies to any part of the repository.
 
 ## Trademarks
 
-The licenses above cover copyright only. They do not grant any right to use
-the name "Nodeglow" or its logos beyond what is needed to describe the origin
-of the software.
+The license covers copyright only. It does not grant any right to use the
+name "Nodeglow" or its logos beyond what is needed to describe the origin of
+the software.

@@ -1,0 +1,51 @@
+name: DCO
+
+# Every commit of a pull request carries a Developer Certificate of Origin
+# sign-off (git commit -s). See CONTRIBUTING.md. No app, no secrets: the
+# check reads the commits of the pull request with the read-only token.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    name: DCO sign-off
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Check Signed-off-by on every commit
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        # Run the checker as it is on the base commit, so a pull request
+        # cannot change the script that judges it. The head's copy is used
+        # only while the base has none (the PR that adds the check). This
+        # workflow file itself comes from the pull request, so changes to it
+        # need a careful look in review. A base or head missing from the
+        # checkout is an error, never a reason to use the head's copy.
+        # The bot exemption keys on the author e-mail, which anyone can set,
+        # so a commit that claims a bot author needs a look in review too.
+        # scripts/test-check-dco.sh runs this block; keep the markers.
+        run: |
+          # begin dco-run
+          for rev in "$BASE" "$HEAD"; do
+            if ! git cat-file -e "$rev^{commit}" 2>/dev/null; then
+              echo "error: commit $rev is not in the checkout." >&2
+              exit 1
+            fi
+          done
+          if git cat-file -e "$BASE:scripts/check-dco.sh" 2>/dev/null; then
+            echo "Using scripts/check-dco.sh from the base commit."
+            git show "$BASE:scripts/check-dco.sh" | sh -s "$BASE" "$HEAD"
+          else
+            echo "Base has no scripts/check-dco.sh; using the head's copy."
+            sh scripts/check-dco.sh "$BASE" "$HEAD"
+          fi
+          # end dco-run
