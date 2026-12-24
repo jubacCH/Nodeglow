@@ -13,6 +13,7 @@ hardening, backups, the encryption key, diagnosis — is in
 - [Editions and images](#editions-and-images)
 - [Requirements](#requirements)
 - [Install (online)](#install-online)
+- [First steps](#first-steps)
 - [Install (offline / air-gapped)](#install-offline--air-gapped)
 - [Upgrading](#upgrading)
 - [Backup and restore](#backup-and-restore)
@@ -125,6 +126,89 @@ Then:
 Prefer to see the files first? Download and unpack the deploy archive and run
 the `install.sh` inside it; it uses the files next to it instead of
 downloading them.
+
+---
+
+## First steps
+
+After the wizard, Nodeglow monitors nothing and sends nothing. These steps
+take you to the first monitored host and an alert that actually arrives.
+
+### 1. Add a host
+
+On the **Overview** of a new installation, choose **Add host** under
+"1. Add a host" (or **Infrastructure → Hosts → Add host**). Enter a name and
+the hostname or IP address, without `http://`, and pick the check:
+
+| Check type | Use it for |
+|---|---|
+| Ping (ICMP) | Servers and network devices that answer ping (the default) |
+| HTTP / HTTPS | Websites and web UIs; the port is optional, the HTTP check options are below the form |
+| TCP port | A service that does not answer ping, e.g. a database; the port is required |
+| DNS | A DNS server |
+
+Nodeglow starts checking right after you save, once a minute by default
+(Settings → Monitoring). Within a minute or two the host shows as Up.
+
+> **Not in 2.0.0.** In 2.0.0, "Add Host →" on the Overview opens the host
+> list; choose **Add host** there once more to open the form.
+
+The other two ways in, an integration or an agent, are on the same Overview
+card. An agent creates its host itself ([Install an agent](../README.md#install-an-agent)).
+
+### 2. Set up a notification channel and switch notifications on
+
+Channels are under **Administration → Settings → Notifications**, not under
+"Incidents & Alerting".
+
+1. Fill in one channel (Telegram, Discord, e-mail, Teams, Slack, ntfy, a
+   webhook, or an on-call service: PagerDuty, Opsgenie, Jira Service
+   Management, which are not in 2.0.0). Most cards have short setup steps.
+   Teams, Slack, ntfy and the on-call channels also have their own switch on
+   the card: turn it on.
+2. Turn on **Send notifications** at the top of the page, under "Delivery".
+   It is **off on a new installation**. While it is off, no alert goes out
+   on any channel.
+3. Save.
+4. Choose **Send test** on the channel and check that the message arrives.
+   The result is also listed in the notification history at the bottom of
+   the page.
+
+**Send test does not check the switch.** It goes to the channel even while
+"Send notifications" is off, so a successful test alone does not mean that
+alerts are delivered. Check the switch.
+
+### 3. What happens when a host goes down
+
+With the default settings (Settings → Notifications → Delivery):
+
+- A host counts as offline after 3 failed checks in a row ("Min.
+  consecutive ping failures"), so about 2 to 3 minutes at the default check
+  interval of 60 s.
+- It then has to stay offline for about the **grace period** (5 minutes);
+  brief outages within it do not alert. After that a `host_down` incident
+  opens and notifies you.
+- In practice the first alert arrives about **7 minutes** after the host
+  stops answering. The correlation that opens incidents runs every 60 s.
+- When the host answers again, the incident resolves within a minute or two
+  and you get a "Resolved" notification.
+
+To try it, add a host you can switch off (or a TCP check on a port you can
+close), stop it, and wait for the alert. Shorten the grace period for the
+test if you like (with 0 the alert comes after about 4 to 5 minutes), and
+set it back afterwards.
+
+> **Not in 2.0.0.** 2.0.0 opens no incident for a single host that is down;
+> it sends a "Host offline: …" notification once the grace period has
+> passed since the first failed check (so about 5 to 6 minutes with the
+> defaults), and a "Host back online: …" one when it returns. See
+> [Host down, and when you hear about it](OPERATIONS.md#host-down-and-when-you-hear-about-it).
+
+Nodeglow also tells you about its own problems, such as a channel that keeps
+failing ([Nodeglow tells you first](OPERATIONS.md#nodeglow-tells-you-first)).
+For the case that Nodeglow itself stops, set up an external monitor
+([Who tells you when Nodeglow itself is down](OPERATIONS.md#who-tells-you-when-nodeglow-itself-is-down);
+not in 2.0.0).
 
 ---
 
