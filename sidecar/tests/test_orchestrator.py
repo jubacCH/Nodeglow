@@ -16,6 +16,7 @@ from orchestrator import (  # noqa: E402
     Ctx,
     DumpResult,
     DEFAULT_STEPS,
+    MAX_RUN_ERROR_CHARS,
     STEP_NAMES,
     StepError,
     idle_state,
@@ -117,7 +118,17 @@ def test_error_message_is_truncated(tmp_path):
         raise StepError("x" * 2000)
 
     state = run_update(make_ctx(tmp_path), steps=[("alpha", boom)])
-    assert len(state.error) <= 500 + len("alpha: ")
+    assert len(state.error) <= MAX_RUN_ERROR_CHARS + len("alpha: ")
+
+
+def test_a_truncated_error_keeps_what_failed_and_what_to_do(tmp_path):
+    def boom(ctx):
+        raise StepError("Server X did not start — log: " + "y" * 2000 + " Fix it and retry.")
+
+    state = run_update(make_ctx(tmp_path), steps=[("alpha", boom)])
+    assert len(state.error) <= MAX_RUN_ERROR_CHARS + len("alpha: ")
+    assert state.error.startswith("alpha: Server X did not start")
+    assert state.error.endswith("Fix it and retry.")
 
 
 def test_state_file_is_written_on_every_transition(tmp_path):

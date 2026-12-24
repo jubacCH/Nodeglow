@@ -337,6 +337,52 @@ def start_run(runner=None):
         return 202, {"ok": True, "run_id": run_id}
 
 
+CATCH_UP_RETRY_SECONDS = 60
+CATCH_UP_ATTEMPTS = 360  # six hours: longer than any backup or update run
+
+
+def clickhouse_catch_up(behind=None, runner=None, sleep=time.sleep,
+                        attempts=CATCH_UP_ATTEMPTS):
+    """Image mode, once at start: walk ClickHouse up if it lags the compose file.
+
+    The previous updater ran the update that installed this one; if it had no
+    ``clickhouse`` step (2.0.0), ClickHouse still runs the old version while
+    the compose file names the new one. The walk then runs as an update run of
+    its own, so its progress and any failure show on the update page.
+
+    If a scheduled backup or another run holds the stack (409), the check and
+    the start are repeated every minute until ClickHouse no longer lags (an
+    update run moves or pins it itself) or the catch-up could start. Returns
+    the last ``start_run`` result, or None when nothing is to do.
+    """
+    if update_mode() != "image":
+        return None
+    behind = behind or image_update.clickhouse_behind
+    runner = runner or (lambda ctx: run_update(ctx, steps=image_update.CATCH_UP_STEPS))
+    result = None
+    for attempt in range(attempts):
+        if attempt:
+            sleep(CATCH_UP_RETRY_SECONDS)
+        try:
+            if not behind(build_ctx("clickhouse-check")):
+                return None
+        except Exception as exc:  # noqa: BLE001 — a failed check must not stop the server
+            _log(f"ClickHouse version check failed: {exc}")
+            return None
+        if attempt == 0:
+            _log("ClickHouse runs an older version than the compose file names; moving it up")
+        result = start_run(runner=runner)
+        code, payload = result
+        if code == 202:
+            return result
+        _log(f"ClickHouse catch-up not started yet, retrying in "
+             f"{CATCH_UP_RETRY_SECONDS} s: {payload.get('error')}")
+    _log("ERROR: ClickHouse catch-up gave up; ClickHouse still runs an older version "
+         "than the compose file names. Run an update or "
+         "`docker compose up -d --no-deps --force-recreate updater`.")
+    return result
+
+
 def scheduled_backup_once(backup=run_scheduled_backup) -> dict | None:
     """Take one scheduled dump unless an update run is active.
 
@@ -515,6 +561,7 @@ if __name__ == "__main__":
     # at start, not only when an update is attempted.
     _alias_project_dir(_resolve_host_project_dir())
     start_backup_scheduler()
+    threading.Thread(target=clickhouse_catch_up, name="clickhouse-catch-up", daemon=True).start()
     server = HTTPServer(("0.0.0.0", port), UpdateHandler)
     print(f"[update-sidecar] listening on :{port} (update mode: {update_mode()})")
     server.serve_forever()

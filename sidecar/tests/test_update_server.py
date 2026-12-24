@@ -381,3 +381,111 @@ def test_version_and_check_in_image_mode(monkeypatch, tmp_path):
     assert check["mode"] == "image"
     assert check["update_available"] is False
     assert check["current_version"] == "1.2.3"
+
+
+# ── ClickHouse catch-up at start ─────────────────────────────────────────────
+
+def test_clickhouse_catch_up_starts_a_run_when_clickhouse_lags(monkeypatch, tmp_path):
+    server = load_server(monkeypatch, tmp_path)
+    monkeypatch.setenv("NODEGLOW_UPDATE_MODE", "image")
+    ran = threading.Event()
+
+    def runner(ctx):
+        ran.set()
+        return None
+
+    code, payload = server.clickhouse_catch_up(behind=lambda ctx: True, runner=runner)
+
+    assert code == 202 and payload["ok"]
+    assert ran.wait(timeout=5)
+
+
+def test_clickhouse_catch_up_does_nothing_when_up_to_date_or_git_mode(monkeypatch, tmp_path):
+    server = load_server(monkeypatch, tmp_path)
+
+    def runner(ctx):
+        raise AssertionError("no run expected")
+
+    monkeypatch.setenv("NODEGLOW_UPDATE_MODE", "git")
+    assert server.clickhouse_catch_up(behind=lambda ctx: True, runner=runner) is None
+    monkeypatch.setenv("NODEGLOW_UPDATE_MODE", "image")
+    assert server.clickhouse_catch_up(behind=lambda ctx: False, runner=runner) is None
+
+    def broken(ctx):
+        raise RuntimeError("docker socket missing")
+
+    assert server.clickhouse_catch_up(behind=broken, runner=runner) is None
+    # nothing overwrote the state of the last update
+    assert server.current_status()["status"] == "idle"
+
+
+def test_clickhouse_catch_up_uses_the_catch_up_steps(monkeypatch, tmp_path):
+    server = load_server(monkeypatch, tmp_path)
+    monkeypatch.setenv("NODEGLOW_UPDATE_MODE", "image")
+    seen = {}
+    monkeypatch.setattr(server, "run_update",
+                        lambda ctx, steps=None: seen.update(steps=steps))
+    code, _ = server.clickhouse_catch_up(behind=lambda ctx: True)
+    assert code == 202
+    for _ in range(50):
+        if "steps" in seen:
+            break
+        time.sleep(0.05)
+    assert [name for name, _ in seen["steps"]] == ["clickhouse"]
+
+
+def test_clickhouse_catch_up_retries_after_a_scheduled_backup(monkeypatch, tmp_path):
+    server = load_server(monkeypatch, tmp_path)
+    monkeypatch.setenv("NODEGLOW_UPDATE_MODE", "image")
+    server._backup_status["running"] = True
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 2:
+            server._backup_status["running"] = False
+
+    ran = threading.Event()
+
+    def runner(ctx):
+        ran.set()
+        return None
+
+    code, payload = server.clickhouse_catch_up(behind=lambda ctx: True, runner=runner,
+                                               sleep=sleep)
+
+    assert code == 202 and payload["ok"]
+    assert waits == [server.CATCH_UP_RETRY_SECONDS] * 2
+    assert ran.wait(timeout=5)
+
+
+def test_clickhouse_catch_up_stops_retrying_once_clickhouse_no_longer_lags(monkeypatch, tmp_path):
+    server = load_server(monkeypatch, tmp_path)
+    monkeypatch.setenv("NODEGLOW_UPDATE_MODE", "image")
+    server._backup_status["running"] = True
+    checks = []
+
+    def behind(ctx):
+        # an update run moved ClickHouse up while the catch-up waited
+        checks.append(1)
+        return len(checks) < 3
+
+    def runner(ctx):
+        raise AssertionError("no run expected")
+
+    assert server.clickhouse_catch_up(behind=behind, runner=runner,
+                                      sleep=lambda s: None) is None
+    assert len(checks) == 3
+
+
+def test_clickhouse_catch_up_gives_up_after_its_attempts(monkeypatch, tmp_path):
+    server = load_server(monkeypatch, tmp_path)
+    monkeypatch.setenv("NODEGLOW_UPDATE_MODE", "image")
+    server._backup_status["running"] = True
+    waits = []
+
+    code, _ = server.clickhouse_catch_up(behind=lambda ctx: True, runner=lambda ctx: None,
+                                         sleep=waits.append, attempts=4)
+
+    assert code == 409
+    assert len(waits) == 3

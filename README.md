@@ -239,7 +239,7 @@ made in CI, see [docs/OPERATIONS.md](docs/OPERATIONS.md#agent-updates)) and can 
 agents / probes ──────────────┘                         │  API, scheduler, syslog receiver,
 syslog senders ──► 514/udp, 1514/tcp ───────────────────┤  collectors, correlation, alerting
                                                         ├──► PostgreSQL 16  (config, hosts, incidents, patterns)
-                                                        ├──► ClickHouse 24.8 (pings, metrics, syslog — TTL)
+                                                        ├──► ClickHouse 26.8 (pings, metrics, syslog — TTL)
                                                         └──► updater sidecar (updates, scheduled dumps)
 ```
 

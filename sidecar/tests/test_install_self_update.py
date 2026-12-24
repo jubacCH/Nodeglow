@@ -92,6 +92,15 @@ def _shells():
     return found
 
 
+def test_2_0_0_offset_is_the_lone_brace_closing_is_deploy_dir():
+    # The comment above is_deploy_dir in install.sh promises this byte. An
+    # edit above it moves the brace; re-size the padding comment there.
+    data = open(INSTALL_SH, "rb").read()
+    off = V2_0_0_INSTALL_SH_SIZE
+    assert data[off - 1:off + 2] == b"\n}\n", data[off - 40:off + 40]
+    assert data[:off].rsplit(b"\n", 4)[-4] == b"is_deploy_dir() {"
+
+
 @pytest.mark.parametrize("shell", _shells())
 def test_upgrade_from_2_0_0_runs_nothing_from_the_new_copy(tmp_path, shell):
     target = tmp_path / "install.sh"

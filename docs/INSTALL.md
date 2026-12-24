@@ -313,8 +313,39 @@ runs, observable step by step:
 | `stage` | Copies the release's compose file and ClickHouse config out of the new (verified) updater image | Old containers keep serving |
 | `install` | Puts them in place and sets `NODEGLOW_VERSION` in `.env`; previous files kept as `*.bak-<run>` | Files restored |
 | `migrate` | Applies migrations with the new backend image | Files restored, old containers keep serving |
+| `clickhouse` | If the release moves ClickHouse to a newer version: pulls the images, then starts every LTS release in between once on the data (24.8 → 25.3 → 25.8 → 26.3 → 26.8) and ClickHouse on the new version. Refuses a release whose ClickHouse is older than the data | Files restored; ClickHouse stays on the newest version started on the data (even if that one failed), and the restored compose file pins it |
 | `restart` | Recreates backend and frontend | Shown as failed; the backup is listed |
-| `handoff` | A short-lived helper recreates the updater itself on the new version | Reported; run `docker compose up -d updater` |
+| `handoff` | A short-lived helper recreates the updater itself on the new version | Reported; run `docker compose up -d --no-deps --force-recreate updater` |
+
+An updater older than the `clickhouse` step (2.0.0) installs a compose file
+with a newer ClickHouse but leaves the running one alone. The new updater
+checks this once when it starts and, if ClickHouse runs an older version than
+the compose file names, runs the `clickhouse` step as an update run of its own
+(shown on the update page). If a scheduled backup or another run holds the
+stack at that moment, it checks again every minute, for up to six hours. If it
+cannot finish, the compose file is pinned to
+the version the data is on, so `docker compose up -d` cannot start the new
+version on it; the error says how to retry.
+
+Until that run has finished, the compose file names the new ClickHouse while
+the data is still on the old one. Do not run `docker compose up -d` (or `up`
+for `nodeglow` or `frontend` without `--no-deps`) in that time: it would start
+the new version straight on the data. If 2.0.0's update page says that the
+updater was not recreated, run
+`docker compose up -d --no-deps --force-recreate updater` in the installation
+directory; the updater depends on no other service, so this starts only the
+new updater, which then runs the catch-up.
+
+Once a ClickHouse version has been started on the data, the updater and
+`install.sh` never start an older one on it again: a server may change the
+data before it answers. If a step or the new version fails, ClickHouse is
+left running (or restarting) on the newest version started, the compose file
+pins it, and the error says to check `docker compose logs clickhouse`, fix
+the cause and try again. If the ClickHouse container was recreated in the
+meantime (for example by a `docker compose up -d` running in parallel), the
+compose file names the new version, nothing else is started and the error
+says so. The updater waits up to 15 minutes for each server to answer. The servers started for the steps in
+between have no network; they are only reached with `docker exec`.
 
 `NODEGLOW_VERIFY_SIGNATURES=0` disables the signature check (for images you
 re-built yourself); without it a missing or invalid signature always stops the
@@ -336,14 +367,82 @@ and ClickHouse config (old copies kept as `*.bak-<time>`), loads or pulls the
 images and recreates the containers. The backend applies migrations on start
 and refuses to start if they fail.
 
+If the release runs a newer ClickHouse, `install.sh` moves the data one LTS
+release at a time, as the `clickhouse` step of the updater does: ClickHouse
+does not support a jump over several releases and cannot go back to an older
+one. From 24.8 to 26.8 that is three short extra starts (25.3, 25.8, 26.3);
+syslog messages arriving while ClickHouse is stopped are lost. Offline bundles
+carry these images. A release whose ClickHouse is older than the data is
+refused before anything changes. `install.sh` then starts ClickHouse alone and
+waits until it answers on the new version before it starts the rest; if it
+never answers, it stops there with a message and starts nothing else. With
+`--no-start` the move happens too, and ClickHouse is left running on the new
+version; nothing else is started.
+
+While the data is moved, `.clickhouse-data-version` in the installation
+directory records the newest version started on it, written before that
+version starts. If the move is interrupted (lost SSH session, host restart)
+or fails, run `install.sh` again: it removes step containers left behind,
+starts the recorded version once more, since nothing confirms that it
+finished, and goes on from there, never with an older one. The updater reads and writes the same file.
+If `install.sh` itself is interrupted during the move (Ctrl-C, the SSH session
+drops), it removes the step container and pins `docker-compose.yml` to the
+newest version started before it exits, so a plain `docker compose up -d`
+starts that version, not the new one.
+The file is removed when ClickHouse runs on the new version.
+If ClickHouse cannot be stopped for the move, both tools start it again on
+the version it ran, or say that it may be stopped and how to start it.
+
+Without a ClickHouse container (after `docker compose down`, which keeps the
+data volume) nothing tells which version last opened the data. If the
+release names another ClickHouse version than the compose file in place (or
+than `.clickhouse-data-version`) and the data is still there, `install.sh`
+and the updater refuse before anything changes and ask you to start
+ClickHouse on the old version first:
+`docker compose up -d --no-deps clickhouse`, then run the upgrade again. A
+fresh, empty volume starts on the new version directly.
+
+**There is no way back to an older ClickHouse.** After an upgrade that moved
+ClickHouse (for example from 2.0.0's 24.8 to 26.8), the older version cannot
+open the data any more: it exits on start and the stack stays down. Do not
+restore an old `docker-compose.yml.bak-<time>` as it is, and do not run an
+older `install.sh` (for example 2.0.0's) on the installation. To go back to
+an older Nodeglow, keep the ClickHouse image the data is on, see
+[Upgrade policy](OPERATIONS.md#upgrade-policy).
+
 **If `install.sh` in the installation directory is still the one from
-2.0.0:** that copy overwrites itself while it runs. Updates through the UI do
-not replace `install.sh`, so this also applies after any number of UI updates
-since 2.0.0. The first upgrade with that copy prints one syntax error after it
-has finished and exits with status 2. The error is harmless: check with
-`docker compose ps` that the containers are up and `cat VERSION` that the new
-version is in place. That upgrade puts the current `install.sh` in place,
-which replaces itself by rename, so later upgrades with it exit with status 0.
+2.0.0** (updates through the UI do not replace it, so this also applies after
+any number of UI updates since 2.0.0), do not run it for an upgrade to a
+release with ClickHouse 26.8. That copy knows nothing of the move: it puts the
+new compose file in place and runs `docker compose up -d`. Fetch the current
+`install.sh` first and run it from outside the installation directory; it
+finds the installation in `/opt/nodeglow` (or give `--dir`):
+
+```sh
+curl -fsSLo /tmp/install.sh https://github.com/jubacCH/Nodeglow/releases/latest/download/install.sh
+sudo sh /tmp/install.sh
+```
+
+If 2.0.0's copy (or a plain `docker compose up -d`) has started ClickHouse
+26.8 on data that no 26.3 or newer has opened, the compose file refuses it:
+a check in front of the ClickHouse entrypoint looks for
+`access/masking_policies.list` in the data directory, which 26.3 and newer
+create and 24.8 to 25.8 do not. ClickHouse then does not open the data, the
+stack stays down, and `docker compose logs clickhouse` shows, once a minute:
+
+```
+nodeglow: not starting. ClickHouse 26.8 cannot open this data directly: it was last opened by a version older than 26.3. ...
+```
+
+Nothing is lost. Run the current `install.sh` as above, or recreate the
+updater (`docker compose up -d --no-deps --force-recreate updater`), whose
+start-up check does the same: both see that ClickHouse 26.8 has not opened
+the data, take it for 2.0.0's 24.8 and move it 25.3 → 25.8 → 26.3 → 26.8. If
+you set ClickHouse to a 25.x version by hand without either tool, set the
+image back to that version first, since the data cannot tell 24.8 and 25.x
+apart. 2.0.0's copy also overwrites itself while it runs and ends with one
+syntax error and exit status 2; the current `install.sh` replaces itself by
+rename.
 
 ### Customising the compose file
 

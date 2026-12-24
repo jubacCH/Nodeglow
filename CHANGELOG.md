@@ -342,9 +342,75 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - `docker-compose.yml` (installations run from a checkout) uses ClickHouse
   26.8 LTS; 24.8 is end of life. **An installation that still runs 24.8
   must not jump in one step**: set the image to 25.3, start, then 25.8,
-  26.3 and 26.8, one start each, and only then pull this change. Each step
+  26.3 and 26.8, one start each, and only then pull this change
+  (docs/OPERATIONS.md, "ClickHouse 26.8 on a git checkout"). Each step
   takes a few seconds; syslog messages arriving during a restart are lost.
-  `docker-compose.release.yml` and the CI stay on 24.8 for now.
+- Release installations run ClickHouse 26.8 LTS as well
+  (`docker-compose.release.yml`), and the CI tests against 26.8. Both compose
+  files refuse to start ClickHouse 26.8 on data that no 26.3 or newer has
+  opened, whatever started it (2.0.0's `install.sh`, which only copies the
+  new compose file and runs `docker compose up -d`, or a plain `docker
+  compose up -d`): ClickHouse then logs `nodeglow: not starting` with the next
+  step once a minute and leaves the data alone. The current `install.sh` and
+  the updater's start-up check recognise this state and move the data from
+  24.8. Upgrade with the current `install.sh`, not with the copy 2.0.0 put in
+  the installation directory (docs/INSTALL.md, "Upgrading"). The
+  updater moves an installation on 24.8 there by itself: a new step
+  `clickhouse` pulls the images first, then starts 25.3, 25.8 and 26.3 once
+  each on the data before 26.8 runs. `install.sh` does the same, and offline
+  bundles carry the images it needs. A release whose ClickHouse is older than
+  the data (for example a checkout on 26.8 moved to an older release) is
+  refused before anything changes. Once a version has been started on the
+  data, nothing older starts on it again: if a step or the new version fails,
+  the previous release files come back, but ClickHouse stays on the newest
+  version started, pinned in the restored compose file, and the error says
+  what to check. That version is recorded in `.clickhouse-data-version` in the
+  installation directory before it starts, so a move that is interrupted or
+  fails (updater restarted, host rebooted, SSH session lost) starts it once
+  more on the next attempt, removes step containers left behind, and goes on
+  from there. An `install.sh` that is interrupted during the move (Ctrl-C,
+  SSH session lost) removes its step container and pins the compose file to
+  that version before it exits.
+  An update from 2.0.0 runs 2.0.0's updater, which has no such step: it
+  installs the 26.8 compose file but leaves ClickHouse on 24.8. The new
+  updater notices this when it starts and moves ClickHouse up as an update
+  run of its own, visible on the update page. If that run cannot finish, it
+  pins the compose file to the version the data is on, so a later
+  `docker compose up -d` cannot make the jump. Until the new updater has
+  started and that run has finished, do not run `docker compose up -d`: the
+  compose file already names 26.8. If 2.0.0's update page says the updater
+  was not recreated, run
+  `docker compose up -d --no-deps --force-recreate updater`. If the ClickHouse container
+  was recreated in the meantime (a parallel `docker compose up -d`), the
+  compose file names the new version and nothing else is started. The
+  updater waits up to 15 minutes for ClickHouse to answer on the new version,
+  as `install.sh` does. After a move, `install.sh` starts ClickHouse alone
+  and waits until it answers on the new version before it starts the rest of
+  the stack (with `--no-start` it stops there). The servers started for the
+  steps in between run without a network. A docker command that hangs
+  until its timeout, or cannot run at all, counts as a failed step like any
+  other, and the real ClickHouse is started again only after the step
+  servers are gone.
+  To retry a failed move, the error says to run
+  `docker compose up -d --no-deps --force-recreate updater`: a plain
+  `up -d updater` leaves the unchanged updater running, and the catch-up
+  never runs again. The single-service `docker compose up -d nodeglow` hints
+  in the docs now use `--no-deps` as well, so that they cannot recreate
+  ClickHouse on a newer version than the data is on. A failed update run
+  keeps the start and the end of its error message when it has to be
+  shortened. Without a ClickHouse container but with its data kept (after
+  `docker compose down`), `install.sh` and the updater no longer start the
+  new version on it: if the version would change, they refuse before
+  anything changes and say to start ClickHouse on the old version first.
+  **There is no way back to 2.0.0's ClickHouse 24.8** once 26.8 has run on
+  the data: 24.8 exits on start and the stack stays down. That includes
+  restoring the `*.bak-<run>` compose file the updater keeps without changing
+  its ClickHouse image, and running 2.0.0's `install.sh` again. To go back to an older Nodeglow, keep the
+  ClickHouse image the data is on, see
+  [Upgrade policy](docs/OPERATIONS.md#upgrade-policy).
+  The catch-up at updater start no longer gives up when a scheduled backup
+  is running at that moment: it checks again every minute, for up to six
+  hours, until it can start or an update run has moved ClickHouse itself.
 - Updates wait until the new version runs and reports healthy (new step
   `health`). A release that does not come up is rolled back: the updater
   restores the previous compose file and `.env` and starts the previous
@@ -472,8 +538,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   2 after a successful upgrade. It now writes the new copy next to it and
   renames it. This takes effect once this `install.sh` is in the installation
   directory. If the copy there is still the one from 2.0.0 (also after updates
-  through the UI, which do not replace it), the first upgrade with it still
-  ends with one harmless syntax error and exit status 2 after it has finished.
+  through the UI, which do not replace it), do not upgrade with it: fetch the
+  current `install.sh` first (docs/INSTALL.md, "Upgrading"). 2.0.0's copy
+  also ends with a syntax error and exit status 2.
   The closing hint names the right place for updates in the UI.
 - The docs no longer end at the setup wizard: a "First steps" section in
   docs/INSTALL.md, linked from the README and the website, covers the first

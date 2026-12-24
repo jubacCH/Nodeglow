@@ -122,6 +122,15 @@ jobs:
             printf 'source:\n%s\nrelease:\n%s\n' "$src" "$rel"
             exit 1
           fi
+          # Source and release installs run the same ClickHouse, and the live
+          # ClickHouse job below tests exactly that version. A checkout moved
+          # to release images must never meet an older ClickHouse.
+          src_ch=$(docker compose -f docker-compose.yml config --images | grep clickhouse-server)
+          rel_ch=$(docker compose -f docker-compose.release.yml config --images | grep clickhouse-server)
+          if [ "$src_ch" != "$rel_ch" ] || ! grep -qF "            $src_ch" .github/workflows/ci.yml; then
+            echo "::error::ClickHouse differs: docker-compose.yml $src_ch, docker-compose.release.yml $rel_ch, or not the one the live ClickHouse job runs"
+            exit 1
+          fi
 
       # install.sh runs on customer hosts with whatever /bin/sh they have.
       - name: shellcheck (scripts)
@@ -188,7 +197,7 @@ jobs:
             -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1 \
             -v "$PWD/clickhouse/config.xml:/etc/clickhouse-server/config.d/nodeglow.xml:ro" \
             -v "$PWD/clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro" \
-            clickhouse/clickhouse-server:24.8
+            clickhouse/clickhouse-server:26.8-alpine
 
       - uses: actions/setup-python@v7
         with:

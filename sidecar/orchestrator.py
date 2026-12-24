@@ -35,7 +35,22 @@ DumpResult = namedtuple("DumpResult", "returncode size stderr")
 
 STEP_NAMES = ["preflight", "backup", "pull", "build", "migrate", "restart", "health"]
 
-MAX_ERROR_CHARS = 500
+MAX_ERROR_CHARS = 500  # a quoted stderr or log tail
+# A run error quotes such a tail between what failed and what to do next.
+MAX_RUN_ERROR_CHARS = 1000
+_CLIP_HEAD = 200
+
+
+def clip_error(text: str, limit: int = MAX_RUN_ERROR_CHARS) -> str:
+    """Shorten a run error to ``limit`` characters, keeping both ends.
+
+    The start says what failed and the end what to do about it; the middle
+    (usually a quoted log or stderr tail) is what can go.
+    """
+    if len(text) <= limit:
+        return text
+    sep = " … "
+    return text[:_CLIP_HEAD].rstrip() + sep + text[-(limit - _CLIP_HEAD - len(sep)):].lstrip()
 
 EXPECTED_REF = "refs/heads/main"
 MIN_FREE_BYTES = 2 * 1024**3
@@ -189,7 +204,7 @@ def run_update(ctx: Ctx, steps=None) -> UpdateState:
         except Exception as exc:  # noqa: BLE001 — any failure ends the run
             step.status = "failed"
             state.status = "failed"
-            state.error = f"{name}: {str(exc)[-MAX_ERROR_CHARS:]}"
+            state.error = f"{name}: {clip_error(str(exc))}"
             state.finished_at = ctx.now()
             ctx.log(f"step {name}: FAILED — {state.error}")
             write_state(ctx, state)
@@ -347,7 +362,7 @@ def step_preflight(ctx: Ctx) -> str:
         raise StepError(
             "The updater's Docker CLI has no buildx plugin, which the image build "
             "needs. Rebuild the updater once by hand: "
-            "`docker compose build updater && docker compose up -d updater`"
+            "`docker compose build updater && docker compose up -d --no-deps updater`"
         )
 
     if not ctx.db_container:

@@ -154,6 +154,29 @@ previous version does not come up either, the message says so, and the
 pre-update dump from the `backup` step is the recovery path
 ([Restoring](#restoring)).
 
+### ClickHouse 26.8 on a git checkout
+
+`docker-compose.yml` names ClickHouse 26.8, which cannot open data that only
+24.8 to 25.8 have opened. The compose file refuses that start, the stack stays
+down, and `docker compose logs clickhouse` shows `nodeglow: not starting.
+ClickHouse 26.8 cannot open this data directly` once a minute. Nothing is
+lost. In git mode neither `install.sh` nor the updater moves the data, so do it
+by hand in the checkout:
+
+1. Set the `image:` of the `clickhouse` service in `docker-compose.yml` to
+   `clickhouse/clickhouse-server:25.3-alpine` and run
+   `docker compose up -d --no-deps clickhouse`. Wait until
+   `docker compose exec clickhouse clickhouse-client -q 'SELECT version()'`
+   answers.
+2. Do the same with `25.8-alpine`, then with `26.3-alpine`.
+3. Put the file back (`git checkout -- docker-compose.yml`, so the updater's
+   clean-tree preflight passes) and run `docker compose up -d`.
+
+Start with the version after the one the checkout ran before: a checkout that
+never changed the image is on 24.8 and starts with 25.3. Never start a version
+older than one the data has seen. Syslog messages arriving during these
+restarts are lost.
+
 ### Common preflight failures
 
 **`Working tree is dirty: ...`** — a file was changed or added inside the
@@ -168,7 +191,7 @@ change.
 **`The updater's Docker CLI has no buildx plugin`** — the updater image predates
 the plugin, and `docker compose build` needs it.
 Rebuild the updater once by hand in the installation directory:
-`docker compose build updater && docker compose up -d updater`.
+`docker compose build updater && docker compose up -d --no-deps updater`.
 
 **`Not enough free disk space`** — under 2 GB free. The build needs room for new
 images; old ones can be reclaimed with `docker image prune`.
@@ -178,7 +201,7 @@ uses Y`** — the updater could not work out the host directory of the stack,
 and recreating the containers would have attached them to a different (empty)
 data directory. Nothing has been changed. Set `HOST_PROJECT_DIR` in `.env` to
 the directory the stack was started from (see below), then
-`docker compose up -d updater` and retry.
+`docker compose up -d --no-deps updater` and retry.
 
 ### Updater: host paths
 
@@ -205,7 +228,7 @@ The updater now:
 A label that points at `/opt/repo` itself is ignored: it means the running
 container was created by an old updater with the broken paths. In that case
 set `HOST_PROJECT_DIR` explicitly, and recreate the backend once by hand from
-the installation directory (`docker compose up -d nodeglow`) so it is attached
+the installation directory (`docker compose up -d --no-deps nodeglow`) so it is attached
 to the real `./data` again.
 
 **Cleaning up:** if a directory `/opt/repo` exists on the *host* and your
@@ -247,6 +270,20 @@ running new code against an old schema is what it exists to prevent.
   the previous commit (`git checkout <old sha>` + rebuild) — or, for a release
   install, the previous `NODEGLOW_VERSION` (the updater keeps the old `.env`
   and compose file as `*.bak-<run>`) — not a downgrade migration.
+- **ClickHouse never goes back.** ClickHouse cannot open data that a newer
+  version has written: an older server exits during start-up and restarts in
+  a loop, and `nodeglow` waits for it, so the whole stack stays down. The
+  `pre-update-*` dump covers PostgreSQL only and does not help. When you go
+  back, keep the ClickHouse image the data is on. For a release install,
+  restore the `*.bak-<run>` `.env` and compose file, then set the `image:` of
+  the `clickhouse` service in the restored compose file to the one
+  `docker compose ps clickhouse` shows before you start it. For a git
+  install, do the same in `docker-compose.yml` after `git checkout <old sha>`.
+  This applies in particular to going back to 2.0.0 (ClickHouse 24.8) after
+  an update to a release with ClickHouse 26.8; 2.0.0 runs on 26.8. Do not run
+  2.0.0's `install.sh` again for that: it puts the 24.8 compose file in place
+  and starts it. Never remove the ClickHouse volume to get it running: that
+  loses all of its data.
 - **Update regularly rather than in big jumps.** Every migration runs on every
   deploy path, so skipping releases works, but a small step is easier to
   diagnose if something fails.
@@ -474,7 +511,7 @@ Move a file-based key into `.env` (the value must be identical):
 ```bash
 cat ./data/.secret_key            # copy this value
 # add SECRET_KEY=<value> to .env, then:
-docker compose up -d nodeglow     # the warning banner must be gone
+docker compose up -d --no-deps nodeglow     # the warning banner must be gone
 rm ./data/.secret_key
 ```
 
@@ -630,7 +667,7 @@ Do it in two steps, so a problem is easy to place. Take a backup first
    NODEGLOW_RLS=off
    ```
 
-   then `docker compose up -d nodeglow`. The start (migrate.py, as
+   then `docker compose up -d --no-deps nodeglow`. The start (migrate.py, as
    `POSTGRES_USER`) lets `nodeglow_app` log in with that password; the app
    now connects as it. Check that the UI works as before and that the log
    shows `app login nodeglow_app` and no `nodeglow.rls` warning:
@@ -640,7 +677,7 @@ Do it in two steps, so a problem is easy to place. Take a backup first
    ```
 
 2. **RLS on**, after a few days without surprises: set `NODEGLOW_RLS=on`,
-   `docker compose up -d nodeglow`. The log says
+   `docker compose up -d --no-deps nodeglow`. The log says
    `row-level security enabled and forced on N tenant tables` (migrate) and
    `row-level security active on N tenant tables (app role nodeglow_app)`
    (backend). In the database:
@@ -650,12 +687,12 @@ Do it in two steps, so a problem is easy to place. Take a backup first
    ```
 
 **Back out** at any point: set `NODEGLOW_RLS=off` in `.env` and run
-`docker compose up -d nodeglow` (RLS is switched off again, the policies stay
+`docker compose up -d --no-deps nodeglow` (RLS is switched off again, the policies stay
 and do nothing); to return to one user remove `POSTGRES_APP_USER` /
 `POSTGRES_APP_PASSWORD` as well. A plain `docker compose restart` keeps the
 container's old environment and changes nothing.
 
-Apply changes to these variables with `docker compose up -d nodeglow`. An
+Apply changes to these variables with `docker compose up -d --no-deps nodeglow`. An
 update started from the UI does not switch RLS **on** in its migrate step
 (the old backend is still serving then); the new backend switches it on when
 it starts.
