@@ -43,10 +43,6 @@ function AboutDetails() {
     <dl className="mt-3.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 border-t border-border pt-3 text-meta">
       <dt className="text-fg-3">Edition</dt>
       <dd className="text-fg">{data ? (enterprise ? 'Enterprise' : 'Community') : '—'}</dd>
-      <dt className="text-fg-3">License</dt>
-      <dd className="text-fg">
-        AGPL-3.0{enterprise ? ' core · ee/ under the Nodeglow Enterprise License' : ''}
-      </dd>
       <dt className="text-fg-3">Source</dt>
       <dd>
         <a href={SOURCE_URL} target="_blank" rel="noreferrer" className="text-accent hover:underline">

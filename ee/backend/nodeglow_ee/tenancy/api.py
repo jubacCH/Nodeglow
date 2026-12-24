@@ -3,7 +3,7 @@
 Installation operator (``require_operator``; operator-only views of the
 whole installation — no tenant data beyond names, plans and member counts):
 
-* ``GET    /api/tenants`` — tenants, licence usage (x / max), plans, what
+* ``GET    /api/tenants`` — tenants, how many exist, plans, what
   stands between the installation and one more tenant;
 * ``POST   /api/tenants`` — create (with its first admin);
 * ``PATCH  /api/tenants/{tenant_id}`` — rename, assign a plan;
@@ -33,8 +33,7 @@ from routers.settings._helpers import require_admin, require_operator
 from services.audit import log_action
 from services.tenancy import ACTING_VIA_SUPPORT
 
-from nodeglow_ee import license_runtime
-from nodeglow_ee.tenancy import FEATURE, lifecycle, plans, support
+from nodeglow_ee.tenancy import lifecycle, plans, support
 
 router = APIRouter(tags=["Tenants"])
 
@@ -151,12 +150,11 @@ async def get_support_access(request: Request, db: AsyncSession = Depends(get_db
         select(SupportGrant).order_by(SupportGrant.id.desc()).limit(50)
     )).scalars().all()
     is_admin = request_is_admin(request)
-    licensed = await license_runtime.is_active(FEATURE)
     return {
         "active": [support.public(g, now) for g in grants if support.is_active(g, now)],
         "history": [support.public(g, now) for g in grants] if is_admin else [],
         "can_manage": is_admin and not _via_support(request),
-        "can_grant": is_admin and not _via_support(request) and licensed,
+        "can_grant": is_admin and not _via_support(request),
         "via_support": _via_support(request),
         "limits": {"min_hours": support.MIN_HOURS, "max_hours": support.MAX_HOURS,
                    "roles": list(support.ROLES)},
@@ -171,8 +169,6 @@ async def grant_support_access(request: Request, db: AsyncSession = Depends(get_
     if _via_support(request):
         return JSONResponse({"error": "Support access cannot grant or extend support access."},
                             status_code=403)
-    if refused := await license_runtime.blocked(FEATURE):
-        return refused
     parsed = support.validate_grant(await _body(request))
     if isinstance(parsed, str):
         return JSONResponse({"error": parsed}, status_code=400)
@@ -195,8 +191,7 @@ async def grant_support_access(request: Request, db: AsyncSession = Depends(get_
 
 @router.delete("/api/support-access/{grant_id}", summary="Revoke support access (admin)")
 async def revoke_support_access(grant_id: int, request: Request, db: AsyncSession = Depends(get_db)):
-    # Ending access early is always allowed (also without a licence, also by
-    # the support user itself).
+    # Ending access early is always allowed (also by the support user itself).
     if err := require_admin(request):
         return err
     grant = await db.get(SupportGrant, grant_id)

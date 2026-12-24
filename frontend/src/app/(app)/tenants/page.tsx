@@ -189,7 +189,7 @@ export default function TenantsPage() {
                           value={t.plan ?? ''}
                           onChange={(e) => setPlan(t, e.target.value)}
                           // The default tenant (the installation's own data) gets no plan.
-                          disabled={t.default || !d.usage.licensed || t.status === 'deleting'}
+                          disabled={t.default || t.status === 'deleting'}
                           title={t.default ? 'The default tenant has no plan: only the installation caps apply.' : undefined}
                           className="h-[30px] min-h-0 w-[190px] py-0 text-meta"
                         >

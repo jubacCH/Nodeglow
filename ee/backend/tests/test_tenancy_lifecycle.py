@@ -1,5 +1,5 @@
 """Tenant lifecycle (multi-tenancy phase 9, ee): create, suspend, resume,
-schedule deletion, plans, licence limits — through the HTTP API with real
+schedule deletion, plans — through the HTTP API with real
 auth and the ee tenancy backend.
 
 Runs on SQLite here and, in the PostgreSQL router mode
@@ -21,7 +21,6 @@ from services import tenancy
 from services.tenancy import system_scope, tenant_scope
 from tenancy_helpers import tenancy_env
 
-from ee_license_helpers import issue_test_license
 
 
 @pytest.fixture
@@ -49,13 +48,13 @@ async def test_the_ee_backend_is_active(env):
     assert isinstance(tenancy.backend(), MultiTenancy)
 
 
-async def test_operator_lists_tenants_with_licence_usage(env):
+async def test_operator_lists_tenants_with_their_count(env):
     r = await env.client.get("/api/tenants")
     assert r.status_code == 200, r.text
     data = r.json()
     assert [t["id"] for t in data["tenants"]] == [1]
     assert data["tenants"][0]["default"] is True
-    assert data["usage"]["count"] == 1 and data["usage"]["max"] is None
+    assert data["usage"] == {"count": 1}
     assert {p["key"]: p["retention_days"] for p in data["plans"]} == {
         "standard": 30, "professional": 90, "enterprise": 365}
     assert data["deletion_grace_days"] == 30
@@ -206,37 +205,12 @@ async def test_on_postgres_with_rls_the_second_tenant_needs_no_override(env, mon
     assert (await env.client.post("/api/tenants", json=_create_body())).status_code == 201
 
 
-async def test_max_tenants_from_the_licence(env, ee_license):
-    ee_license.set(issue_test_license(max_tenants=2))
-    assert (await env.client.post("/api/tenants", json=_create_body())).status_code == 201
-    r = await env.client.post("/api/tenants", json=_create_body(name="Two", admin_username="two",
-                                                                 slug="two"))
-    assert r.status_code == 409 and "allows 2 tenants" in r.json()["error"]
-    usage = (await env.client.get("/api/tenants")).json()["usage"]
-    assert (usage["count"], usage["max"]) == (2, 2)
-
-
-async def test_feature_list_of_the_licence(env, ee_license):
-    ee_license.set(issue_test_license(features=("ai_assistant",)))
-    r = await env.client.post("/api/tenants", json=_create_body())
-    assert r.status_code == 402 and "multi-tenancy" in r.json()["error"]
-    feats = (await env.client.get("/api/v2/features")).json()
-    assert feats["features"]["multi_tenancy"] is False and feats["installed"]["multi_tenancy"] is True
-
-
-async def test_expired_licence_keeps_monitoring_and_blocks_admin(env, ee_license):
-    await env.tenant(2, "Beta")
-    uid = await env.user("beta-user", {2: "editor"})
-    beta = await env.session(uid, 2)
-    ee_license.set(issue_test_license(days=-30))  # past the 14-day grace
-    assert (await env.client.post("/api/tenants", json=_create_body())).status_code == 402
-    assert (await env.client.post("/api/tenants/2/suspend")).status_code == 402
-    assert (await env.client.patch("/api/tenants/2", json={"plan": "enterprise"})).status_code == 402
-    assert (await env.client.get("/api/tenants")).status_code == 200  # reading stays
-    # Monitoring and the tenant's users are not affected.
-    env.login_as(beta)
-    assert (await env.client.get("/api/v1/hosts")).status_code == 200
-    assert 2 in await tenancy.backend().active_tenant_ids()
+async def test_there_is_no_tenant_limit(env):
+    for i in range(3):
+        r = await env.client.post("/api/tenants", json=_create_body(
+            name=f"T{i}", admin_username=f"t{i}", slug=f"t{i}"))
+        assert r.status_code == 201, r.text
+    assert (await env.client.get("/api/tenants")).json()["usage"] == {"count": 4}
 
 
 async def test_suspend_and_resume(env):
@@ -288,10 +262,9 @@ async def test_deletion_needs_the_typed_name_and_suspends_for_30_days(env):
     assert t["delete_after"] in installation.details
 
 
-async def test_cancelling_a_deletion_works_without_a_licence(env, ee_license):
+async def test_cancelling_a_deletion(env):
     await env.tenant(2, "Beta")
     assert (await env.client.post("/api/tenants/2/delete", json={"confirm": "Beta"})).status_code == 200
-    ee_license.clear()
     r = await env.client.post("/api/tenants/2/cancel-deletion")
     assert r.status_code == 200 and r.json()["status"] == "suspended" and r.json()["delete_after"] is None
     assert (await env.client.post("/api/tenants/2/cancel-deletion")).status_code == 409

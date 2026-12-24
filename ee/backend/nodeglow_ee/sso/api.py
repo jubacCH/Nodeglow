@@ -4,13 +4,13 @@ The request's tenant (filtered like every tenant route; another tenant's
 provider is "not found"):
 
 * ``GET    /api/identity-providers`` — the providers, the redirect address
-  to register at the provider, what the licence allows (admin);
+  to register at the provider, what the caller may do (admin);
 * ``POST   /api/identity-providers`` — create (admin, not through support
   access: who may sign in is access management);
 * ``GET    /api/identity-providers/{id}`` — one provider (admin);
 * ``PATCH  /api/identity-providers/{id}`` — change (as create);
 * ``DELETE /api/identity-providers/{id}`` — delete, with its identities and
-  sessions (as create; also after the licence expired);
+  sessions (as create);
 * ``POST   /api/identity-providers/{id}/check`` — check connection (as create).
 
 The installation operator:
@@ -42,8 +42,7 @@ from services import tenant_keys
 from services.audit import log_action
 from services.tenancy import request_via_support, session_tenant_id, system_scope
 
-from nodeglow_ee import license_runtime, sso
-from nodeglow_ee.licensing import MODE_FULL, MODE_OFF
+from nodeglow_ee import sso
 from nodeglow_ee.sso import cleanup, config, discovery
 
 router = APIRouter(tags=["Single sign-on"])
@@ -62,10 +61,6 @@ async def _body(request: Request):
 
 def _error(message: str, status: int = 400, **extra) -> JSONResponse:
     return JSONResponse({"error": message, **extra}, status_code=status)
-
-
-async def _mode() -> str:
-    return (await license_runtime.manager.current()).feature_mode(sso.FEATURE)
 
 
 async def _public_url(db) -> str:
@@ -121,16 +116,14 @@ async def list_providers(request: Request, db: AsyncSession = Depends(get_db)):
     providers = (await db.execute(
         select(IdentityProvider).order_by(IdentityProvider.id)
     )).scalars().all()
-    mode = await _mode()
     from services.tenancy import request_is_operator
 
     return {
         "providers": [config.public(p, public_url=public_url) for p in providers],
         "redirect_uri": config.redirect_uri(public_url),
         "public_url_set": bool(public_url),
-        "licence": mode,
-        "can_manage": mode == MODE_FULL and not request_via_support(request),
-        "can_delete": mode != MODE_OFF and not request_via_support(request),
+        "can_manage": not request_via_support(request),
+        "can_delete": not request_via_support(request),
         "sign_in_released": sso.SIGN_IN_RELEASED,
         "limits": {"max_providers": MAX_PROVIDERS, "session_hours": [
             config.MIN_SESSION_HOURS, config.MAX_SESSION_HOURS]},
@@ -148,8 +141,6 @@ async def list_providers(request: Request, db: AsyncSession = Depends(get_db)):
 async def create_provider(request: Request, db: AsyncSession = Depends(get_db)):
     if err := require_access_admin(request):
         return err
-    if refused := await license_runtime.blocked(sso.FEATURE):
-        return refused
     try:
         changes = config.validate(await _body(request), creating=True)
     except config.ConfigError as exc:
@@ -202,8 +193,6 @@ async def set_installation(request: Request, db: AsyncSession = Depends(get_db))
         return err
     if request_via_support(request):
         return _error("Support access cannot change installation settings.", 403)
-    if refused := await license_runtime.blocked(sso.FEATURE):
-        return refused
     body = await _body(request)
     if not isinstance(body, dict) or not isinstance(body.get("private_issuers"), bool):
         return _error("Send {\"private_issuers\": true|false}.")
@@ -240,8 +229,6 @@ async def update_provider(provider_id: int, request: Request, db: AsyncSession =
     idp = await _provider(db, provider_id)
     if idp is None:
         return _error("Not found", 404)
-    if refused := await license_runtime.blocked(sso.FEATURE):
-        return refused
     try:
         changes = config.validate(await _body(request), creating=False)
     except config.ConfigError as exc:
@@ -285,16 +272,11 @@ async def update_provider(provider_id: int, request: Request, db: AsyncSession =
 
 @router.delete("/api/identity-providers/{provider_id}", summary="Delete an identity provider (admin)")
 async def delete_provider(provider_id: int, request: Request, db: AsyncSession = Depends(get_db)):
-    # Taking access away is allowed whatever the licence says, as long as the
-    # feature was licensed once (an expired licence).
     if err := require_access_admin(request):
         return err
     idp = await _provider(db, provider_id)
     if idp is None:
         return _error("Not found", 404)
-    if await _mode() == MODE_OFF:
-        if refused := await license_runtime.blocked(sso.FEATURE):
-            return refused
     name, issuer, pid = idp.name, idp.issuer, idp.id
     user = getattr(request.state, "current_user", None)
     try:
@@ -326,8 +308,6 @@ async def check_provider(provider_id: int, request: Request, db: AsyncSession = 
     idp = await _provider(db, provider_id)
     if idp is None:
         return _error("Not found", 404)
-    if refused := await license_runtime.blocked(sso.FEATURE):
-        return refused
     public_only = not await private_issuers_allowed(db, idp.tenant_id)
     inputs = _check_inputs(idp)
     issuer, ca_pem, scopes, groups_claim = inputs

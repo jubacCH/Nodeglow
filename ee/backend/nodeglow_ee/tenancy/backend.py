@@ -194,12 +194,9 @@ class MultiTenancy(SingleTenancy):
         return super().is_operator(user, role, tenant_id, via=via)
 
     def can_create_tenant(self) -> bool:
-        """Licence-wise (cached, no I/O). The full check — max_tenants, the
-        ClickHouse rebuild, RLS — is :func:`lifecycle.creation_problems`."""
-        from nodeglow_ee import license_runtime
-        from nodeglow_ee.tenancy import FEATURE
-
-        return license_runtime.manager.cached().feature_active(FEATURE)
+        """Always (no I/O). The full check — the ClickHouse rebuild, RLS — is
+        :func:`lifecycle.creation_problems`."""
+        return True
 
     def default_site_id(self, tenant_id: int) -> int | None:
         return _default_sites.get(int(tenant_id))

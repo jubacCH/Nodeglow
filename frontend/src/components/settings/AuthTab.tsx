@@ -43,7 +43,7 @@ export function AuthTab({
   const { data: features } = useFeatures();
   const isAdmin = useIsAdmin();
   // Single sign-on per tenant is ee: its routes exist only where it is installed.
-  const ssoInstalled = features?.installed?.sso === true;
+  const ssoInstalled = features?.features?.sso === true;
 
   async function handleSave() {
     save.start();

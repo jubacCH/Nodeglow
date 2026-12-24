@@ -15,10 +15,6 @@ name wins; nothing found is the normal community case):
    contains the ``nodeglow_ee`` package, that directory is put on
    ``sys.path`` and ``nodeglow_ee.plugin`` is loaded.
 
-``NODEGLOW_DISABLE_EE=1`` skips discovery entirely: the process runs as the
-community edition even when the enterprise code is present. The core test
-suite runs this way to prove it does not need ``ee/``.
-
 Loading is best effort: a plugin that fails to import or register is logged
 and skipped; the core always starts.
 """
@@ -35,16 +31,10 @@ from extensions import EDITION_ENTERPRISE, Registry, registry
 log = logging.getLogger("nodeglow.ee_loader")
 
 ENTRY_POINT_GROUP = "nodeglow.plugins"
-DISABLE_ENV = "NODEGLOW_DISABLE_EE"
 PATH_ENV = "NODEGLOW_EE_PATH"
 EE_PACKAGE = "nodeglow_ee"
 
-_TRUE = ("1", "true", "yes", "on")
 _loaded = False
-
-
-def ee_disabled() -> bool:
-    return os.environ.get(DISABLE_ENV, "").strip().lower() in _TRUE
 
 
 def _source_tree() -> Path | None:
@@ -85,8 +75,6 @@ def _from_source_tree() -> list[tuple[str, object]]:
 
 def discover() -> list[tuple[str, object]]:
     """``[(name, plugin), ...]`` that would be loaded, without registering them."""
-    if ee_disabled():
-        return []
     plugins: dict[str, object] = {}
     for name, plugin in _from_entry_points() + _from_source_tree():
         plugins.setdefault(name, plugin)
@@ -98,8 +86,6 @@ def load_plugins(reg: Registry = registry) -> list[str]:
     global _loaded
     if _loaded and reg is registry:
         return list(reg.plugins)
-    if ee_disabled():
-        log.info("%s is set — running as the community edition", DISABLE_ENV)
     for name, plugin in discover():
         register = getattr(plugin, "register", None)
         if not callable(register):

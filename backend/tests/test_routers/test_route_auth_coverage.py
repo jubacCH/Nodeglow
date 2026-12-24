@@ -50,7 +50,7 @@ PUBLIC_ROUTES = {
 }
 
 # Public routes a plugin adds (ee): public when present, no stale check
-# (they are absent with NODEGLOW_DISABLE_EE=1).
+# (they are absent from a build without ee/).
 PLUGIN_PUBLIC_ROUTES = {
     # Single sign-on: the provider sends the browser back here. Authenticated
     # by the flow's state together with the flow cookie of the browser that

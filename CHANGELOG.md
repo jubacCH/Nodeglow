@@ -252,6 +252,16 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   warning. Installations that pull from their own mirror and ran the
   community image need both names in the mirror until they are switched. See
   [docs/INSTALL.md](docs/INSTALL.md#backend-image).
+- No license keys any more. HA scheduler leader election, Glow, AI
+  postmortems, the AI daily summary, multi-tenancy and single sign-on work
+  without a key and stay off until they are configured (AI: opt-in and a
+  provider; HA: `REDIS_URL`; a second tenant; an identity provider). The
+  license check, Settings → License, the license banner, the `max_tenants`
+  limit and the `402` answers are gone, and so are `NODEGLOW_LICENSE` and
+  `NODEGLOW_DISABLE_EE`. An installation updated from 2.0 needs no change:
+  a stored key and both variables are ignored. `GET /api/v2/features` no
+  longer has a `license` field; the SSO list no longer has `licence`, and
+  the tenant list's `usage` is only `{"count": n}`.
 - A log volume anomaly is shown, not sent. The `log_anomaly` incident opens
   with severity `info` (no status colour, no glow) and notifies no channel:
   not when it opens, not when it times out, not when it is resolved by hand.

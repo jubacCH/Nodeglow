@@ -118,11 +118,13 @@ _DEFS: tuple[SettingDef, ...] = (
     _i("ai_openai_api_key", secret=True),
     _i("ai_openai_model"),
     _i("ai_openai_api_version"),
-    # One-time upgrade markers and ee licence state.
+    # One-time upgrade markers. ee_license / ee_install_id: the licence key
+    # of 2.0 and what it was bound to. No longer read; kept declared so a
+    # database or backup from 2.0 loads unchanged.
     _i("ai_optin_migrated", note="marker: AI opt-in upgrade ran"),
     _i("channel_secrets_encrypted_at", note="marker: legacy channel secrets encrypted"),
-    _i("ee_license", note="ee licence file"),
-    _i("ee_install_id", note="installation id the ee licence is bound to"),
+    _i("ee_license", note="obsolete since 2.1: licence key of 2.0, ignored"),
+    _i("ee_install_id", note="obsolete since 2.1: installation id of 2.0, ignored"),
     # Limits on what a tenant may configure (phase 5): interval floors and
     # retention caps. Empty cap = no cap. A plan (ee) may set them lower.
     _i("ping_interval_min", "int", "10", note="floor of every tenant's ping_interval"),

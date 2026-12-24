@@ -11,7 +11,7 @@ keeps the **current** reference apart from **historical** design records.
 | Document | Read it for |
 |---|---|
 | [INSTALL.md](INSTALL.md) | Installing a **release** (signed GHCR images, `install.sh`, offline bundle), editions, upgrading, backup/restore, verifying signatures, moving a git install to releases |
-| [OPERATIONS.md](OPERATIONS.md) | Day-2 operation for **both** kinds of installation: sizing, ports, hardening, updates (incl. git mode), backups, the encryption key, enterprise license, AI settings, troubleshooting |
+| [OPERATIONS.md](OPERATIONS.md) | Day-2 operation for **both** kinds of installation: sizing, ports, hardening, updates (incl. git mode), backups, the encryption key, former license keys, AI settings, troubleshooting |
 | [OPERATIONS.md → Configuration reference](OPERATIONS.md#configuration-reference) | **The** list of environment variables (`.env`) — other documents link here |
 | [../CHANGELOG.md](../CHANGELOG.md) | What changed per release |
 
@@ -39,7 +39,7 @@ Two installation types, one set of docs:
 | [../frontend/README.md](../frontend/README.md) | Frontend development: dev server, tokens, navigation registry, tests |
 | [design/04-design-system.md](design/04-design-system.md) | **The** design system: tokens, components, glow and state rules, app shell (German) |
 | [design/02-information-architecture.md](design/02-information-architecture.md) | Navigation, object model and workflows behind the UI (German); `frontend/src/lib/navigation.ts` is the source of truth for sections and routes |
-| [../ee/README.md](../ee/README.md) | The open-core boundary, the plugin loader, extension points, license keys, adding an enterprise feature |
+| [../ee/README.md](../ee/README.md) | The open-core boundary, the plugin loader, extension points, adding an enterprise feature |
 
 ### Licensing
 

@@ -42,18 +42,16 @@ from that experience, not from a load test.
   self-check raises an incident when a job stops completing.
 - Scaling out is not supported out of the box. `REDIS_URL` makes the rate
   limiter multi-process safe; scheduler leader election across several
-  backend processes (only one runs the jobs) is an enterprise feature
-  (`ee/`, licensed). Without it the backend runs single-instance and logs a
+  backend processes (only one runs the jobs) comes with `ee/` and runs
+  whenever `REDIS_URL` reaches the backend. Without it the backend runs single-instance and logs a
   warning when `REDIS_URL` is set. The syslog listener and the shipped compose
   files assume a single backend either way, and they do not pass `REDIS_URL`
   to the backend — see [Advanced backend settings](#advanced-backend-settings).
 - Edition: the image built by the shipped compose file includes the
-  enterprise features in `ee/` (see [LICENSING.md](../LICENSING.md)).
-  `NODEGLOW_DISABLE_EE=1` runs the community edition; the log line
+  features in `ee/` (see [LICENSING.md](../LICENSING.md)); the log line
   `Nodeglow edition: ...` at startup and `GET /api/v2/features` show which
-  one is running. The enterprise features need a license key; without one
-  they stay inactive and everything else works (see
-  [Enterprise license](#enterprise-license)).
+  build is running. No key is needed; each feature stays off until it is
+  configured (see [Former license keys](#former-license-keys)).
 
 ### Ports and firewall
 
@@ -998,110 +996,18 @@ request, so an error a user reports can be found with
 
 ---
 
-## Enterprise license
+## Former license keys
 
-The enterprise features in `ee/` (HA scheduler, Glow, AI postmortems, the AI
-daily summary) are switched on by a license key: a signed file, verified
-offline on the server (no phone-home, works air-gapped). Monitoring never
-depends on it.
+Up to 2.0 the features in `ee/` (HA scheduler, Glow, AI postmortems, the AI
+daily summary, multi-tenancy, single sign-on) needed a license key. Since 2.1
+no key is needed and there is no license check: each feature is usable by
+everybody and stays off until it is configured (AI: the opt-in and a
+provider; HA: `REDIS_URL`; a second tenant; an identity provider).
 
-| License state | What happens |
-|---|---|
-| none installed / unusable | Enterprise features inactive: their endpoints answer `402`, their jobs skip, the UI hides them. Everything else works. |
-| valid | The features listed in the license work. |
-| expired, first 14 days | Still working (grace period); admins see a banner. |
-| expired, after 14 days | Monitoring keeps running and nothing is deleted. Enterprise actions are refused (`402`), data they produced stays visible (e.g. stored postmortems). HA leader election keeps running so replicas do not duplicate jobs. |
-
-### Installing a license
-
-**In the UI (recommended):** Settings → License → paste the license key →
-*Install license*. Admins only; the change is recorded in the audit log
-(`license.install` / `license.remove`) and applies without a restart. The
-key is stored in the `settings` table, so it is part of the database backup.
-
-**Through the environment:** set `NODEGLOW_LICENSE` in `.env` to the key
-itself or to a path inside the container, e.g. put the file into `./data/`
-and set `NODEGLOW_LICENSE=/data/nodeglow-license.txt`, then
-`docker compose up -d nodeglow`. The environment wins over a key installed in
-the UI, and the settings page shows it read-only.
-
-Check it: Settings → License, `GET /api/v2/features` (`license.status`), or
-on the host
-
-```bash
-docker compose exec -w /opt/nodeglow-ee nodeglow python -m nodeglow_ee.licensing verify /data/nodeglow-license.txt
-```
-
-HA leader election is decided when the scheduler starts: after installing a
-license that includes it, restart the backends once.
-
-**Installation-bound licenses** (optional): Settings → License shows an
-*Installation ID*. A license issued for that ID works only on this
-installation. Licenses are not bound unless the issuer asks for it.
-
-### Issuing licenses (vendor / owner)
-
-License keys are signed with a private Ed25519 key that is **never** stored in
-the repository or on a Nodeglow server; its public key is embedded in
-`ee/backend/nodeglow_ee/licensing.py` (`TRUSTED_KEYS`, key id `ng-2026-10`).
-From `ee/backend/`, on the machine that holds the private key:
-
-```bash
-# once: a key pair (prints the public key line for TRUSTED_KEYS)
-python -m nodeglow_ee.licensing keygen --out-dir ~/nodeglow-license-keys --kid ng-2026-10
-
-# a license (features: "all" or a comma list; omit --max-tenants for unlimited)
-python -m nodeglow_ee.licensing issue \
-  --signing-key ~/nodeglow-license-keys/ng-2026-10.private.pem --kid ng-2026-10 \
-  --customer "ACME AG" --expires 2027-12-31 --features all --out acme-license.txt
-```
-
-The owner's own installation uses a license issued the same way — there is no
-built-in bypass.
-
-### Tenants (enterprise)
-
-With the `multi_tenancy` feature an installation holds several customers
-(tenants) whose data never meets. Installation operators manage them under
-Administration → Tenants (`/tenants`); the license's `max_tenants` caps how
-many exist (suspended and deleting ones count, purged ones do not).
-
-- **The second tenant** is refused until the ClickHouse tenant rebuild has
-  completed (System → Status, `clickhouse_tenant_rebuild`) and PostgreSQL
-  row-level security protects the app's connection
-  ([Row-level security](#row-level-security): `NODEGLOW_RLS=on`, the app as
-  `nodeglow_app`). An install that knowingly runs without RLS sets
-  `NODEGLOW_TENANTS_WITHOUT_RLS=1`; the application filter is then the only
-  isolation layer.
-- **Suspending** stops monitoring of the tenant and every login, API key,
-  agent and install token of it; nothing is deleted. **Deleting** suspends
-  the tenant for 30 days (cancellable), then a background job purges every
-  PostgreSQL and ClickHouse row of it, its memberships and the users who
-  belong to no other tenant (audit entry `tenant.purged`). The purge
-  destroys the tenant's data keys first ([Tenant keys](#tenant-keys-envelope-encryption)). The default
-  tenant (id 1) cannot be suspended or deleted.
-- **Plans** (Standard 30 / Professional 90 / Enterprise 365 days) cap every
-  retention setting of a tenant; its admins choose within the plan. A plan
-  below the tenant's stored retention lowers it after a confirmation, and
-  the nightly cleanup then deletes the older history for good. The default
-  tenant gets no plan; "No plan" takes a tenant back to the installation
-  caps.
-- **Operators see no tenant data.** A tenant's admin grants time-limited
-  support access under Settings → Support access; every access is in that
-  tenant's audit log (`acting_via = support`). Support access cannot manage
-  users, passwords, API keys or install tokens of the tenant, and never
-  makes anyone an operator.
-- **Users are global.** A tenant admin can reset the password only of users
-  who belong to that tenant alone; for a user who also reaches another
-  tenant, the provider or the installation, only the user or an operator
-  can. The AI provider, its endpoint and keys (Settings → AI) are
-  installation settings: only operators change them.
-- When the license expires every tenant keeps being monitored and reachable;
-  creating, suspending, resuming and plan changes are refused, cancelling a
-  deletion and ending support access still work, scheduled purges still run. Back up the private key (password manager / vault); without
-it no new licenses can be issued. Rotating the key: generate a new one with a
-new `--kid`, add its public key to `TRUSTED_KEYS` next to the old one, and
-remove the old id only once every license signed with it has been replaced.
+An installation updated from 2.0 needs no change. A key installed under
+Settings → License stays in the `settings` table (`ee_license`) and is
+ignored; `NODEGLOW_LICENSE` and `NODEGLOW_DISABLE_EE` in `.env` are ignored as
+well and can be removed.
 
 ---
 
@@ -1235,8 +1141,6 @@ start from `.env.example`.
 | `POSTGRES_WORK_MEM` | `8MB` | Per-operation sort/hash memory | both |
 | `POSTGRES_MAINTENANCE_WORK_MEM` | `128MB` | Memory for vacuum and index builds | both |
 | `SECRET_KEY` | unset (file in `./data`) | Encryption key for stored credentials. Strongly recommended; `install.sh` generates it — see [The encryption key](#the-encryption-key) | both |
-| `NODEGLOW_LICENSE` | unset | Enterprise license key or a path to a file with it ([Enterprise license](#enterprise-license)) | both |
-| `NODEGLOW_DISABLE_EE` | unset | `1` runs the community edition even with `ee/` present | both |
 | `NODEGLOW_TENANTS_WITHOUT_RLS` | unset | `1` lets the enterprise multi-tenancy create a second tenant without PostgreSQL row-level security ([Tenants](#tenants-enterprise)) | both |
 | `NODEGLOW_ALLOW_SHARED_ENROLLMENT` | unset | `1` re-enables the legacy shared agent enrollment key; leave unset | both |
 | `UI_BIND` | `0.0.0.0` | Host address for the UI port 8000 (`127.0.0.1` behind a local reverse proxy) | both |
@@ -1271,7 +1175,7 @@ it — see [INSTALL.md](INSTALL.md#customising-the-compose-file)).
 
 | Variable | Service | Default | Purpose |
 |---|---|---|---|
-| `REDIS_URL` | `nodeglow` | unset | Shared rate-limit state across processes; with an enterprise license also scheduler leader election (HA) |
+| `REDIS_URL` | `nodeglow` | unset | Shared rate-limit state across processes; also scheduler leader election (HA) |
 | `DATABASE_URL`, `DATABASE_OWNER_URL` (alias `MIGRATION_DATABASE_URL`) | `nodeglow` | built from `POSTGRES_*` | The app's and the schema owner's connection. Compose builds `DATABASE_URL`; the owner is `POSTGRES_USER` on the bundled `db` only when `POSTGRES_APP_USER` is set, otherwise `DATABASE_URL`. **If you point `DATABASE_URL` at another server and use two users, set `DATABASE_OWNER_URL` too** — the backend logs an error when the two name different databases |
 | `SECURE_COOKIES` | `nodeglow` | auto | `1` always marks session cookies `Secure` (otherwise only when the request or `X-Forwarded-Proto` is HTTPS) |
 | `CORS_ORIGINS` | `nodeglow` | unset | Comma list of origins allowed to call the API cross-origin; not needed for the bundled UI |

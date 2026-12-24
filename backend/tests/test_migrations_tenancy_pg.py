@@ -80,7 +80,7 @@ def pg_db():
 def _run(args: list[str], dsn: str, *, timeout: float = 300,
          **env_overrides: str) -> subprocess.CompletedProcess:
     env = dict(os.environ)
-    for key in ("NODEGLOW_DISABLE_EE", "NODEGLOW_RLS", "DATABASE_OWNER_URL",
+    for key in ("NODEGLOW_RLS", "DATABASE_OWNER_URL",
                 "MIGRATION_DATABASE_URL"):
         env.pop(key, None)
     env["DATABASE_URL"] = dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
@@ -850,7 +850,7 @@ ROUTER_TESTS_ON_PG = [
     "tests/test_routers/test_probe_commands.py",
     "tests/test_routers/test_probe_deploy.py",
     # The phase-8 isolation walk (every route, session / API key / header,
-    # reference check, licensed ee walk) as nodeglow_app with RLS on.
+    # reference check, ee walk with AI on) as nodeglow_app with RLS on.
     "tests/test_routers/test_tenant_isolation.py",
     # Phase 9 (ee): lifecycle incl. the RLS check for the second tenant,
     # support access, and the purge of every tenant-owned table under RLS.

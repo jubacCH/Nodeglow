@@ -388,7 +388,7 @@ INSTALLATION_ROUTES = {
 def _ee_loaded() -> bool:
     import ee_loader
 
-    return not ee_loader.ee_disabled() and ee_loader._source_tree() is not None
+    return ee_loader._source_tree() is not None
 
 
 # ee tenant lifecycle (phase 9): the operator manages tenants — names, plans,
@@ -448,7 +448,7 @@ CONTENT_KEYED_ROUTES = {
     ("GET", "/syslog/api/reverse-cause/{template_hash}"): "template_hash is a content hash",
 }
 
-# Answers that come before any row is looked up (validation, licence):
+# Answers that come before any row is looked up (validation):
 # accepted for B's id only when identical to the answer for an id that
 # exists in no tenant — no existence oracle.
 PRE_LOOKUP_STATUSES = {400, 402, 422}
@@ -525,11 +525,7 @@ def _cross_ref_calls() -> list[tuple[str, str, Any]]:
 
 # Routes with path parameters that answer before any lookup on purpose.
 # Accepted only when identical to the answer for an id that exists nowhere.
-PRE_LOOKUP_ROUTES = {
-    # Licence check first (ee): 402 without a licence — the licensed walk
-    # (test_walk_with_an_active_licence) reaches their lookup.
-    ("POST", "/api/v1/incidents/{incident_id}/postmortem"): "licence-gated (ee)",
-}
+PRE_LOOKUP_ROUTES: dict[tuple[str, str], str] = {}
 
 
 def _http_routes(app):
@@ -867,8 +863,7 @@ def _walkable(app):
         yield method, path
 
 
-async def _walk(e: Env, auth: dict, *, accept_unauthenticated: bool,
-                licensed: bool = False) -> tuple[list[str], int]:
+async def _walk(e: Env, auth: dict, *, accept_unauthenticated: bool) -> tuple[list[str], int]:
     """Every walkable route, as A: B's ids → 404, B unchanged, no canary,
     A's rows reference nothing of B's."""
     from main import app
@@ -901,8 +896,7 @@ async def _walk(e: Env, auth: dict, *, accept_unauthenticated: bool,
         if has_params and resp.status_code != 404 and not allowed \
                 and (method, path) not in CONTENT_KEYED_ROUTES:
             same = False
-            if resp.status_code in PRE_LOOKUP_STATUSES and (method, path) in PRE_LOOKUP_ROUTES \
-                    and not licensed:
+            if resp.status_code in PRE_LOOKUP_STATUSES and (method, path) in PRE_LOOKUP_ROUTES:
                 missing = await _call(e.client, method, _concrete(path, _missing_ids()), auth=auth,
                                       body=bodies.get((method, path)))
                 same = (missing.status_code, missing.text) == (resp.status_code, resp.text)
@@ -1040,10 +1034,9 @@ async def test_the_core_collects_no_probe_config_of_either_tenant(env):
 
 
 @pytest.fixture
-def licensed_ai():
-    """An active ee licence and a fake AI provider recording every prompt."""
+def fake_ai():
+    """A fake AI provider recording every prompt."""
     nodeglow_ee = pytest.importorskip("nodeglow_ee")  # noqa: F841
-    from nodeglow_ee import license_runtime
     from services import ai_client
 
     prompts: list[str] = []
@@ -1056,9 +1049,7 @@ def licensed_ai():
     import sys as _sys
 
     real = ai_client.generate_completion
-    patches = [patch.object(license_runtime, "is_active", _async_return(True)),
-               patch.object(license_runtime, "blocked", _async_return(None)),
-               patch.object(ai_client, "generate_completion", completion)]
+    patches = [patch.object(ai_client, "generate_completion", completion)]
     for name in ("nodeglow_ee.ai.postmortem", "nodeglow_ee.ai.glow", "nodeglow_ee.ai.daily_summary"):
         try:
             __import__(name)
@@ -1077,18 +1068,17 @@ def licensed_ai():
             p.stop()
 
 
-async def test_walk_with_an_active_licence(env, licensed_ai, monkeypatch):
-    """The ee routes behind the licence (Glow chat, postmortem, test summary)
-    run for real: B's ids → 404, and no AI prompt built for A carries B."""
+async def test_walk_with_ai_enabled(env, fake_ai, monkeypatch):
+    """The AI routes (Glow chat, postmortem, test summary) run for real with
+    AI switched on: B's ids → 404, and no AI prompt built for A carries B."""
     from tests.conftest import put_settings
     from database import encrypt_value
 
     async with env.sf() as s:
         await put_settings(s, tenant_id=A, ai_enabled="1")
         await put_settings(s, claude_api_key=encrypt_value("sk-test"))
-    failures, checked = await _walk(env, _session_auth(env), accept_unauthenticated=False,
-                                    licensed=True)
-    assert not failures, "tenant isolation failures (licensed):\n  " + "\n  ".join(failures)
+    failures, checked = await _walk(env, _session_auth(env), accept_unauthenticated=False)
+    assert not failures, "tenant isolation failures (AI on):\n  " + "\n  ".join(failures)
     # Glow for A, with A's own incident: the context is A's alone.
     resp = await _call(env.client, "POST", "/api/v1/glow/chat", auth=_session_auth(env),
                        body={"message": "what happened to my hosts and incidents?"})
@@ -1103,8 +1093,8 @@ async def test_walk_with_an_active_licence(env, licensed_ai, monkeypatch):
     for _ in range(20):
         import asyncio
         await asyncio.sleep(0.01)
-    assert licensed_ai, "no AI prompt was built — the licensed routes did not run"
-    leaked = [p[:200] for p in licensed_ai if CANARY in p]
+    assert fake_ai, "no AI prompt was built — the AI routes did not run"
+    leaked = [p[:200] for p in fake_ai if CANARY in p]
     assert not leaked, f"AI prompts for A mention B: {leaked}"
 
 

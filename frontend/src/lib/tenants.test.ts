@@ -66,9 +66,9 @@ describe('switchTenant', () => {
 });
 
 describe('Tenants page helpers', () => {
-  it('shows licence usage x / max', () => {
-    expect(usageLabel({ count: 3, max: 10, licensed: true })).toBe('3 / 10 tenants (licence)');
-    expect(usageLabel({ count: 1, max: null, licensed: true })).toBe('1 tenant · no licence limit');
+  it('shows how many tenants exist', () => {
+    expect(usageLabel({ count: 3 })).toBe('3 tenants');
+    expect(usageLabel({ count: 1 })).toBe('1 tenant');
   });
 
   it('maps tenant states to the status vocabulary (suspended is maintenance, never amber)', () => {
