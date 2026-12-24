@@ -89,8 +89,9 @@ default that is loopback and the private ranges (`127.0.0.0/8`, `10.0.0.0/8`,
 `172.16.0.0/12`, `192.168.0.0/16`, `::1`, `fc00::/7`), so a reverse proxy on
 the LAN or on the Docker host passes the real client on without configuration
 in Nodeglow, and an IPv4 client reaching Nodeglow from a public address cannot
-choose its address (for IPv6 clients see the list below). The proxy itself has to set or append `X-Forwarded-For`. Caddy,
-Traefik and Nginx Proxy Manager do that by default. Plain nginx does not: add
+choose its address (for IPv6 clients see the list below). The proxy itself
+has to set or append `X-Forwarded-For`. Caddy, Traefik and Nginx Proxy Manager
+do that by default. Plain nginx does not: add
 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` next to
 `proxy_pass`, otherwise every request seems to come from the proxy, all clients
 share one sign-in limit and the audit log shows only the proxy's address.
