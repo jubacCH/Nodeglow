@@ -341,3 +341,21 @@ async def test_a_foreign_probe_cannot_be_switched():
         async with sf() as s:
             with system_scope("test: read B's probe"):
                 assert (await s.get(Agent, 20)).syslog_relay_enabled is True
+
+
+async def test_an_agents_log_fields_are_checked_before_they_are_stored():
+    """Severity, facility and app name are stored as the columns take them."""
+    entries = [
+        {"message": "a", "severity": "x", "facility": {"f": 1}, "app_name": ["svc"]},
+        {"message": "b", "severity": 300, "facility": -1, "app_name": {"n": 1}},
+        {"message": "c", "severity": True, "facility": 99, "app_name": 7},
+        {"message": "d", "severity": 3, "facility": 4, "app_name": "sshd"},
+        {"message": "e", "severity": "2", "facility": "1", "app_name": "x" * 500},
+    ]
+    async with _env() as (client, sf, captured):
+        resp = await _relay(entries, who="plain-a", client=client, hostname="plain-a.example")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["count"] == 5
+        assert [(m["severity"], m["facility"], m["app_name"]) for m in captured] == [
+            (6, None, ""), (6, None, ""), (6, None, ""), (3, 4, "sshd"), (2, 1, "x" * 128),
+        ]
