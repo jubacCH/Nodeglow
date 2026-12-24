@@ -26,6 +26,7 @@ import { SwisscomDetail } from './SwisscomDetail';
 import { TechnitiumDetail } from './TechnitiumDetail';
 import { UnasDetail } from './UnasDetail';
 import { UnifiDetail } from './UnifiDetail';
+import { UpsDetail } from './UpsDetail';
 import cloudflare from './__fixtures__/cloudflare.json';
 import hass from './__fixtures__/hass.json';
 import netbox from './__fixtures__/netbox.json';
@@ -37,6 +38,7 @@ import swisscom from './__fixtures__/swisscom.json';
 import technitium from './__fixtures__/technitium.json';
 import unas from './__fixtures__/unas.json';
 import unifi from './__fixtures__/unifi.json';
+import ups from './__fixtures__/ups.json';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 function text(Detail: ComponentType<{ data: any; configId?: number }>, data: unknown): string {
@@ -68,6 +70,7 @@ const views: [string, ComponentType<{ data: any; configId?: number }>, unknown][
   ['technitium', TechnitiumDetail, technitium],
   ['unas', UnasDetail, unas],
   ['unifi', UnifiDetail, unifi],
+  ['ups', UpsDetail, ups],
 ];
 
 describe('integration detail views', () => {
@@ -78,6 +81,30 @@ describe('integration detail views', () => {
 
   it.each(views)('%s renders an empty snapshot without crashing', (_name, Detail) => {
     expect(() => text(Detail, {})).not.toThrow();
+  });
+
+  it('ups shows every status flag and the measured values', () => {
+    const t = text(UpsDetail, ups);
+    expect(t).toContain('On Battery + Low Battery + Discharging');
+    expect(t).toContain('OB LB DISCHRG');
+    expect(t).toContain('231.0 V');
+    expect(t).toContain('59m');
+  });
+
+  it('ups colours the banner for an overload on mains power', () => {
+    const html = renderToStaticMarkup(<UpsDetail data={{ ...ups, status: 'OL RB OVER', on_battery: false, battery_pct: 64 }} />);
+    expect(html).toContain('ng-glow-crit');
+    const ok = renderToStaticMarkup(<UpsDetail data={{ ...ups, status: 'OL', on_battery: false, battery_pct: 100 }} />);
+    expect(ok).not.toMatch(/ng-glow-(crit|warn)/);
+  });
+
+  it('ups does not show 0 V or 0 % for values the UPS does not report', () => {
+    const small = { status: 'OL CHRG', status_label: 'On Line + Charging', on_battery: false, battery_pct: 64,
+      runtime_s: null, load_pct: null, input_voltage: null, output_voltage: null, battery_voltage: null,
+      temp: null, power_w: null, manufacturer: 'Eaton', model: '5E 850i', serial: '', firmware: '' };
+    const t = text(UpsDetail, small);
+    expect(t).not.toMatch(/\b0\.0 V|\| 0\.0 \| %/);
+    expect(t).toContain('64');
   });
 
   it('proxmox shows the cluster totals', () => {

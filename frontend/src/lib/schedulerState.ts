@@ -19,11 +19,18 @@ export interface Row {
  * The "Background jobs" row on System status. A scheduler that runs no jobs
  * is never shown as fine: with leader election it waits for Redis, and while
  * it does no checks or alerts run on this instance.
+ *
+ * `jobCount` is null when the job list is not reported: it is the
+ * installation operator's, so everyone else sees the state only.
  */
-export function schedulerRow(s: SchedulerState | undefined, jobCount: number, pausedJobs: number): Row {
+export function schedulerRow(s: SchedulerState | undefined, jobCount: number | null, pausedJobs: number): Row {
   const counts = `${jobCount} scheduled · ${pausedJobs} paused`;
+  if (jobCount === null) {
+    if (s?.state === 'running') return { state: 'ok', detail: 'Running', label: 'Running' };
+    if (s?.state === 'leader') return { state: 'ok', detail: 'Leader: this instance runs the jobs', label: 'Running' };
+  }
   if (!s) {
-    return jobCount > 0
+    return (jobCount ?? 0) > 0
       ? { state: 'ok', detail: counts, label: 'Scheduled' }
       : { state: 'unknown', detail: 'Scheduler reported no jobs', label: 'No data' };
   }
@@ -44,7 +51,7 @@ export function schedulerRow(s: SchedulerState | undefined, jobCount: number, pa
     case 'leader':
       return { state: 'ok', detail: `Leader · ${counts}`, label: 'Running' };
     case 'running':
-      return jobCount > 0
+      return (jobCount ?? 0) > 0
         ? { state: 'ok', detail: counts, label: 'Scheduled' }
         : { state: 'unknown', detail: 'Scheduler reported no jobs', label: 'No data' };
     case 'paused':

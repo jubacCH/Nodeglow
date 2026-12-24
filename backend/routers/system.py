@@ -25,6 +25,17 @@ def _get_dashboard_perf() -> dict:
     return _last_perf
 
 
+def _read_version() -> str:
+    """The installed version, from the VERSION file."""
+    for vpath in ("/opt/repo/VERSION", "/app/VERSION"):
+        try:
+            with open(vpath) as f:
+                return f.read().strip()
+        except OSError:
+            pass
+    return ""
+
+
 def _collect_system_info() -> dict:
     """Collect all psutil + OS data in one shot (runs in thread executor)."""
     start_ts = float(os.environ.get("NODEGLOW_START_TIME", "0"))
@@ -43,15 +54,7 @@ def _collect_system_info() -> dict:
     except Exception:
         pass
 
-    # Version from VERSION file
-    app_version = ""
-    for vpath in ["/opt/repo/VERSION", "/app/VERSION"]:
-        try:
-            with open(vpath) as f:
-                app_version = f.read().strip()
-                break
-        except Exception:
-            pass
+    app_version = _read_version()
 
     app_info = {
         "python_version": sys.version.split()[0],
@@ -224,14 +227,16 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
     now = datetime.utcnow()
     loop = asyncio.get_event_loop()
 
-    # ── Run psutil in thread pool (non-blocking) ─────────────────────────
-    sysinfo_fut = loop.run_in_executor(None, _collect_system_info)
-
-    # App logs (journald tail) can contain secrets — only collect them for
-    # admins. Readonly/editor users get an empty list.
-    # (Installation logs: the operator's, which in the core is the admin.)
+    # The installation operator (in the core: the admin of the one tenant)
+    # sees the installation: the server, the process, the pool, the jobs,
+    # table sizes and logs (journald tail, can contain secrets). Everyone
+    # else, a tenant's own admin included, sees the tenant's own figures and
+    # the state of each component (_tenant_view).
     from services.tenancy import request_is_operator
     _is_admin = request_is_operator(request)
+
+    # ── Run psutil in thread pool (non-blocking) ─────────────────────────
+    sysinfo_fut = loop.run_in_executor(None, _collect_system_info) if _is_admin else None
     logs_fut = loop.run_in_executor(None, _collect_logs) if _is_admin else None
 
     # ── Database stats + top tables (single query) ───────────────────────
@@ -410,6 +415,8 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
         from services.syslog import _udp_transport, _buffer
         syslog_status["running"] = _udp_transport is not None
         syslog_status["buffer_size"] = len(_buffer)
+        from services.syslog import socket_buffer_status
+        syslog_status.update(socket_buffer_status())
         # Messages per minute (last 10 min) — query ClickHouse, not PostgreSQL
         from services.clickhouse_client import query_scalar as ch_scalar, received_since_clause
         since_sql, since_params = received_since_clause(now - timedelta(minutes=10))
@@ -647,10 +654,12 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
             pass
 
     # ── Await thread pool results ────────────────────────────────────────
-    sysinfo = await sysinfo_fut
+    sysinfo = await sysinfo_fut if sysinfo_fut is not None else {
+        "app_info": None, "system_info": None, "process_info": None}
     log_lines = await logs_fut if logs_fut is not None else []
 
     payload = {
+        "installation_details": _is_admin,
         "application": sysinfo["app_info"],
         "system": sysinfo["system_info"],
         "process": sysinfo["process_info"],
@@ -679,9 +688,33 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
         "logs": log_lines,
     }
     payload.update(_tenant_job_stats(request))
+    if not _is_admin:
+        _tenant_view(payload, await loop.run_in_executor(None, _read_version))
 
     from fastapi.responses import JSONResponse
     return JSONResponse(payload)
+
+
+def _tenant_view(payload: dict, version: str) -> None:
+    """Drop what describes the installation rather than the request's tenant.
+
+    Host name, platform, resources and process of the server, the connection
+    pool, the scheduler's job list, the sizes
+    of the whole database and of its largest tables, the shared syslog
+    buffer, the disk forecast and the timing of whichever dashboard load ran
+    last are the operator's.
+    """
+    payload["application"] = {"version": version}
+    for key in ("system", "process", "pool", "disk_forecast", "dashboard_perf"):
+        payload[key] = None
+    payload["top_tables"] = []
+    payload["scheduler_jobs"] = []
+    for key in ("db_size", "snapshot_count"):
+        payload["database"].pop(key, None)
+    if "error" in payload["database"]:
+        # The driver's text names SQL, host names and ports.
+        payload["database"] = {"error": "Database figures could not be read"}
+    payload["operational"]["syslog_status"].pop("buffer_size", None)
 
 
 def _format_duration(seconds: int) -> str:

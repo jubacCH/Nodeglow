@@ -259,6 +259,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   probe-only.
 
 ### Changed
+- System status: the server's details (host name, platform, CPU, memory and
+  disk, process, connection pool, background job list, database and table
+  sizes, dashboard timing) are shown to admins only (in a multi-tenant
+  installation, operators). Other users still see the installed version, the
+  state of each component and their own counts of hosts, integrations,
+  incidents, rules and messages.
 - System requirements (docs/OPERATIONS.md) now rest on a load test: 500 hosts,
   100 agents and 50 syslog messages/s, with measured memory, CPU, check round
   and page times. The syslog rate limits (`NODEGLOW_SYSLOG_RATE_MAX`,
@@ -490,6 +496,18 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - Deleting a single sign-on provider removes the tenant membership of the
   users who reached that tenant only through it, also when they have a
   single sign-on identity in another tenant. That tenant's membership stays.
+- UPS / NUT: the low-battery and replace-battery alerts fire again. Only the
+  first status flag was read, so `OB LB` (on battery, battery low) raised
+  "on battery" only and `OL RB` raised nothing. Overloaded (`OVER`) and
+  forced shutdown (`FSD`) now open critical incidents too, and the detail view
+  shows every flag and colours its status banner for them, also on mains power. Values the UPS does not report (many small units send no
+  voltages or load) are shown as unknown instead of 0 V and 0 %. A UPS name
+  upsd does not know, a driver that is not connected, stale data, a refused
+  or dropped connection and a timeout fail with a worded error (the unknown
+  name lists the names upsd has) instead of `ERR UNKNOWN-UPS` or an empty
+  message, and a connection upsd closes no longer keeps the collector busy.
+  The username and password fields say that reading needs none: upsd does not
+  check them for reading. Tested against Network UPS Tools 2.8.2.
 - Proxmox: the backup task logs kept in memory are kept per API token. Two
   integrations pointing at the same Proxmox with different tokens each read
   a log with their own token.

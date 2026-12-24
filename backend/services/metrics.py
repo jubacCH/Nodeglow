@@ -103,7 +103,7 @@ SYSLOG_MESSAGES_TOTAL = Counter(
 
 SYSLOG_MESSAGES_DROPPED = Counter(
     "nodeglow_syslog_messages_dropped_total",
-    "Syslog messages dropped due to rate limiting or buffer overflow.",
+    "Syslog messages dropped: rate limits, full buffers or queues, the kernel's UDP socket buffer (socket_buffer).",
     ["reason"],
 )
 

@@ -8,15 +8,16 @@ import { cn } from '@/lib/utils';
 import { KVList, KVRow, StatGrid, StatTile, UsageBar, fixed, isNum, tempClass, uptime, withUnit } from './parts';
 
 interface UpsData {
+  /** Every flag upsd reports, e.g. "OB LB DISCHRG". */
   status: string;
   status_label: string;
   on_battery: boolean;
-  battery_pct: number;
-  runtime_s: number;
-  load_pct: number;
-  input_voltage: number;
-  output_voltage: number;
-  battery_voltage: number;
+  battery_pct: number | null;
+  runtime_s: number | null;
+  load_pct: number | null;
+  input_voltage: number | null;
+  output_voltage: number | null;
+  battery_voltage: number | null;
   temp: number | null;
   power_w: number | null;
   manufacturer: string;
@@ -37,7 +38,12 @@ export function UpsDetail({ data }: { data: UpsData }) {
   const power: HealthState = data.on_battery === true ? 'warning' : data.on_battery === false ? 'ok' : 'unknown';
   // On battery with a low charge is critical.
   const battery = batteryState(data.battery_pct);
-  const banner: HealthState = power === 'warning' && battery === 'down' ? 'down' : power;
+  // Flags that open an incident colour the banner too, on mains power as well.
+  const flags = new Set(typeof data.status === 'string' ? data.status.split(/\s+/) : []);
+  const flagState: HealthState = ['LB', 'OVER', 'FSD'].some((f) => flags.has(f)) ? 'down' : flags.has('RB') ? 'warning' : 'ok';
+  const banner: HealthState =
+    flagState === 'down' || (power === 'warning' && battery === 'down') ? 'down'
+      : flagState === 'warning' ? 'warning' : power;
 
   return (
     <div className="space-y-6">
@@ -62,7 +68,7 @@ export function UpsDetail({ data }: { data: UpsData }) {
       {/* Key metrics */}
       <StatGrid>
         <StatTile label="Battery" value={fixed(data.battery_pct, 0)} unit="%" state={battery === 'down' || battery === 'warning' ? battery : undefined} />
-        <StatTile label="Runtime" value={data.runtime_s ? uptime(data.runtime_s) : null} />
+        <StatTile label="Runtime" value={uptime(data.runtime_s)} />
         <StatTile label="Load" value={fixed(data.load_pct)} unit="%" />
         <StatTile
           label="Temperature"

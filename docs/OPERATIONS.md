@@ -60,9 +60,18 @@ below come from a load test of `main` after 2.0.0 (December 2026, scripts in
   `{reason="rate_limit_global"}`. A central syslog server or a relay that
   forwards for many devices is one sender: raise `NODEGLOW_SYSLOG_RATE_MAX`
   for it (see [Advanced backend settings](#advanced-backend-settings)). Above
-  about 1000 UDP messages/s some datagrams are lost in the kernel's socket
-  buffer before Nodeglow sees them, and that loss is not counted yet. TCP
-  senders do not lose messages this way (TCP was not part of the test).
+  about 1000 UDP messages/s some datagrams can be lost in the kernel's socket
+  receive buffer before Nodeglow sees them (measured with the old default
+  buffer of 208 KB). Nodeglow asks for a 4 MB buffer
+  (`NODEGLOW_SYSLOG_UDP_RCVBUF`), but the kernel grants at most
+  `net.core.rmem_max`, often 208 KB; the backend logs the size it got at
+  startup. For high UDP rates raise the limit on the Docker host, e.g.
+  `sysctl -w net.core.rmem_max=4194304` (persist it in
+  `/etc/sysctl.d/`), and restart the backend. Losses that still happen are
+  counted in `nodeglow_syslog_messages_dropped_total{reason="socket_buffer"}`,
+  logged as a warning at most every five minutes, and System status shows
+  the Syslog receiver as degraded for ten minutes after one. TCP senders do
+  not lose messages this way (TCP was not part of the test).
 - Scaling out is not supported out of the box. `REDIS_URL` makes the rate
   limiter multi-process safe; scheduler leader election across several
   backend processes (only one runs the jobs) runs whenever `REDIS_URL`
@@ -1362,6 +1371,7 @@ it — see [INSTALL.md](INSTALL.md#customising-the-compose-file)).
 | `NODEGLOW_SSH_DEPLOY` | `nodeglow` | `auto` | Install agents over SSH from the server: `auto` (on, except in a multi-tenant build), `on`, `off` — see the API reference, "Install over SSH" |
 | `NODEGLOW_SYSLOG_RATE_MAX` | `nodeglow` | `500` | Syslog messages one sender address may send per window; more is dropped and counted (`reason="rate_limit_ip"`) |
 | `NODEGLOW_SYSLOG_RATE_WINDOW` | `nodeglow` | `10` | Length of the syslog rate-limit window in seconds |
+| `NODEGLOW_SYSLOG_UDP_RCVBUF` | `nodeglow` | `4194304` | Receive buffer in bytes the syslog UDP socket asks for; the kernel caps it at `net.core.rmem_max`. `0` keeps the kernel default. Datagrams that overflow it are counted (`reason="socket_buffer"`) |
 | `NODEGLOW_SYSLOG_GLOBAL_RATE_MAX` | `nodeglow` | `10000` | Syslog messages from all senders together per window (`reason="rate_limit_global"`) |
 | `NODEGLOW_SYSLOG_CLOCK_SKEW_HOURS` | `nodeglow` | `24` | How far a sender's clock may lag and its messages still show up in time-window queries |
 | `NODEGLOW_SYSLOG_TCP_IDLE_TIMEOUT` | `nodeglow` | `0` | Seconds a syslog TCP sender may stay silent before its connection is closed; `0` keeps it open. Persistent senders (rsyslog, syslog-ng) lose a message on every server-side close |
