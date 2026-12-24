@@ -451,7 +451,7 @@ CONTENT_KEYED_ROUTES = {
 # Answers that come before any row is looked up (validation):
 # accepted for B's id only when identical to the answer for an id that
 # exists in no tenant — no existence oracle.
-PRE_LOOKUP_STATUSES = {400, 402, 422}
+PRE_LOOKUP_STATUSES = {400, 422}
 
 # Long-lived streams: the walk would block on them. Covered by the stream
 # isolation tests below (and in test_tenant_auth_binding.py); the header
