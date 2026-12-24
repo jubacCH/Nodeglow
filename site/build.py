@@ -151,6 +151,7 @@ def build() -> None:
     shutil.rmtree(OUT, ignore_errors=True)
     (OUT / "img").mkdir(parents=True)
     log, posts, feats, ints = changelog(), news(), features(), integrations()
+    # The latest stable release: what install.sh installs, so its docs are the ones to follow.
     release = next(r for r in log if r["date"] and "-" not in r["version"])
 
     tokens = read("frontend/src/styles/tokens.gen.css")
@@ -184,7 +185,8 @@ the seven hosts behind it, not eight alarms.</p>
 <div class="install"><pre tabindex="0"><code>curl -fsSLO https://github.com/jubacCH/Nodeglow\\
 /releases/latest/download/install.sh
 sudo sh install.sh</code></pre>
-<p>Linux with Docker, 2 vCPU and 4 GB RAM or more. <a href="{REPO}/blob/main/docs/INSTALL.md">Installation guide</a></p></div>
+<p>Linux with Docker, 2 vCPU and 4 GB RAM or more. <a href="{REPO}/blob/v{release['version']}/docs/INSTALL.md">Installation guide</a>
+(for {release['version']}, the version this installs)</p></div>
 </div>
 <div class="wrap shot"><picture><source srcset="img/branch-light.png" media="(max-width: 560px) and (prefers-color-scheme: light)">
 <source srcset="img/branch-dark.png" media="(max-width: 560px)"><source srcset="img/topology-light.png" media="(prefers-color-scheme: light)">

@@ -68,8 +68,8 @@ source-available under a commercial license (see [Editions](#editions)).
 - **Alert rules** — custom conditions (contains, regex, numeric operators) on
   any field.
 - **Notifications** — Telegram, Discord, e-mail, webhook, Microsoft Teams,
-  Slack, ntfy, PagerDuty, Opsgenie and Jira Service Management. Channel
-  secrets are encrypted and write-only.
+  Slack, ntfy, PagerDuty, Opsgenie and Jira Service Management (the last
+  three not in 2.0.0). Channel secrets are encrypted and write-only.
 - **Inbound events** — other systems (Alertmanager, scripts) open and
   resolve incidents through the API.
 - **Maintenance windows** — one-off and recurring; hosts in a window are
@@ -160,6 +160,12 @@ Details: [LICENSING.md](LICENSING.md), [ee/README.md](ee/README.md).
 
 ### Install a release (recommended)
 
+This README and `docs/` describe `main`, which can be ahead of the latest
+release. `install.sh` installs the latest release; for exactly that version,
+read the docs at its tag (branch menu → Tags, or the
+[website](https://jubacch.github.io/Nodeglow/)'s "Installation guide" link).
+Larger differences are marked "Not in 2.0.0" here.
+
 Signed multi-arch images from GHCR, no build on your host:
 
 ```bash
@@ -174,6 +180,10 @@ Then open `http://<host>:8000` and finish the setup wizard right away — it
 creates the admin account.
 
 The wizard asks for the **setup token**, so that only the person installing can create the admin account: `install.sh` prints it (it is `NODEGLOW_SETUP_TOKEN` in `.env`). Started without the installer, the backend logs it at start (`docker compose logs nodeglow | grep 'Setup token'`).
+
+> **Not in 2.0.0.** The setup token comes with the next release. 2.0.0 prints
+> no token and its wizard asks for none: whoever reaches port 8000 first can
+> create the admin account, so finish the wizard right after the install.
 
 Requirements: Linux x86_64 or arm64, Docker Engine 20.10+ with Compose v2,
 2 vCPU / 4 GB RAM / 20 GB SSD. Everything else — editions, upgrades, backups,
