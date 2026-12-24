@@ -10,6 +10,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- Kubernetes: a **CA certificate** field for the cluster's own CA (the
+  `ca.crt` of the service account's token secret), so the API server can be
+  verified without turning Verify SSL off. Tested against the k3s v1.37.4 API
+  server with nodes and pods simulated by kwok: nodes, problem pods
+  (CrashLoopBackOff, ImagePullBackOff, pending), stalled deployments, pending
+  volume claims, pagination over 240 pods, the namespace filter, missing RBAC
+  permissions, a node that stops reporting, and recovery.
 - phpIPAM: the detail view lists every subnet with its description, section,
   used addresses, usage and phpIPAM's own threshold, and the address list
   shows each address's subnet. A subnet used up to its phpIPAM threshold opens
@@ -493,6 +500,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Kubernetes: an API server certificate that is not trusted was reported as
+  "ConnectError … No connection"; it is now named as a TLS verification
+  failure with OpenSSL's reason and a pointer to the CA certificate field.
 - The Hosts, Incidents and Agents pages, the Overview and the navigation
   badges open while ClickHouse is unreachable instead of failing with HTTP 500.
   Rows come from PostgreSQL without live values, hosts show "No data" with the
