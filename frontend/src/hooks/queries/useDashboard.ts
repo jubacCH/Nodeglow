@@ -45,6 +45,11 @@ export function useSummary() {
   });
 }
 
+/** ClickHouse could not be read for the newest summary (banner, freshness texts). */
+export function useMetricsUnavailable(): boolean {
+  return useSummary().data?.metrics_unavailable === true;
+}
+
 export function useNavCounts() {
   return useQuery({
     queryKey: ['nav-counts'],

@@ -102,6 +102,17 @@ def _no_background_notification_retries(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _reset_live_metrics_backoff():
+    """A failed live read backs off process-wide (services.live_metrics);
+    one test's simulated outage must not blank the next test's values."""
+    from services import live_metrics
+
+    live_metrics.reset()
+    yield
+    live_metrics.reset()
+
+
+@pytest.fixture(autouse=True)
 def _reset_syslog_host_cache():
     """The syslog host cache (hosts per tenant and site, allowlists, the
     tenant count the direct listener's "auto" mode reads) is process-global."""

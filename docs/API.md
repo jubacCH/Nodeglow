@@ -381,6 +381,16 @@ level documentation (German): [design/05-dashboard-api.md](design/05-dashboard-a
 **`GET /summary`** — `generated_at`, `incidents` (open counts), `hosts`
 (`total`, `by_state`, `attention`), `probes` (`total`, `stale`,
 `stale_unused`) and related counts for the navigation badges.
+`metrics_unavailable` is `true` while ClickHouse cannot be read: host states
+are then `unknown` with the reason "Metrics store unreachable".
+
+**ClickHouse unreachable.** The lists (`/api/v1/hosts`, `/api/v1/incidents`,
+`/api/v1/agents`, host and incident detail) keep answering from PostgreSQL;
+live values (latency, uptime, last check, agent CPU/memory/disk) are `null`.
+Endpoints that consist only of ClickHouse data (host and agent history and
+series, incident latency) answer `503` with `{"detail": "Metrics store
+unreachable"}` and a `Retry-After` header. A read waits at most 5 s, and for
+15 s after a failed read no further read is tried.
 
 **`POST /me/seen`** returns `{"dashboard_seen_at", "previous_seen_at"}`.
 

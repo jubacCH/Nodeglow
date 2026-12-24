@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Iterable
 
+from services import live_metrics
 from services import probes as probe_svc
 from services import maintenance as maint_svc
 
@@ -170,6 +171,7 @@ def evaluate(
     global_latency_threshold: float | None = None,
     incidents: list[dict] | None = None,
     upstream_down: str | None = None,
+    metrics_unavailable: bool = False,
 ) -> HostState:
     """The state of one host. Pure: every input is passed in.
 
@@ -179,6 +181,8 @@ def evaluate(
     ``probe_missing`` marks a host whose probe_id points at no agent.
     ``incidents`` are the open incidents naming the host ({id, rule, title}).
     ``upstream_down`` names a down ancestor in the topology, for the reason.
+    ``metrics_unavailable`` means the check results could not be read at all
+    (ClickHouse unreachable): the host is unknown, and the reason says why.
     """
     latest = latest or {}
     observed_at = _naive(latest.get("timestamp"))
@@ -225,6 +229,8 @@ def evaluate(
         window = core_window_seconds(ping_interval)
         checker = "core"
 
+    if metrics_unavailable:
+        return HostState(STATE_UNKNOWN, live_metrics.REASON, None, "metrics store unreachable")
     if success is None or observed_at is None:
         return HostState(STATE_UNKNOWN, "No check result yet", observed_at, "no check result yet")
     if age is not None and age > window:
@@ -384,17 +390,19 @@ async def host_states(
     """State per host id for the given hosts, batched.
 
     Pass ``latest`` / ``windows`` / ``topology`` when the caller already has
-    them; otherwise they are loaded here (one ClickHouse query for latest).
+    them; otherwise they are loaded here (one ClickHouse query for latest,
+    through :mod:`services.live_metrics`). A ``latest`` that is
+    :class:`services.live_metrics.Unavailable` makes every observed host
+    unknown with the reason "Metrics store unreachable".
     ``topology="auto"`` loads the (cached) topology only when some host is
     down, to name a down upstream device in its reason; ``None`` skips that.
     """
-    from services import clickhouse_client as ch
-
     if not hosts:
         return {}
     now = now or datetime.utcnow()
     if latest is None:
-        latest = await ch.get_latest_ping_per_host([h.id for h in hosts])
+        latest = await live_metrics.latest_pings([h.id for h in hosts])
+    unavailable = live_metrics.is_unavailable(latest)
     if windows is None:
         windows = await maint_svc.load_windows(db)
     if incidents_by_host is None:
@@ -416,6 +424,7 @@ async def host_states(
             ping_interval=ping_interval,
             global_latency_threshold=global_latency,
             incidents=incidents_by_host.get(h.id),
+            metrics_unavailable=unavailable,
         )
     if not topology:
         return first

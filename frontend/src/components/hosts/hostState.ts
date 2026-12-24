@@ -85,7 +85,14 @@ export function formatDateTime(iso: string | null | undefined): string {
  * Freshness in words. Unknown never reads like a healthy reading:
  * "No data since 14:02 (12m ago)" / "Never observed".
  */
-export function observedText(state: HostState, observedAt: string | null | undefined): string {
+export function observedText(
+  state: HostState,
+  observedAt: string | null | undefined,
+  metricsUnavailable = false,
+): string {
+  // ClickHouse unreachable: the newest check could not be read, so there is
+  // no time to show — "never observed" would be wrong.
+  if (metricsUnavailable && !observedAt && state === 'unknown') return 'Last data unknown';
   if (state === 'disabled') return observedAt ? `Monitoring off · last check ${timeAgo(observedAt)}` : 'Monitoring off';
   if (!observedAt) return state === 'maintenance' ? 'No check yet' : 'Never observed';
   if (state === 'unknown') return `No data since ${formatDateTime(observedAt)} (${timeAgo(observedAt)})`;
