@@ -348,6 +348,8 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
         pass
 
     # ── Integration health (LATERAL join) ────────────────────────────────
+    from services.integration_alerts import explain_failure
+
     integration_summary = []
     try:
         # Raw SQL: the tenant predicate is explicit — it is also the leading
@@ -371,7 +373,7 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
                 "name": r.name,
                 "ok": r.ok,
                 "last_check": localtime(r.ts, "%H:%M:%S") if r.ts else "—",
-                "error": r.error[:100] if r.error else None,
+                "error": explain_failure(r.error)[:300] if r.ok is False else None,
             })
     except Exception:
         pass
