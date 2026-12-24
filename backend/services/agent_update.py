@@ -9,7 +9,8 @@ Agents that know about it send ``"update": {"error", "failed_since",
 "attempts"}`` with every heartbeat while their update checks fail, and
 ``"update": {"ok": true}`` once one succeeds. Before its first check after a
 start an agent leaves the key out: that says nothing, so the server keeps what
-it knew and a restart neither clears a failure nor restarts its clock. The
+it knew and neither a restart nor a host that was off clears a failure or
+restarts its clock. The
 server keeps the last report on the agent
 (``agents.update_status``), shows it on the agent pages, and after a day of
 failures opens a warning incident (rule ``agent_update_failing``), resolved by
@@ -34,11 +35,13 @@ FAILING_AFTER = timedelta(days=1)
 
 MAX_ERROR_LEN = 300
 
-# How long a failure is kept without being reported again. An agent checks
-# every five minutes and right after its start, and says nothing only before
-# that first check (or while a deploy runs): a restart stays well inside.
-# Longer silence means an agent that cannot report (replaced by an older
-# build): its last word is no longer news.
+# How long a failure is kept while heartbeats come in without a report. An
+# agent checks every five minutes and right after its start, and says nothing
+# only before that first check (or while a deploy runs): a restart stays well
+# inside. Heartbeats without a report for longer mean an agent that cannot
+# report (replaced by an older build): its last word is no longer news.
+# Measured from the first such heartbeat, not from the last report, so a host
+# that was off for hours or days keeps its failure and its start.
 KEEP_UNREPORTED = timedelta(hours=1)
 
 
@@ -92,23 +95,26 @@ def merge_status(stored: Optional[str], reported: Any, now: datetime,
     text (the key missing before the agent's first check, an old agent, a
     malformed value) keeps what is stored; an old agent never reported a
     failure, so nothing is stored for it. The start of the failures never lies
-    in the future, and survives an agent restart: the agent counts from its
-    own start, the server keeps the earlier time. A failure not reported again
-    for ``KEEP_UNREPORTED`` is dropped by the next heartbeat without one.
+    in the future, and survives an agent restart and any downtime: the agent
+    counts from its own start, the server keeps the earlier time. Once
+    heartbeats have come in without a report for ``KEEP_UNREPORTED`` (counted
+    from the first of them, in ``unreported_since``), the failure is dropped.
     """
     keep = None if version_changed else stored
     previous = _load(keep)
-    if previous is not None:
-        reported_at = _parse_ts(previous.get("reported_at"))
-        if reported_at is None or now - reported_at > KEEP_UNREPORTED:
-            keep, previous = None, None
-    if not isinstance(reported, dict):
-        return keep
-    if reported.get("ok") is True:
+    if isinstance(reported, dict) and reported.get("ok") is True:
         return None
-    error = reported.get("error")
+    error = reported.get("error") if isinstance(reported, dict) else None
     error = _clean(error) if isinstance(error, str) else ""
     if not error:
+        if previous is None:
+            return None
+        unreported_since = _parse_ts(previous.get("unreported_since"))
+        if unreported_since is None:
+            previous["unreported_since"] = now.replace(microsecond=0).isoformat()
+            return json.dumps(previous, sort_keys=True)
+        if now - unreported_since > KEEP_UNREPORTED:
+            return None
         return keep
     since = _parse_ts(reported.get("failed_since")) or now
     since = min(since, now)

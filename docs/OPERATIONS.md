@@ -422,9 +422,12 @@ hash and then requires a signature according to its **trust mode**:
   the agent page and the host's agent card show "Self-update failing since …";
   after a day of failures a warning incident **Self-update failing** opens,
   and it resolves once a check succeeds, the agent runs a new version, or the
-  agent is disabled or removed. Restarting the agent does not clear the
-  failure or restart the day: the server keeps what it knew until the agent's
-  next check. Agents older than this change do not report failures.
+  agent is disabled or removed. Restarting the agent or switching its host
+  off for hours or days does not clear the failure or restart the day: the
+  server keeps what it knew until the agent's next check. Only when the agent
+  keeps sending heartbeats without a report for an hour (it was replaced by a
+  build that cannot report) is the failure dropped. Agents older than this
+  change do not report failures.
 
 ---
 

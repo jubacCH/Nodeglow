@@ -88,7 +88,10 @@ def test_an_offset_timestamp_is_stored_as_utc():
 def test_only_a_working_check_or_a_new_version_clears_a_failure():
     stored = _status(30)
     for nothing in (None, "broken", 7, [], {}, {"ok": False}, {"ok": "yes"}, {"error": ""}):
-        assert upd.merge_status(stored, nothing, NOW) == stored, nothing
+        kept = json.loads(upd.merge_status(stored, nothing, NOW))
+        assert kept.pop("unreported_since") == NOW.isoformat(), nothing
+        assert kept == json.loads(stored), nothing
+        assert upd.merge_status(None, nothing, NOW) is None, nothing
     assert upd.merge_status(stored, {"ok": True}, NOW) is None
     # The update went through (or the agent was reinstalled): a new start.
     assert upd.merge_status(stored, None, NOW, version_changed=True) is None
@@ -97,23 +100,57 @@ def test_only_a_working_check_or_a_new_version_clears_a_failure():
     assert got["failed_since"] == NOW.isoformat()
 
 
-def test_a_failure_not_reported_again_for_an_hour_lapses():
+def test_a_failure_lapses_after_an_hour_of_heartbeats_without_a_report():
     """An agent replaced by a build that cannot report says nothing forever:
     its last failure must not stay (and keep an incident open) for good."""
     stored = _status(30)
-    later = NOW + upd.KEEP_UNREPORTED
-    assert upd.merge_status(stored, None, later) == stored
-    assert upd.merge_status(stored, None, later + timedelta(seconds=1)) is None
-    # Reported again in time: the clock restarts from the latest report.
-    again = upd.merge_status(stored, {"error": "e", "failed_since": NOW.isoformat(),
-                                      "attempts": 1}, later)
-    assert json.loads(again)["reported_at"] == later.isoformat()
-    assert json.loads(again)["failed_since"] == (NOW - timedelta(hours=30)).isoformat()
-    assert upd.merge_status(again, None, later + upd.KEEP_UNREPORTED) == again
+    first = upd.merge_status(stored, None, NOW + timedelta(minutes=1))
+    assert json.loads(first)["unreported_since"] == (NOW + timedelta(minutes=1)).isoformat()
+    # Counted from the first heartbeat without a report, not from the last one.
+    later = NOW + timedelta(minutes=1) + upd.KEEP_UNREPORTED
+    assert upd.merge_status(first, None, later) == first
+    assert upd.merge_status(first, None, later + timedelta(seconds=1)) is None
+    # Reported again in time: the count starts over, the start of the failures stays.
+    again = json.loads(upd.merge_status(first, {"error": "e", "failed_since": later.isoformat(),
+                                                "attempts": 1}, later))
+    assert "unreported_since" not in again
+    assert again["reported_at"] == later.isoformat()
+    assert again["failed_since"] == (NOW - timedelta(hours=30)).isoformat()
     # A failing report after the lapse starts a new run.
-    fresh = json.loads(upd.merge_status(stored, {"error": "e", "failed_since": later.isoformat(),
-                                                 "attempts": 1}, later + timedelta(hours=1, seconds=1)))
+    fresh = json.loads(upd.merge_status(None, {"error": "e", "failed_since": later.isoformat(),
+                                               "attempts": 1}, later + timedelta(seconds=2)))
     assert fresh["failed_since"] == later.isoformat()
+
+
+async def test_a_host_that_was_off_keeps_its_failure_and_its_incident(db):
+    """Off for hours (a nightly shutdown, a laptop): the agent restarts, sends
+    one heartbeat before its first check, then fails again counting from its
+    own start. Neither the earlier start nor the open incident may go."""
+    web = _agent("web", _status(25))
+    db.add(web)
+    await db.flush()
+    await _sync(db)
+    assert len(await _open(db)) == 1
+
+    back = NOW + timedelta(hours=2)
+    web.update_status = upd.merge_status(web.update_status, None, back)
+    assert await _sync(db, back) == []
+    web.update_status = upd.merge_status(
+        web.update_status, {"error": "e", "failed_since": back.isoformat(), "attempts": 1},
+        back + timedelta(minutes=1))
+    assert json.loads(web.update_status)["failed_since"] == (NOW - timedelta(hours=25)).isoformat()
+    assert await _sync(db, back + timedelta(minutes=2)) == []
+    assert len(await _open(db)) == 1
+
+    # Days off work the same way.
+    away = back + timedelta(days=3)
+    web.update_status = upd.merge_status(web.update_status, None, away)
+    web.update_status = upd.merge_status(
+        web.update_status, {"error": "e", "failed_since": away.isoformat(), "attempts": 1},
+        away + timedelta(minutes=1))
+    assert json.loads(web.update_status)["failed_since"] == (NOW - timedelta(hours=25)).isoformat()
+    assert await _sync(db, away + timedelta(minutes=2)) == []
+    assert len(await _open(db)) == 1
 
 
 def test_control_characters_in_the_error_come_out_clean():
