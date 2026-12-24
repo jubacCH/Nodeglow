@@ -270,15 +270,33 @@ cp /safe/place/.env .env                          # your saved .env (SECRET_KEY!
 cp -a /safe/place/data/. data/                    # if you saved data/
 docker compose up -d db
 gunzip -c backup.dump.gz | docker compose exec -T db \
-  pg_restore -U nodeglow -d nodeglow --clean --if-exists
+  pg_restore -U nodeglow -d nodeglow --clean --if-exists --no-privileges
 docker compose up -d
 ```
 
 If you are restoring into an installation that already ran, stop the app first
 (`docker compose stop nodeglow frontend`) and restore as above. The backend
 applies outstanding migrations on start, so a dump from an older version is
-fine. Check afterwards that the backend log line
-`Encryption key fingerprint: …` matches the fingerprint you escrowed.
+fine.
+
+`--no-privileges` leaves out the dump's grants to the app user
+`nodeglow_app`: on a fresh host that user does not exist until the backend
+first starts, and the backend grants it everything it needs on every start.
+A successful restore:
+
+- `pg_restore` prints nothing and exits 0 (`echo $?` right after it shows `0`).
+- After `docker compose up -d`, `docker compose logs nodeglow` shows
+  `row-level security enabled and forced on N tenant tables; app role
+  nodeglow_app` (or `prepared, switched off` with `NODEGLOW_RLS=off`) and
+  `Encryption key fingerprint: …`, which must match the fingerprint you
+  escrowed. A different fingerprint means a different `SECRET_KEY`: stop and
+  put the right `.env` in place.
+
+Restored without `--no-privileges`, `pg_restore` reports one error per grant,
+`role "nodeglow_app" does not exist`, and exits 1. Those errors are harmless —
+the data is restored and the next start adds the grants — but any other error
+is not. Do not use `SKIP_MIGRATIONS=1` for the first start after a restore;
+that start is what re-applies the grants.
 
 ---
 

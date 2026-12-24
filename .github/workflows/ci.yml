@@ -306,6 +306,13 @@ jobs:
           DATA_DIR: ${{ runner.temp }}/nodeglow-data
         run: python -m pytest -q -rs tests/test_migrations_tenancy_pg.py tests/test_pg_rls.py tests/test_tenant_keys_pg.py
 
+      # The documented pg_dump / pg_restore commands (INSTALL.md, OPERATIONS.md)
+      # on two clusters of their own: a fresh one, where nodeglow_app does not
+      # exist yet, and the same database again after a start.
+      - name: documented restore onto a fresh host is clean
+        working-directory: backend
+        run: sh tests/restore_fresh_host.sh
+
       - name: entrypoint runs migrations and honours SKIP_MIGRATIONS
         working-directory: backend
         run: |

@@ -368,15 +368,25 @@ docker compose exec -T db pg_dump -U nodeglow -Fc nodeglow | gzip > backup.dump.
 docker compose stop nodeglow frontend
 
 gunzip -c backup.dump.gz | docker compose exec -T db \
-  pg_restore -U nodeglow -d nodeglow --clean --if-exists
+  pg_restore -U nodeglow -d nodeglow --clean --if-exists --no-privileges
 
 docker compose start nodeglow frontend
 ```
 
 The container applies any outstanding migrations on start, so restoring an
-older dump onto newer code is safe. Check the backend log afterwards: the line
-`Encryption key fingerprint: …` must match the fingerprint you escrowed with
-the key (next section), otherwise the restored credentials will not decrypt.
+older dump onto newer code is safe. `--no-privileges` skips the dump's grants
+to `nodeglow_app`, which may not exist yet (a new host or a new PostgreSQL
+cluster); the backend grants them again on every start, so do not start it
+with `SKIP_MIGRATIONS=1` right after a restore.
+
+A successful restore prints nothing and exits 0. Check the backend log
+afterwards: `row-level security enabled and forced on N tenant tables; app
+role nodeglow_app` (or `prepared, switched off` with `NODEGLOW_RLS=off`), and
+the line `Encryption key fingerprint: …` must match the fingerprint you
+escrowed with the key (next section), otherwise the restored credentials will
+not decrypt. Without `--no-privileges`, errors `role "nodeglow_app" does not
+exist` on `GRANT` statements and exit code 1 are harmless; any other error is
+not.
 
 ---
 
@@ -605,10 +615,11 @@ RLS. The backend logs a warning saying so.
   system bypass (`nodeglow.system`) that the app role can set itself.
 - The owner's password is in the backend container's environment, because
   the container runs the migrations before the app starts.
-- A dump restored into a **new** PostgreSQL cluster references `nodeglow_app`
-  in its grants; `pg_restore` reports those statements as errors when the
-  role does not exist yet. Harmless — the next start creates the role and
-  the grants.
+- A dump references `nodeglow_app` in its grants. The documented restore
+  uses `pg_restore --no-privileges` and the next start creates the role and
+  the grants ([Restoring](#restoring)). Restored without that flag into a
+  **new** PostgreSQL cluster, `pg_restore` reports those statements as errors;
+  harmless, for the same reason.
 
 ### The audit log is append-only
 

@@ -329,6 +329,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   customer's router).
 
 ### Fixed
+- The documented database restore (INSTALL.md "Restore onto a fresh host",
+  OPERATIONS.md "Restoring") now uses `pg_restore --no-privileges`. On a fresh
+  host the app user `nodeglow_app` does not exist before the first start, so
+  the previous command reported one error per grant and exited 1 although the
+  restore had worked; the backend re-applies the grants on every start. Both
+  documents now say what a successful restore looks like. A CI job runs the
+  documented commands against a fresh and an existing PostgreSQL cluster.
 - Proxmox backups no longer read as overdue when the API token is read-only
   (`PVEAuditor`). Proxmox hides backup files from such a token without an
   error. Nodeglow now also reads the results from the vzdump task logs, which
