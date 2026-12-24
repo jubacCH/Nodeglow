@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import time
 
 import pytest
 
@@ -635,6 +636,98 @@ def test_lost_ssh_session_while_pulling_pins_the_running_version(tmp_path):
     assert f"ClickHouse stays on {CH_OLD}" in err
     assert host.compose_file() == compose(CH_OLD)
     assert host.docker["started"] == []
+
+
+def _interrupt_during(host, tmp_path, exec_target, sig):
+    """Run the upgrade under dash and send SIG to its process group while
+    `docker exec EXEC_TARGET` polls the server, like a lost SSH session or Ctrl-C."""
+    flag = tmp_path / "polling"
+    script = (host.prelude() + 'set_traps\n'
+              'clickhouse_plan\nclickhouse_pull\nclickhouse_arm\n'
+              'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+              f'docker() {{ if [ "$1 $2" = "exec {exec_target}" ]; then '
+              f'echo x > "{flag}"; /bin/sleep 30; fi; command docker "$@"; }}\n'
+              'start_stack() { echo STACK_STARTED; }\nprint_summary() { :; }\n'
+              'start_or_prepare\necho NOT_REACHED\n')
+    proc = subprocess.Popen(["/bin/dash", "-c", script], env=host.env(), text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            start_new_session=True)
+    try:
+        for _ in range(600):
+            if flag.exists() or proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        assert flag.exists(), "never reached the poll"
+        os.killpg(proc.pid, sig)
+        out, err = proc.communicate(timeout=30)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+    assert "NOT_REACHED" not in out and "STACK_STARTED" not in out
+    return proc.returncode, err
+
+
+@pytest.mark.parametrize("sig,rc", [(signal.SIGHUP, 129), (signal.SIGINT, 130)])
+def test_interrupt_during_a_step_pins_the_newest_version_started(tmp_path, sig, rc):
+    """A lost SSH session or Ctrl-C while 25.8 opens the data: the compose
+    file must not name 26.8 next to data 26.3 has not opened, and the step
+    server must not stay on the data."""
+    if not os.path.exists("/bin/dash"):
+        pytest.skip("needs dash")
+    host = Host(tmp_path)
+    code, err = _interrupt_during(host, tmp_path, "nodeglow-clickhouse-step-25.8", sig)
+    assert code == rc, err
+    assert host.compose_file() == compose(f"{CH}:25.8-alpine")
+    assert (host.install / ".clickhouse-data-version").read_text() == "25.8\n"
+    st = host.docker
+    assert st["left"] == {}
+    assert st["started"] == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine"]
+    assert "run install.sh again" in err.lower()
+
+    # Running install.sh again starts 25.8 once more, then goes on.
+    r = host.upgrade()
+    assert r.returncode == 0, r.stderr
+    assert host.docker["started"][2:] == [f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert host.docker["running"] == CH_NEW
+    assert host.compose_file() == compose(CH_NEW)
+    assert not (host.install / ".clickhouse-data-version").exists()
+
+
+def test_interrupt_after_a_parallel_recreate_keeps_the_target(tmp_path):
+    """ClickHouse was recreated on 26.8 by someone else during the step: an
+    interrupt must not pin the compose file below what may have opened the data."""
+    if not os.path.exists("/bin/dash"):
+        pytest.skip("needs dash")
+    host = Host(tmp_path, recreate_at=f"{CH}:25.8-alpine")
+    code, err = _interrupt_during(host, tmp_path, "nodeglow-clickhouse-step-25.8",
+                                  signal.SIGHUP)
+    assert code == 129, err
+    assert host.compose_file() == compose(CH_NEW)
+    assert host.docker["left"] == {}
+    assert "recreated" in err
+
+
+@pytest.mark.parametrize("sig,rc", [(signal.SIGHUP, 129), (signal.SIGINT, 130)])
+def test_interrupt_while_the_target_starts_keeps_the_target(tmp_path, sig, rc):
+    """Every step ran: the compose file names 26.8, the record stays until
+    26.8 answers, and running install.sh again finishes."""
+    if not os.path.exists("/bin/dash"):
+        pytest.skip("needs dash")
+    host = Host(tmp_path, slow_start=1000)
+    code, err = _interrupt_during(host, tmp_path, "ch1", sig)
+    assert code == rc, err
+    assert host.compose_file() == compose(CH_NEW)
+    assert (host.install / ".clickhouse-data-version").read_text() == "26.8\n"
+    assert host.docker["left"] == {}
+    assert "26.8 starts" in err
+    st = host.docker
+    st["silent"] = 0
+    host.state.write_text(json.dumps(st))
+    r = host.upgrade()
+    assert r.returncode == 0, r.stderr
+    assert host.docker["started"] == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine",
+                                      f"{CH}:26.3-alpine"]
+    assert host.docker["running"] == CH_NEW
 
 
 def test_step_cleanup_failure_pins_the_running_version(tmp_path):

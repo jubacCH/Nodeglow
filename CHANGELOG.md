@@ -343,7 +343,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   installation directory before it starts, so a move that is interrupted or
   fails (updater restarted, host rebooted, SSH session lost) starts it once
   more on the next attempt, removes step containers left behind, and goes on
-  from there.
+  from there. An `install.sh` that is interrupted during the move (Ctrl-C,
+  SSH session lost) removes its step container and pins the compose file to
+  that version before it exits.
   An update from 2.0.0 runs 2.0.0's updater, which has no such step: it
   installs the 26.8 compose file but leaves ClickHouse on 24.8. The new
   updater notices this when it starts and moves ClickHouse up as an update

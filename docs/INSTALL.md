@@ -385,6 +385,10 @@ version starts. If the move is interrupted (lost SSH session, host restart)
 or fails, run `install.sh` again: it removes step containers left behind,
 starts the recorded version once more, since nothing confirms that it
 finished, and goes on from there, never with an older one. The updater reads and writes the same file.
+If `install.sh` itself is interrupted during the move (Ctrl-C, the SSH session
+drops), it removes the step container and pins `docker-compose.yml` to the
+newest version started before it exits, so a plain `docker compose up -d`
+starts that version, not the new one.
 The file is removed when ClickHouse runs on the new version.
 If ClickHouse cannot be stopped for the move, both tools start it again on
 the version it ran, or say that it may be stopped and how to start it.

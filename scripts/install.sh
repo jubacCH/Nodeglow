@@ -74,6 +74,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 cleanup() {
     clickhouse_keep_running
+    clickhouse_interrupted
     if [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ]; then
         rm -rf "$WORK_DIR"
     fi
@@ -216,6 +217,8 @@ CH_FROM_GOOD=""       # image of CH_FROM: where ClickHouse stays if nothing was 
 CH_REOPEN=0           # 1: CH_FROM comes from the record and is started once more
 CH_MOVE=0             # 1: ClickHouse must be moved (data or stopped container behind)
 CH_UNSTARTED=0        # 1: the new compose file is in place, but no version was started yet
+CH_WALKING=0          # 1: the walk started a version on the data, ClickHouse is not on CH_TO yet
+CH_HELD=""            # during the walk: image of the newest version started on the data
 # Progress of a walk, next to the compose file (the updater uses the same
 # file): the newest version started on the data, written before each start.
 # Removed when ClickHouse answers on the new version.
@@ -504,6 +507,7 @@ clickhouse_hold() {
     # older than IMAGE (the newest version started on the data) may run on it
     # again, even if IMAGE is the one that failed. Pin it, start ClickHouse
     # on it and stop with MESSAGE and the next step.
+    CH_WALKING=0
     v=$(ch_version "$1")
     # Someone else (a parallel `docker compose up -d`) recreated ClickHouse
     # meanwhile, on the compose file's CH_TO: pinning lower would start an
@@ -546,6 +550,42 @@ clickhouse_keep_running() {
     fi
 }
 
+clickhouse_interrupted() {
+    # On exit during the walk without clickhouse_hold (a lost SSH session,
+    # Ctrl-C): the same rule, without starting anything. No step server may
+    # stay on the data, and the compose file must name CH_HELD, the newest
+    # version started on it, so that a plain `docker compose up -d` cannot
+    # start CH_TO on data an LTS release in between has not opened.
+    [ "$CH_WALKING" = 1 ] || return 0
+    CH_WALKING=0
+    held_v=$(ch_version "$CH_HELD")
+    if [ "$CH_HELD" = "$CH_TO_IMAGE" ]; then
+        # Every step ran; the compose file names CH_TO, which may be starting.
+        printf '%s\n' "install.sh was interrupted while ClickHouse $CH_TO starts on the data. docker-compose.yml names $CH_TO_IMAGE, which may run on it now. Run install.sh again to finish the upgrade." >&2
+        return 0
+    fi
+    if ids=$(docker ps -a -q --filter "label=$CH_STEP_LABEL=$CH_CONTAINER" 2>/dev/null); then
+        for id in $ids; do
+            docker rm -f "$id" >/dev/null 2>&1 \
+                || printf '%s\n' "warning: could not remove ClickHouse step container $id, which may still use the data: docker rm -f $id" >&2
+        done
+    else
+        printf '%s\n' "warning: could not list the ClickHouse step containers; remove any nodeglow-clickhouse-step-* container before starting ClickHouse: docker rm -f <name>" >&2
+    fi
+    # A parallel `docker compose up -d` recreated ClickHouse on CH_TO: pinning
+    # lower would start an older version on data CH_TO may have opened.
+    if now=$(dc ps -a -q clickhouse 2>/dev/null | head -n1) && [ -n "$now" ] \
+            && [ "$now" != "$CH_CONTAINER" ]; then
+        printf '%s\n' "install.sh was interrupted, and the ClickHouse container was recreated meanwhile; docker-compose.yml stays at $CH_TO_IMAGE. Check cd $INSTALL_DIR && docker compose ps clickhouse and docker compose logs clickhouse." >&2
+        return 0
+    fi
+    if pin_clickhouse "$CH_HELD"; then
+        printf '%s\n' "install.sh was interrupted while moving ClickHouse; ClickHouse is stopped. docker-compose.yml pins $CH_HELD, the newest version started on the data. Run install.sh again: it continues from $held_v to $CH_TO and never starts an older version." >&2
+    else
+        printf '%s\n' "warning: install.sh was interrupted while moving ClickHouse, and docker-compose.yml could not be changed: it names $CH_TO_IMAGE, but the data was last opened by $held_v. Set its clickhouse image to $CH_HELD by hand before any docker compose up, never older, then run install.sh again." >&2
+    fi
+}
+
 clickhouse_walk() {
     # Move the data through every LTS release between CH_FROM and CH_TO.
     # start_or_prepare then recreates ClickHouse on CH_TO.
@@ -554,6 +594,9 @@ clickhouse_walk() {
     docker stop -t 120 "$CH_CONTAINER" >/dev/null || clickhouse_stop_failed
     # From here on a version gets started on the data: clickhouse_hold
     # decides where ClickHouse stays after a failure.
+    # An interrupt does the same without starting (clickhouse_interrupted).
+    CH_HELD=$CH_FROM_GOOD
+    CH_WALKING=1
     CH_UNSTARTED=0
     held=$CH_FROM_GOOD
     for image in $CH_STEPS; do
@@ -561,6 +604,7 @@ clickhouse_walk() {
         clickhouse_mark "$v" \
             || clickhouse_hold "$held" "cannot record the ClickHouse progress in $INSTALL_DIR/$CH_MARKER"
         held=$image
+        CH_HELD=$image
         info "ClickHouse: starting $v once on the data"
         clickhouse_start_once "$image" "$v" \
             || clickhouse_hold "$held" "ClickHouse $v did not come up on the data (logs above)"
@@ -568,6 +612,8 @@ clickhouse_walk() {
     done
     clickhouse_mark "$CH_TO" \
         || clickhouse_hold "$held" "cannot record the ClickHouse progress in $INSTALL_DIR/$CH_MARKER"
+    # Every step opened the data: CH_TO may start on it now.
+    CH_HELD=$CH_TO_IMAGE
 }
 
 clickhouse_done() {
@@ -580,7 +626,7 @@ clickhouse_done() {
         id=$(dc ps -q clickhouse 2>/dev/null | head -n1 || true)
         if [ -n "$id" ]; then
             case "$(docker exec "$id" clickhouse-client --query 'SELECT version()' 2>/dev/null || true)" in
-                "$CH_TO".*) rm -f "$INSTALL_DIR/$CH_MARKER"; return 0 ;;
+                "$CH_TO".*) CH_WALKING=0; rm -f "$INSTALL_DIR/$CH_MARKER"; return 0 ;;
             esac
         fi
         sleep 2
@@ -699,7 +745,7 @@ set_traps() {
     trap 'exit 130' INT TERM
     # dash does not run the EXIT trap for a signal it does not trap: a lost
     # SSH session (HUP) or a closed output pipe must still run cleanup, which
-    # pins ClickHouse back (clickhouse_keep_running).
+    # pins ClickHouse back (clickhouse_keep_running, clickhouse_interrupted).
     trap 'exit 129' HUP
     trap 'exit 141' PIPE
 }
@@ -1055,10 +1101,11 @@ start_or_prepare() {
     # `up` also starts the new updater, whose start-up check must find
     # ClickHouse on CH_TO, not still stopped on its old image.
     if [ "$CH_MOVE" = 1 ]; then
+        # A failure here has its own message; CH_TO is the version to keep.
         dc up -d --no-deps clickhouse >/dev/null \
-            || die "could not start ClickHouse $CH_TO on the data; check: cd $INSTALL_DIR && docker compose logs clickhouse, then run: docker compose up -d"
+            || { CH_WALKING=0; die "could not start ClickHouse $CH_TO on the data; check: cd $INSTALL_DIR && docker compose logs clickhouse, then run: docker compose up -d"; }
         clickhouse_done \
-            || die "ClickHouse $CH_TO was started on the data but does not answer; nothing else was started. Check: cd $INSTALL_DIR && docker compose logs clickhouse, then run: docker compose up -d"
+            || { CH_WALKING=0; die "ClickHouse $CH_TO was started on the data but does not answer; nothing else was started. Check: cd $INSTALL_DIR && docker compose logs clickhouse, then run: docker compose up -d"; }
         if [ "$NO_START" = 1 ]; then
             ok "ClickHouse moved to $CH_TO and running; nothing else was started"
         else
