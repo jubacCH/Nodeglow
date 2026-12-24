@@ -251,6 +251,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   probe-only.
 
 ### Changed
+- System requirements (docs/OPERATIONS.md) now rest on a load test: 500 hosts,
+  100 agents and 50 syslog messages/s, with measured memory, CPU, check round
+  and page times. The syslog rate limits (`NODEGLOW_SYSLOG_RATE_MAX`,
+  `NODEGLOW_SYSLOG_RATE_WINDOW`, `NODEGLOW_SYSLOG_GLOBAL_RATE_MAX`) are
+  documented. The load test scripts are in `tools/loadtest`.
 - System status: the **Software updates** card, `GET /api/update/check` and
   `GET /api/update/status` are for admins only (in a multi-tenant
   installation, operators), like starting an update and listing its backups.
