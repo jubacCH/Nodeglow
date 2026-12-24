@@ -156,6 +156,19 @@ jobs:
       - name: Run tests
         run: python -m pytest tests -q
 
+  # security.yml builds the updater image for amd64 on every PR. This builds
+  # it natively for arm64, as the release workflow does, so a wrong pinned
+  # arm64 checksum or base image digest fails here and not at release time.
+  # The Dockerfile itself checks that the bundled binaries run.
+  updater-arm64:
+    name: Updater image (arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build updater image
+        run: docker build -t nodeglow-updater:ci-arm64 ./sidecar
+
   # The unit tests mock ClickHouse. This job talks to a real server, so a
   # client-library change that breaks the connection fails here, not in
   # production (clickhouse-connect 1.x, 2026-10-10).

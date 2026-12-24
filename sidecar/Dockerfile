@@ -14,7 +14,11 @@
 # The stage runs on the build platform and cross-compiles (CGO off), so
 # multi-arch builds do not compile under emulation. Git-mode installs build
 # this image locally: the first build takes a few minutes longer.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS gotools
+#
+# Base images are pinned by tag AND digest (the multi-arch index digest, from
+# `docker buildx imagetools inspect <tag>`). Dependabot's docker ecosystem
+# updates both together; on a manual bump replace both.
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS gotools
 ARG TARGETOS TARGETARCH
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath GOTOOLCHAIN=local
 WORKDIR /src
@@ -59,15 +63,31 @@ RUN fetch docker/buildx v0.39.1 334b63fe2bb0f0e89a8fd067704a0d113f57ec25 \
 # them into the installation directory on update, so a release can change its
 # compose file and the files are covered by the image signature. A plain
 # `docker build sidecar/` (git-mode installs) gets this empty stage instead.
-FROM python:3.15-slim AS deploy
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS deploy
 RUN mkdir -p /deploy
 
-FROM python:3.15-slim
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
+# Docker CLI (the CLI-only static archive). The build fails unless the archive
+# matches the pinned SHA-256 for its architecture. On a version bump take the
+# new values from the `.sha256` file next to each archive on
+# download.docker.com/linux/static/stable/<arch>/ and update all three ARGs.
+ARG DOCKER_CLI_VERSION=29.10.2
+ARG DOCKER_CLI_SHA256_X86_64=dad5400a24569ff4c5e2c37365016d1e77923fbcd28889af17016c5789c529f4
+ARG DOCKER_CLI_SHA256_AARCH64=c3d7cb4ea087a2259ff8f472a19d23ba09446a2f680ae0be8fa1ff6a5959e02b
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git ca-certificates curl \
-    && curl -fsSL "https://download.docker.com/linux/static/stable/$(uname -m)/docker-29.10.2.tgz" \
-       | tar xz --strip-components=1 -C /usr/local/bin docker/docker \
+    && arch="$(uname -m)" \
+    && case "$arch" in \
+         x86_64) sha="$DOCKER_CLI_SHA256_X86_64" ;; \
+         aarch64) sha="$DOCKER_CLI_SHA256_AARCH64" ;; \
+         *) echo "no docker CLI checksum pinned for $arch" >&2; exit 1 ;; \
+       esac \
+    && curl -fsSL -o /tmp/docker-cli.tgz \
+       "https://download.docker.com/linux/static/stable/$arch/docker-cli_${DOCKER_CLI_VERSION}.tgz" \
+    && echo "$sha  /tmp/docker-cli.tgz" | sha256sum -c - \
+    && tar xzf /tmp/docker-cli.tgz --strip-components=1 -C /usr/local/bin bin/docker \
+    && rm /tmp/docker-cli.tgz \
     && apt-get purge -y curl && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 

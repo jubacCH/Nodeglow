@@ -641,6 +641,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   moby/go-archive, instead of the upstream binaries built with Go 1.27.3/1.27.4:
   this removes the remaining 19 high advisories, and the image scans clean.
   Building the updater locally (git mode) takes a few minutes longer.
+- Updater image: the docker CLI download is checked against a pinned SHA-256
+  per architecture, and the build fails on a mismatch. The image now fetches
+  the CLI-only archive (11 MB) instead of the full engine bundle (75 MB). The
+  Python and Go base images are pinned by digest as well as by tag, so a
+  re-pushed tag cannot change what a release bundles. CI also builds the
+  updater image natively for arm64.
 - Frontend image: the runtime stage now applies Alpine package updates
   (busybox 1.38.0-r13) and no longer ships npm, npx, corepack or yarn, which
   carried one critical and many high advisories in their own dependencies
