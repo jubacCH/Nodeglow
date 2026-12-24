@@ -200,6 +200,27 @@ def _parse_form_config(integration_cls: type[BaseIntegration], form: dict,
 
 
 
+def _parse_poll_interval(value) -> tuple[int | None, JSONResponse | None]:
+    """The poll interval of a create or edit request: None for empty (the
+    integration's default applies), else a positive whole number of seconds."""
+    raw = value.strip() if isinstance(value, str) else value
+    if raw in (None, ""):
+        return None, None
+    # Only plain ASCII digits (as a string or a JSON integer): bools, floats,
+    # signs and digits such as "²" are refused, not coerced.
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+        parsed = 0
+    elif isinstance(raw, str):
+        parsed = int(raw) if raw.isascii() and raw.isdigit() else 0
+    else:
+        parsed = raw
+    if parsed <= 0:
+        return None, JSONResponse(
+            {"error": "Poll interval must be a whole number of seconds above 0"},
+            status_code=400)
+    return parsed, None
+
+
 # ── JSON API: config fields ──────────────────────────────────────────────────
 
 
@@ -276,6 +297,13 @@ async def api_create_instance(
                 config_dict[field.key] = field.default if field.default is not None else 0
         else:
             config_dict[field.key] = str(val).strip() if val else (str(field.default) if field.default is not None else "")
+    # Not a declared config field (see api_config_fields): empty or absent
+    # leaves the integration's default.
+    interval, err = _parse_poll_interval(body.get("poll_interval_seconds"))
+    if err:
+        return err
+    if interval is not None:
+        config_dict["poll_interval_seconds"] = interval
     host_err = await _validate_config_hosts_async(config_dict, integration_cls.config_fields)
     if host_err:
         return JSONResponse({"error": host_err}, status_code=400)
@@ -290,6 +318,50 @@ async def api_create_instance(
     from main import invalidate_nav_cache
     invalidate_nav_cache()
     return JSONResponse({"ok": True, "id": cfg.id, "name": cfg.name})
+
+
+# ── JSON API: stored config for the edit form ───────────────────────────────
+
+
+@router.get("/api/integration/{integration_type}/{config_id}/config")
+async def api_instance_config(
+    integration_type: str,
+    config_id: int,
+    db: AsyncSession = Depends(get_db),
+    _key: ApiKey = Depends(require_admin),
+):
+    """The stored configuration of an instance, for pre-filling the edit form.
+    Admin only, like editing. Secret fields are never returned: only whether a
+    value is stored (``secrets_set``), so the form can say "unchanged"."""
+    integration_cls = get_integration(integration_type)
+    if not integration_cls:
+        return JSONResponse({"error": "Unknown integration type"}, status_code=404)
+    cfg = await int_svc.get_config(db, config_id)
+    if not cfg or cfg.type != integration_type:
+        return JSONResponse({"error": "Instance not found"}, status_code=404)
+
+    stored = await int_svc.decrypt_config(db, cfg)
+    config: dict = {}
+    secrets_set: list[str] = []
+    for f in integration_cls.config_fields:
+        if _is_secret_field(f):
+            if stored.get(f.key):
+                secrets_set.append(f.key)
+            continue
+        value = stored.get(f.key, f.default)
+        if f.field_type == "checkbox":
+            config[f.key] = _truthy(value if value is not None else False)
+        else:
+            config[f.key] = "" if value is None else str(value)
+    interval = stored.get("poll_interval_seconds")
+    config["poll_interval_seconds"] = "" if interval in (None, "") else str(interval)
+    return JSONResponse({
+        "id": cfg.id,
+        "name": cfg.name,
+        "cluster_group": cfg.cluster_group or "",
+        "config": config,
+        "secrets_set": secrets_set,
+    })
 
 
 # ── JSON API: edit instance ──────────────────────────────────────────────────
@@ -349,23 +421,11 @@ async def api_edit_instance(
         if existing_config.get("poll_interval_seconds") not in (None, ""):
             config_dict["poll_interval_seconds"] = existing_config["poll_interval_seconds"]
     else:
-        value = body.get("poll_interval_seconds")
-        raw_interval = value.strip() if isinstance(value, str) else value
-        if raw_interval not in (None, ""):
-            # Only plain ASCII digits (as a string or a JSON integer): bools,
-            # floats, signs and digits such as "²" are refused, not coerced.
-            if isinstance(raw_interval, bool) or not isinstance(raw_interval, (int, str)):
-                parsed = 0
-            elif isinstance(raw_interval, str):
-                parsed = (int(raw_interval)
-                          if raw_interval.isascii() and raw_interval.isdigit() else 0)
-            else:
-                parsed = raw_interval
-            if parsed <= 0:
-                return JSONResponse(
-                    {"error": "Poll interval must be a whole number of seconds above 0"},
-                    status_code=400)
-            config_dict["poll_interval_seconds"] = parsed
+        interval, err = _parse_poll_interval(body.get("poll_interval_seconds"))
+        if err:
+            return err
+        if interval is not None:
+            config_dict["poll_interval_seconds"] = interval
 
     fields = integration_cls.config_fields
     changed_endpoints = _endpoint_changed(fields, existing_config, config_dict)
