@@ -67,7 +67,8 @@ and `nodeglow-backend-community`, picked with `NODEGLOW_BACKEND_IMAGE` in
 - `--edition` of `install.sh` and `scripts/make-offline-bundle.sh` is accepted
   and ignored, with a warning.
 
-`NODEGLOW_DISABLE_EE=1` in `.env` turns `ee/` off. See [LICENSING.md](../LICENSING.md) for the license terms.
+The image contains the features in `ee/` (HA, AI, multi-tenancy, SSO). No key is
+needed; each of them stays off until it is configured. See [LICENSING.md](../LICENSING.md) for the license terms.
 
 The release images never contain the proprietary Ookla speedtest CLI
 (`BUNDLE_OOKLA` is a build option for your own builds only).

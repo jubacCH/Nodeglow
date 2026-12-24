@@ -1,7 +1,7 @@
 """The sign-in flow — in this version the test sign-in only.
 
 * ``POST /api/identity-providers/{provider_id}/test`` (admin, not through
-  support access, licence): starts a flow with purpose ``test``. Answers the
+  support access): starts a flow with purpose ``test``. Answers the
   authorization URL to open and sets the flow cookie.
 * ``GET  /api/auth/sso/callback`` (anonymous — it arrives from the provider):
   finds the flow by its state, requires the matching flow cookie, consumes
@@ -45,7 +45,7 @@ from services.audit import log_action
 from services.metrics import instrument_job
 from services.tenancy import system_scope, tenant_is_active, tenant_scope
 
-from nodeglow_ee import license_runtime, sso
+from nodeglow_ee import sso
 from nodeglow_ee.sso import config, discovery, oidc
 from nodeglow_ee.sso.api import _check_inputs, _provider, _public_url, private_issuers_allowed
 
@@ -108,8 +108,6 @@ async def start_test(provider_id: int, request: Request, db: AsyncSession = Depe
     idp = await _provider(db, provider_id)
     if idp is None:
         return JSONResponse({"error": "Not found"}, status_code=404)
-    if refused := await license_runtime.blocked(sso.FEATURE):
-        return refused
     public_url = await _public_url(db)
     redirect_uri = config.redirect_uri(public_url)
     if not redirect_uri:
@@ -259,10 +257,10 @@ async def _run_test(db, request: Request, flow: SsoFlow, params) -> dict:
     """The exchange for a test flow. Returns the outcome; ends the
     transaction before talking to the provider."""
     idp = await db.get(IdentityProvider, flow.identity_provider_id, populate_existing=True)
-    if idp is None or not license_runtime_active_cached():
+    if idp is None:
         await db.rollback()
         return {"ok": False, "code": "unavailable",
-                "message": "The provider or the licence is no longer available."}
+                "message": "The provider is no longer available."}
     if (error := params.get("error")) is not None:
         await db.rollback()
         code = oidc.oauth_error_code(error)
@@ -323,12 +321,6 @@ async def _run_test(db, request: Request, flow: SsoFlow, params) -> dict:
         "claims": shown, "userinfo_used": result.userinfo_used, "notes": result.notes,
         "preview": config.preview(fresh, shown) if fresh else None,
     }
-
-
-def license_runtime_active_cached() -> bool:
-    from nodeglow_ee.licensing import MODE_OFF
-
-    return license_runtime.manager.cached().feature_mode(sso.FEATURE) != MODE_OFF
 
 
 # ── Result (the admin who started it) ────────────────────────────────────────

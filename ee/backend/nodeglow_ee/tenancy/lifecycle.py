@@ -18,14 +18,10 @@ States (``tenants.status``)::
 * The default tenant (id 1, the installation's own) cannot be suspended or
   deleted.
 
-Licence: creating a tenant needs the ``multi_tenancy`` feature and a free
-slot under ``max_tenants`` (``None`` in the licence = no limit). The second
-tenant additionally needs the ClickHouse rebuild (step B) completed and
-PostgreSQL row-level security active — or, for an install that knowingly
-runs without RLS, ``NODEGLOW_TENANTS_WITHOUT_RLS=1`` (documented in the
-spec; the application filter is then the only layer). The other admin
-actions need the feature too, except cancelling a deletion, which only ever
-prevents data loss. On expiry nothing changes for existing tenants.
+Creating the second (or a later) tenant needs the ClickHouse rebuild
+(step B) completed and PostgreSQL row-level security active — or, for an
+install that knowingly runs without RLS, ``NODEGLOW_TENANTS_WITHOUT_RLS=1``
+(documented in the spec; the application filter is then the only layer).
 
 Every action is audited twice: at installation level (the operator's
 record, ``tenant_id`` NULL, ``acting_via = operator``) and in the tenant's
@@ -46,8 +42,7 @@ from services import memberships as ms
 from services.audit import log_action
 from services.tenancy import ACTING_VIA_OPERATOR, system_scope, tenant_scope
 
-from nodeglow_ee import license_runtime
-from nodeglow_ee.tenancy import FEATURE, plans
+from nodeglow_ee.tenancy import plans
 
 log = logging.getLogger("nodeglow.ee.tenancy.lifecycle")
 
@@ -71,25 +66,8 @@ class LifecycleError(Exception):
 
 # ── Preconditions ────────────────────────────────────────────────────────────
 
-async def licence_status():
-    return await license_runtime.manager.current()
-
-
-async def licensed() -> bool:
-    """The licence gate of every lifecycle admin action (``multi_tenancy``)."""
-    return await license_runtime.is_active(FEATURE)
-
-
-async def require_licence() -> None:
-    if await licensed():
-        return
-    status = await licence_status()
-    raise LifecycleError(license_runtime.block_message(status, FEATURE), 402,
-                         license_runtime._block_code(status, FEATURE))
-
-
 async def tenant_count(db) -> int:
-    """Tenants that exist (active, suspended, deleting) — what max_tenants counts."""
+    """Tenants that exist (active, suspended, deleting)."""
     return int((await db.execute(select(func.count()).select_from(Tenant))).scalar() or 0)
 
 
@@ -142,14 +120,7 @@ async def clickhouse_problem() -> str | None:
 async def creation_problems(db) -> list[str]:
     """Everything that stands between this installation and one more tenant."""
     problems: list[str] = []
-    status = await licence_status()
-    if not await licensed():
-        problems.append(license_runtime.block_message(status, FEATURE))
     count = await tenant_count(db)
-    limit = status.license.max_tenants if status.license is not None else None
-    if limit is not None and count >= limit:
-        problems.append(f"The licence allows {limit} tenant{'s' if limit != 1 else ''} "
-                        f"and {count} exist{'s' if count == 1 else ''}.")
     if count >= 1:  # the next one is the second (or later)
         for check in (await clickhouse_problem(), await rls_problem(db)):
             if check:
@@ -158,14 +129,7 @@ async def creation_problems(db) -> list[str]:
 
 
 async def usage(db) -> dict:
-    status = await licence_status()
-    lic = status.license
-    return {
-        "count": await tenant_count(db),
-        "max": lic.max_tenants if lic is not None else None,
-        "licence": status.public(),
-        "licensed": await licensed(),
-    }
+    return {"count": await tenant_count(db)}
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -274,7 +238,7 @@ async def create_tenant(db, request, body: dict) -> Tenant:
 
     problems = await creation_problems(db)
     if problems:
-        raise LifecycleError(" ".join(problems), 409 if await licensed() else 402,
+        raise LifecycleError(" ".join(problems), 409,
                              "tenant_creation_refused")
     if (await db.execute(select(Tenant.id).where(Tenant.provider_id == provider_id,
                                                  Tenant.slug == slug))).first():
@@ -335,7 +299,6 @@ async def create_tenant(db, request, body: dict) -> Tenant:
 
 
 async def suspend(db, request, tenant: Tenant) -> Tenant:
-    await require_licence()
     _refuse_default(tenant, "suspended")
     if tenant.status != "active":
         raise LifecycleError(f"The tenant is {tenant.status}, not active.", 409)
@@ -348,7 +311,6 @@ async def suspend(db, request, tenant: Tenant) -> Tenant:
 
 
 async def resume(db, request, tenant: Tenant) -> Tenant:
-    await require_licence()
     if tenant.status != "suspended":
         raise LifecycleError(f"The tenant is {tenant.status}; only a suspended tenant can be resumed.",
                              409)
@@ -362,7 +324,6 @@ async def resume(db, request, tenant: Tenant) -> Tenant:
 async def schedule_deletion(db, request, tenant: Tenant, confirm) -> Tenant:
     """Suspend now, purge after :data:`DELETION_GRACE_DAYS` days. ``confirm``
     must be the tenant's name."""
-    await require_licence()
     _refuse_default(tenant, "deleted")
     if tenant.status == "deleting":
         raise LifecycleError("The tenant is already scheduled for deletion.", 409)
@@ -384,8 +345,7 @@ async def schedule_deletion(db, request, tenant: Tenant, confirm) -> Tenant:
 
 
 async def cancel_deletion(db, request, tenant: Tenant) -> Tenant:
-    """Back to suspended. Allowed without a licence: it only prevents data
-    loss. Refused once the purge has started."""
+    """Back to suspended. Refused once the purge has started."""
     if tenant.status != "deleting":
         raise LifecycleError("The tenant is not scheduled for deletion.", 409)
     if tenant.purge_started_at is not None:
@@ -411,7 +371,6 @@ async def update_tenant(db, request, tenant: Tenant, body: dict) -> Tenant:
     good) is refused with ``409 retention_would_lower`` and the list of
     what would change, unless ``confirm_retention_lowering`` is true.
     """
-    await require_licence()
     changes: dict = {}
     if "plan" in body and body.get("plan") is not None:
         _refuse_default(tenant, "given a plan")

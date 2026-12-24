@@ -37,17 +37,16 @@ def _session_user_id(request: Request) -> int:
 
 @router.get("/features", summary="Edition and the features this installation offers")
 async def features():
-    """``{edition, features: {name: bool}, installed: {name: bool}, license}``.
+    """``{edition, features: {name: bool}, installed: {name: bool}}``.
 
-    The UI shows enterprise features only when their flag in ``features`` is
-    true: installed in this build and, in the enterprise edition, covered by
-    a usable license. ``installed`` tells "not in this edition" apart from
-    "not licensed"; ``license`` is the license summary (``null`` in the
-    community edition). Whether a feature is switched on (e.g. the AI opt-in)
-    is reported by the feature's own status endpoint (/api/v1/ai/status).
+    The UI shows a feature only when its flag in ``features`` is true: it is
+    part of this build. No feature needs a key. ``installed`` repeats
+    ``features`` for older clients. Whether a feature is switched on (e.g. the
+    AI opt-in) is reported by the feature's own status endpoint
+    (/api/v1/ai/status).
     """
     from extensions import registry
-    return await registry.resolve_feature_payload()
+    return registry.feature_payload()
 
 
 # ── Incident metrics ─────────────────────────────────────────────────────────

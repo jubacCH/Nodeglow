@@ -50,9 +50,7 @@ already understand API keys; opening v2 to them is a middleware change.
   value is a `400` that lists the allowed ones.
 - Errors are `{"detail": "…"}` (FastAPI) or, from the middleware,
   `{"error": "…"}`.
-- Enterprise endpoints answer `402` with a `code` (`license_missing`,
-  `license_invalid`, `feature_not_licensed`, `license_expired`) when the
-  license does not cover them, and do not exist in the community edition.
+- The endpoints of the `ee/` features do not exist in the community edition.
   AI endpoints answer `409 {"code": "ai_disabled"}` until an admin opts in.
 
 ## Host state
@@ -362,14 +360,13 @@ Built on the same functions as v1 (`services/host_state.py`,
 ```json
 {
   "edition": "enterprise",
-  "features": { "ha_scheduler": false, "ai_assistant": true, "ai_postmortem": true, "ai_daily_summary": true },
-  "installed": { "ha_scheduler": true, "ai_assistant": true, "ai_postmortem": true, "ai_daily_summary": true },
-  "license": { "status": "valid", "…": "…" }
+  "features": { "ha_scheduler": true, "ai_assistant": true, "ai_postmortem": true, "ai_daily_summary": true, "multi_tenancy": true, "sso": true },
+  "installed": { "ha_scheduler": true, "ai_assistant": true, "ai_postmortem": true, "ai_daily_summary": true, "multi_tenancy": true, "sso": true }
 }
 ```
 
-A flag in `features` means *usable* (installed and licensed); `installed`
-ignores the license; `license` is `null` in the community edition. Whether AI
+A flag in `features` means the feature is part of this build; no feature
+needs a key. `installed` repeats `features` for clients of 2.0. Whether AI
 is switched on is reported by `/api/v1/ai/status`.
 
 **`GET /dashboard`** — optional `since` (ISO-8601) overrides "since your last

@@ -41,7 +41,7 @@ CI runs type check, lint, tests and build — see
 |---|---|
 | `src/app/(app)/` | Pages behind login; `src/app/login/` is the login page |
 | `src/lib/navigation.ts` | **Source of truth** for sections, routes, labels, badges and `g …` shortcuts (rail, sub-navigation, mobile tab bar, command palette). Every route must resolve to an item here — a test enforces it |
-| `src/components/layout/` | App shell: icon rail, top bar, section sub-navigation, mobile tab bar, license banner |
+| `src/components/layout/` | App shell: icon rail, top bar, section sub-navigation, mobile tab bar |
 | `src/components/ui/` | Design-system components — use these, not ad-hoc markup |
 | `design-tokens/tokens.json` | Colour, type and spacing tokens for light and dark; generated into `src/styles/tokens.gen.*` and used through semantic Tailwind classes (`bg-surface`, `text-fg-2`, `text-down`, …) |
 | `src/app/globals.css` | Tailwind 4 setup, CSS-first (there is no `tailwind.config.ts`): the `@theme inline` block maps every semantic class to its `--ng-*` token; also the shared `.ng-*` classes and global rules. PostCSS runs only `@tailwindcss/postcss` |

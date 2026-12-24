@@ -4,8 +4,7 @@ creates, edits, checks and deletes the tenant's OIDC providers.
 Covered: the client secret is stored under the tenant's data key and never
 returned; another tenant's providers are invisible and untouchable; support
 access cannot change who may sign in; validation; check connection against a
-fake issuer (no network), including the outbound address rules; the licence
-states; what deleting a provider removes; the operator's installation
+fake issuer (no network), including the outbound address rules; what deleting a provider removes; the operator's installation
 setting; providers cannot be enabled while sign-in is not released.
 
 Runs on SQLite here and on PostgreSQL as ``nodeglow_app`` with RLS on in the
@@ -28,7 +27,6 @@ from services.tenancy import system_scope, tenant_scope
 from tenancy_helpers import tenancy_env
 from utils import net_safety
 
-from ee_license_helpers import issue_test_license
 
 ISSUER = "https://idp.example.test"
 SECRET = "s3cr3t-client-secret-value"
@@ -146,7 +144,7 @@ async def test_admin_creates_a_provider_and_the_secret_stays_in_the_tenant_key(e
     listed = (await env.client.get("/api/identity-providers")).json()
     assert [p["id"] for p in listed["providers"]] == [data["id"]]
     assert SECRET not in json.dumps(listed)
-    assert listed["licence"] == "full" and listed["can_manage"] is True
+    assert "licence" not in listed and listed["can_manage"] is True
     assert listed["sign_in_released"] is False
     detail = await env.client.get(f"/api/identity-providers/{data['id']}")
     assert detail.status_code == 200 and SECRET not in detail.text
@@ -498,38 +496,6 @@ async def test_deleting_a_provider_removes_identities_sessions_and_users_of_it_o
     assert members == [1]
     [audit] = await env.audit("idp.delete")
     assert audit.tenant_id == 2 and json.loads(audit.details)["users_deleted"] == 1
-
-
-# ── Licence ──────────────────────────────────────────────────────────────────
-
-async def test_without_a_licence_nothing_can_be_changed(env, ee_license):
-    ee_license.clear()
-    env.login_as(env.b_session)
-    assert (await _create(env)).status_code == 402
-    listed = (await env.client.get("/api/identity-providers")).json()
-    assert listed["licence"] == "off" and listed["can_manage"] is False
-    feats = (await env.client.get("/api/v2/features")).json()
-    assert feats["installed"]["sso"] is True and feats["features"]["sso"] is False
-
-
-async def test_an_expired_licence_keeps_providers_readable_and_deletable(env, ee_license):
-    env.login_as(env.b_session)
-    pid = (await _create(env)).json()["id"]
-    ee_license.set(issue_test_license(days=-30))  # past the grace period
-    listed = (await env.client.get("/api/identity-providers")).json()
-    assert listed["licence"] == "read_only" and [p["id"] for p in listed["providers"]] == [pid]
-    assert listed["can_manage"] is False and listed["can_delete"] is True
-    assert (await env.client.patch(f"/api/identity-providers/{pid}",
-                                   json={"name": "x"})).status_code == 402
-    assert (await env.client.post(f"/api/identity-providers/{pid}/check")).status_code == 402
-    assert (await env.client.delete(f"/api/identity-providers/{pid}")).status_code == 200
-
-
-async def test_a_licence_without_sso_does_not_unlock_it(env, ee_license):
-    ee_license.set(issue_test_license(features=("multi_tenancy",)))
-    env.login_as(env.b_session)
-    r = await _create(env)
-    assert r.status_code == 402 and r.json()["code"] == "feature_not_licensed"
 
 
 # ── Fixes after the review of PR 56 ──────────────────────────────────────────

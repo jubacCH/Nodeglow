@@ -14,14 +14,12 @@ There is one edition and nothing to buy. High availability, the AI
 features, single sign-on and multi-tenancy are licensed exactly like the rest
 of Nodeglow.
 
-## The license check in the code
+## No license keys
 
-Up to and including 2.0.0 these features needed a license key, and the code
-on `main` still contains that check: without a key, high availability, the
-AI features, single sign-on and a second tenant stay inactive, as they did in
-2.0.0. The check is a leftover of the earlier model, not a license term,
-and it is being removed (issue #151). This file will say so once that change
-is merged.
+Up to and including 2.0.0 these features needed a license key. Since 2.1 the
+code contains no license check and no key: every feature is usable without
+one and stays off until it is configured. A key stored by 2.0 is ignored
+([`docs/OPERATIONS.md`](docs/OPERATIONS.md#former-license-keys)).
 
 ## What the AGPL means for you
 

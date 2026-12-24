@@ -18,13 +18,12 @@ class EnterprisePlugin:
     EDITION = EDITION
 
     def register(self, registry) -> None:
-        # Everything registers; each feature checks the license when it is
-        # used (nodeglow_ee.license_runtime), so a license installed or
-        # removed in Settings applies without a restart. Without a usable
-        # license the features stay inactive and the core is unaffected.
-        from nodeglow_ee import ai, ha, license_runtime, sso, tenancy
+        # Everything registers and is usable without a key. Each feature
+        # stays off until it is configured: AI needs the opt-in and a
+        # provider, HA needs REDIS_URL, SSO a provider, tenancy a second
+        # tenant.
+        from nodeglow_ee import ai, ha, sso, tenancy
 
-        license_runtime.register(registry)
         ha.register(registry)
         ai.register(registry)
         tenancy.register(registry)

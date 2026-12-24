@@ -2,8 +2,7 @@
 
 * :func:`run_tenant_purges` (every 15 minutes) purges the tenants whose
   deletion is due, one after another; a failure is logged and retried on
-  the next run (the purge is resumable). Runs whatever the licence says:
-  the deletion was promised (nDSG) when it was scheduled.
+  the next run (the purge is resumable).
 * :func:`run_support_expiry` (every minute) audits the end of support
   grants that have run out. Access itself ends at ``expires_at`` on every
   request; the job only records it.

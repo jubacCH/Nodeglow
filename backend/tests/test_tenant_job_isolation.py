@@ -259,11 +259,9 @@ async def _run(job_name: str):
     import scheduler
 
     if job_name == "daily_ai_summary":  # ee (ee/backend/tests)
-        from nodeglow_ee import license_runtime
         from nodeglow_ee.ai import daily_summary as ee
 
-        with patch.object(license_runtime, "is_active", AsyncMock(return_value=True)), \
-                patch("services.ai_config.load_ai_config", AsyncMock(return_value=_AiCfg())), \
+        with patch("services.ai_config.load_ai_config", AsyncMock(return_value=_AiCfg())), \
                 patch.object(ee, "load_ai_config", AsyncMock(return_value=_AiCfg()), create=True):
             await ee.run_daily_ai_summary(force=True)
         await _settle()

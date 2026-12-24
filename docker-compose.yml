@@ -72,10 +72,10 @@ services:
   nodeglow:
     build:
       context: ./backend
-      # Enterprise features (ee/, Nodeglow Enterprise License) are built into
-      # the same image: the Dockerfile copies this context to /opt/nodeglow-ee.
-      # Remove this entry, or set NODEGLOW_DISABLE_EE=1 at runtime, for a
-      # community-edition image/instance. Needs Docker Compose >= 2.17.
+      # HA, AI, multi-tenancy and SSO (ee/) are built into the same image: the
+      # Dockerfile copies this context to /opt/nodeglow-ee. No key is needed;
+      # each feature stays off until it is configured. Needs Docker Compose
+      # >= 2.17.
       additional_contexts:
         ee: ./ee
       args:
@@ -137,13 +137,7 @@ services:
       # flow is still accepted alongside per-install tokens. Leave unset on
       # new deployments.
       NODEGLOW_ALLOW_SHARED_ENROLLMENT: ${NODEGLOW_ALLOW_SHARED_ENROLLMENT:-}
-      # "1" runs the community edition even though ee/ is built in.
-      NODEGLOW_DISABLE_EE: ${NODEGLOW_DISABLE_EE:-}
-      # Enterprise license key, or a path to a file holding it (e.g.
-      # /data/nodeglow-license.txt). Optional: admins can also install it
-      # under Settings → License. See docs/OPERATIONS.md.
-      NODEGLOW_LICENSE: ${NODEGLOW_LICENSE:-}
-      # Enterprise multi-tenancy: "1" allows a second tenant without
+      # Multi-tenancy: "1" allows a second tenant without
       # PostgreSQL row-level security (application filter only). See
       # docs/OPERATIONS.md, "Tenants".
       NODEGLOW_TENANTS_WITHOUT_RLS: ${NODEGLOW_TENANTS_WITHOUT_RLS:-}
