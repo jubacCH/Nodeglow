@@ -121,7 +121,7 @@ for longer but has not been through that test yet. Details are in the
 | **TrueNAS** | Pools, datasets, alerts, system info | Not yet tested here |
 | **Synology DSM** | Volumes, shares, CPU, RAM, SMART | Not yet tested here |
 | **pfSense / OPNsense** | Interface stats, rules, DHCP leases | Not yet tested here |
-| **Home Assistant** | Entity states, system info | Not yet tested here |
+| **Home Assistant** | Entities per domain, unavailable entities, pending updates, automations, recovery or safe mode | Home Assistant 2026.12.3 (2026-12-24) |
 | **Gitea** | Repos, users, organisations, open issues per repo, version | Gitea 1.25.3 (2026-12-24) |
 | **phpIPAM** | Subnets, address utilisation, import into Hosts | Not yet tested here |
 | **Speedtest** | Download, upload, latency — Ookla CLI if bundled (`BUNDLE_OOKLA=1`, own builds only), otherwise `speedtest-cli` | Not yet tested here |

@@ -1,0 +1,116 @@
+{
+ "version": "2026.12.3",
+ "location_name": "Test Home",
+ "timezone": "Europe/Zurich",
+ "components": 187,
+ "recovery_mode": false,
+ "safe_mode": false,
+ "entities": {
+  "total": 134,
+  "by_domain": {
+   "conversation": 1,
+   "event": 2,
+   "sensor": 25,
+   "zone": 1,
+   "person": 1,
+   "input_boolean": 1,
+   "device_tracker": 3,
+   "sun": 1,
+   "automation": 2,
+   "todo": 1,
+   "tts": 2,
+   "weather": 3,
+   "image_processing": 1,
+   "air_quality": 2,
+   "alarm_control_panel": 1,
+   "binary_sensor": 3,
+   "button": 1,
+   "camera": 3,
+   "calendar": 2,
+   "climate": 3,
+   "cover": 8,
+   "date": 1,
+   "datetime": 1,
+   "fan": 5,
+   "humidifier": 3,
+   "lawn_mower": 1,
+   "light": 6,
+   "lock": 4,
+   "media_player": 8,
+   "notify": 1,
+   "number": 5,
+   "remote": 2,
+   "select": 1,
+   "siren": 2,
+   "stt": 1,
+   "switch": 2,
+   "text": 4,
+   "time": 1,
+   "update": 6,
+   "vacuum": 5,
+   "valve": 4,
+   "water_heater": 2,
+   "geo_location": 2
+  }
+ },
+ "unavailable_count": 1,
+ "unavailable": [
+  {
+   "entity_id": "sensor.garage_door_sensor",
+   "name": "Garage door sensor",
+   "since": "2026-12-24T15:57:26.273025+00:00"
+  }
+ ],
+ "updates": [
+  {
+   "entity_id": "update.demo_add_on",
+   "name": "Demo add-on",
+   "installed_version": "1.0.0",
+   "latest_version": "1.0.1"
+  },
+  {
+   "entity_id": "update.demo_living_room_bulb_update",
+   "name": "Demo Living Room Bulb Update",
+   "installed_version": "1.93.3",
+   "latest_version": "1.94.2"
+  },
+  {
+   "entity_id": "update.demo_update_no_install",
+   "name": "Demo Update No Install",
+   "installed_version": "1.0.0",
+   "latest_version": "1.0.1"
+  },
+  {
+   "entity_id": "update.demo_update_with_decimal_progress",
+   "name": "Demo Update with Decimal Progress",
+   "installed_version": "1.93.3",
+   "latest_version": "1.94.2"
+  },
+  {
+   "entity_id": "update.demo_update_with_progress",
+   "name": "Demo Update with Progress",
+   "installed_version": "1.93.3",
+   "latest_version": "1.94.2"
+  }
+ ],
+ "automations": [
+  {
+   "entity_id": "automation.notify_on_maintenance_mode",
+   "name": "Notify on maintenance mode",
+   "state": "on",
+   "last_triggered": "2026-12-24T15:34:36.682148+00:00"
+  },
+  {
+   "entity_id": "automation.turn_on_porch_light_at_sunset",
+   "name": "Turn on porch light at sunset",
+   "state": "on",
+   "last_triggered": null
+  }
+ ],
+ "persons": [
+  {
+   "name": "Admin",
+   "state": "unknown"
+  }
+ ]
+}
