@@ -33,7 +33,10 @@ git commit -s -m "fix: …"
 The e-mail address in it must be the commit author's (`git config
 user.email`). A CI check ("DCO") looks at every commit of a
 pull request. It runs `scripts/check-dco.sh` as it is on the target branch, so
-a change to that script takes effect once it is merged. Forgot the sign-off?
+a change to that script takes effect once it is merged; changes to the
+checker or to `.github/workflows/dco.yml` get a careful review. Commits made in
+the GitHub web interface (for example an accepted review suggestion) need a
+sign-off too. Forgot the sign-off?
 Add it to the commits of your branch and push again:
 
 ```bash

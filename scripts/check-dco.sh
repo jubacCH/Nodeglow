@@ -6,7 +6,9 @@
 #
 #   scripts/check-dco.sh <base> <head>     # checks base..head
 #
-# Exit code 0 when every commit is signed off, 1 otherwise, 2 on bad usage.
+# Exit code 0 when every commit is signed off, 1 otherwise, 2 on bad usage or
+# when git cannot resolve the range (unknown commit, shallow clone). An error
+# never counts as a pass.
 set -eu
 
 if [ $# -ne 2 ]; then
@@ -19,9 +21,22 @@ head=$2
 failed=0
 checked=0
 
+for rev in "$base" "$head"; do
+    if ! git rev-parse --verify --quiet "$rev^{commit}" >/dev/null; then
+        echo "error: '$rev' is not a commit in this repository (shallow clone?)" >&2
+        exit 2
+    fi
+done
+# Its own assignment, not inside the for list, so that set -e stops the
+# script when rev-list fails.
+if ! commits=$(git rev-list --no-merges --reverse "$base..$head"); then
+    echo "error: git rev-list $base..$head failed" >&2
+    exit 2
+fi
+
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
-for commit in $(git rev-list --no-merges --reverse "$base..$head"); do
+for commit in $commits; do
     email=$(git show -s --format='%ae' "$commit")
     subject=$(git show -s --format='%s' "$commit")
     short=$(git rev-parse --short "$commit")

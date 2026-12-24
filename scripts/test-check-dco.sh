@@ -109,6 +109,12 @@ git reset -q --hard "$base"
 
 expect "bad usage exits 2" 2 sh "$checker" "$base"
 
+# A range git cannot resolve is an error, never "All 0 commits are signed off".
+unknown=0123456789abcdef0123456789abcdef01234567
+expect "unknown base exits 2" 2 sh "$checker" "$unknown" HEAD
+expect "unknown head exits 2" 2 sh "$checker" "$base" "$unknown"
+expect "base that is not a commit exits 2" 2 sh "$checker" "$base^{tree}" HEAD
+
 # The workflow step: a branch that rewrites the checker is still judged by
 # the base commit's version.
 git checkout -q -b bypass "$base"
@@ -147,6 +153,20 @@ expect "base without checker: head's copy passes a signed branch" 0 \
 commit a "unsigned change"
 expect "base without checker: head's copy fails an unsigned commit" 1 \
     env BASE="$nobase" HEAD="$(git rev-parse HEAD)" sh "$step"
+
+# The workflow step with an unknown base must fail, not fall back to the
+# head's copy of the checker.
+git checkout -q bypass
+expect "workflow step with an unknown base fails" 1 \
+    env BASE="$unknown" HEAD="$(git rev-parse HEAD)" sh "$step"
+git checkout -q step-signed
+expect "workflow step with an unknown head fails" 1 \
+    env BASE="$base" HEAD="$unknown" sh "$step"
+
+# A shallow clone that lacks the base: an error, not a pass.
+git clone -q --depth 1 "file://$repo" "$tmp/shallow" -b step-signed
+expect "workflow step in a shallow clone without the base fails" 1 \
+    env -C "$tmp/shallow" BASE="$base" HEAD="$(git rev-parse step-signed)" sh "$step"
 
 echo
 if [ "$failures" -gt 0 ]; then

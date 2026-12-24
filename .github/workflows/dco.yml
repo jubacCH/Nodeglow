@@ -26,10 +26,19 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         # Run the checker as it is on the base commit, so a pull request
         # cannot change the script that judges it. The head's copy is used
-        # only while the base has none (the PR that adds the check).
+        # only while the base has none (the PR that adds the check). This
+        # workflow file itself comes from the pull request, so changes to it
+        # need a careful look in review. A base or head missing from the
+        # checkout is an error, never a reason to use the head's copy.
         # scripts/test-check-dco.sh runs this block; keep the markers.
         run: |
           # begin dco-run
+          for rev in "$BASE" "$HEAD"; do
+            if ! git cat-file -e "$rev^{commit}" 2>/dev/null; then
+              echo "error: commit $rev is not in the checkout." >&2
+              exit 1
+            fi
+          done
           if git cat-file -e "$BASE:scripts/check-dco.sh" 2>/dev/null; then
             echo "Using scripts/check-dco.sh from the base commit."
             git show "$BASE:scripts/check-dco.sh" | sh -s "$BASE" "$HEAD"
