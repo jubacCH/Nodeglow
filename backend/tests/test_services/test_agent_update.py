@@ -1,0 +1,80 @@
+"""Incidents for agents whose self-update keeps failing (issue #204)."""
+import json
+from datetime import datetime, timedelta
+
+from sqlalchemy import select
+
+from models.agent import Agent
+from models.incident import Incident
+from services import agent_update as upd
+from services import condition_incidents as cond
+
+NOW = datetime(2026, 12, 24, 12, 0, 0)
+
+
+def _status(hours_ago, error="Hash verification failed"):
+    return json.dumps({"error": error, "attempts": 3,
+                       "failed_since": (NOW - timedelta(hours=hours_ago)).isoformat()})
+
+
+def _agent(name, status=None, **fields) -> Agent:
+    return Agent(**{"name": name, "hostname": name, "token": f"tok-{name}", "enabled": True,
+                    "is_probe": False, "last_seen": NOW, "agent_version": "0.9.0",
+                    "update_status": status, **fields})
+
+
+async def _sync(db, now=NOW):
+    notes = await cond.sync_rule(db, upd.RULE, await upd.failing_conditions(db, now),
+                                 event_type="agent_update_failing", resolved_summary="works again")
+    await db.commit()
+    return notes
+
+
+async def _open(db):
+    return (await db.execute(
+        select(Incident).where(Incident.rule == upd.RULE, Incident.status == "open")
+    )).scalars().all()
+
+
+async def test_a_day_of_failed_updates_is_an_incident_and_a_working_check_resolves_it(db):
+    web = _agent("web", _status(25))
+    db.add_all([web, _agent("db", _status(2)), _agent("ok"),
+                _agent("off", _status(100), enabled=False)])
+    await db.flush()
+
+    notes = await _sync(db)
+    assert [n.title for n in notes] == ["🔴 Incident: Self-update failing: web"]
+    assert "for 25 hours (since 2026-12-23 11:00 UTC) and stays on version 0.9.0" in notes[0].summary
+    assert "Last error: Hash verification failed." in notes[0].summary
+    (incident,) = await _open(db)
+    assert incident.severity == "warning" and incident.host_ids_hash == f"au:{web.id}"
+
+    assert await _sync(db) == [], "one notification, not one per run"
+
+    web.update_status = upd.merge_status(web.update_status, None, NOW)
+    notes = await _sync(db)
+    assert [n.title for n in notes] == ["✅ Resolved: Self-update failing: web"]
+    assert await _open(db) == []
+
+
+async def test_the_incident_names_the_agents_host(db):
+    from models.ping import PingHost
+
+    host = PingHost(name="web", hostname="web.example.com", enabled=True)
+    db.add_all([_agent("web", _status(30)), host])
+    await db.flush()
+    await _sync(db)
+    (incident,) = await _open(db)
+    assert str(host.id) in (incident.host_ids or "")
+
+
+def test_the_start_never_lies_in_the_future():
+    got = json.loads(upd.merge_status(None, {"error": "e", "failed_since": "2099-01-01T00:00:00Z",
+                                             "attempts": 2}, NOW))
+    assert got["failed_since"] == NOW.isoformat()
+
+
+def test_an_offset_timestamp_is_stored_as_utc():
+    got = json.loads(upd.merge_status(None, {"error": "e", "failed_since": "2026-12-24T10:00:00+02:00",
+                                             "attempts": 2}, NOW))
+    assert got["failed_since"] == "2026-12-24T08:00:00"

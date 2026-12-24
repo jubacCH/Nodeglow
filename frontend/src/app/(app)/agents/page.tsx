@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
-import { Cpu, Plus, Radio, Terminal, Trash2 } from 'lucide-react';
+import { AlertTriangle, Cpu, Plus, Radio, Terminal, Trash2 } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { StatusPill } from '@/components/ui/StatusPill';
@@ -23,6 +23,7 @@ import { get, del, patch, apiErrorMessage } from '@/lib/api';
 import { useToastStore } from '@/stores/toast';
 import { useConfirm } from '@/hooks/useConfirm';
 import { timeAgo } from '@/lib/utils';
+import { updateErrorText } from '@/lib/agentUpdate';
 import type { Agent } from '@/types';
 import { UsageBar, agentState } from './_components/agentStatus';
 import { AddAgentDialog } from './_components/AddAgentDialog';
@@ -183,6 +184,13 @@ export default function AgentsPage() {
                           <div className="flex flex-wrap items-center gap-1">
                             <Badge>{agent.platform ?? 'Unknown'}</Badge>
                             {agent.agent_version && <Badge>v{agent.agent_version}</Badge>}
+                            {agent.update_error && (
+                              <Badge tone="warning" title={updateErrorText(agent.update_error)}>
+                                <AlertTriangle size={11} aria-hidden="true" />
+                                Update failing
+                                <span className="sr-only">: {updateErrorText(agent.update_error)}</span>
+                              </Badge>
+                            )}
                           </div>
                         </Td>
                         <Td><UsageBar hideLabel label="CPU" value={agent.cpu_pct} stale={stale} /></Td>

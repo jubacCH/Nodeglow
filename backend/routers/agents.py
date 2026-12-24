@@ -525,6 +525,13 @@ async def _handle_report(db, agent: Agent, body: dict):
     if agent.is_probe and "syslog_relay" in body:
         agent.syslog_relay_status = probe_syslog.sanitize_status(body.get("syslog_relay"))
 
+    # A self-update that keeps failing (issue #204). Every agent that knows
+    # about it sends the key while its update checks fail and leaves it out
+    # once one succeeds; an older agent never sends it and is shown as fine.
+    from services.agent_update import merge_status
+    agent.update_status = merge_status(agent.update_status, body.get("update"),
+                                       agent.last_seen)
+
     # Structured commands (probes only, part C): results in, new ones out,
     # in the same transaction as the heartbeat.
     from services import agent_commands

@@ -4,7 +4,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Cpu, HardDrive, MemoryStick, Monitor, Pencil, RotateCcw, Save, Trash2, X, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Cpu, HardDrive, MemoryStick, Monitor, Pencil, RotateCcw, Save, Trash2, X, type LucideIcon } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs';
 import { Card, CardHeader } from '@/components/ui/Card';
@@ -22,6 +22,7 @@ import { EChart } from '@/components/charts/LazyEChart';
 import { useChartTheme } from '@/lib/chart-theme';
 import { get, patch, post, put, apiErrorMessage } from '@/lib/api';
 import { formatUptime, timeAgo } from '@/lib/utils';
+import { updateErrorText } from '@/lib/agentUpdate';
 import type { HealthState } from '@/lib/status';
 import { MAX_WATCHED_SERVICES, parseServiceList, serviceBadge } from '@/lib/agentServices';
 import { useToastStore } from '@/stores/toast';
@@ -147,6 +148,18 @@ export default function AgentDetailPage() {
       ) : (
         <>
           {query.isError && data && <StaleDataBanner error={query.error} onRetry={query.refetch} updatedAt={query.dataUpdatedAt} />}
+
+          {data?.update_error && (
+            <p role="status" className="mb-4 flex items-start gap-2 rounded-ctl border border-warning/30 bg-warning-soft px-3 py-2 text-ui text-warning">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-words">
+                {updateErrorText(data.update_error)}
+                {data.update_error.attempts != null && data.update_error.attempts > 1 && ` (${data.update_error.attempts} attempts)`}
+                . The agent stays on {data.agent_version ? `v${data.agent_version}` : 'its current version'} until this is fixed:
+                check its log on the host, or reinstall it.
+              </span>
+            </p>
+          )}
 
           <Card className="mb-4" padding="sm">
             {isLoading ? (

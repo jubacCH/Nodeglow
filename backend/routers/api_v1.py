@@ -471,6 +471,7 @@ async def get_host(
                 "platform": agent.platform,
                 "arch": agent.arch,
                 "agent_version": agent.agent_version,
+                "update_error": update_view(agent),
                 "last_seen": iso(agent.last_seen),
                 "cpu_pct": snap.get("cpu_pct") if snap else None,
                 "mem_pct": snap.get("mem_pct") if snap else None,
@@ -1156,6 +1157,12 @@ async def delete_host(
 # ── Agents ───────────────────────────────────────────────────────────────────
 
 
+def update_view(agent: Agent) -> dict | None:
+    from services.agent_update import update_view as view
+
+    return view(agent)
+
+
 def _deploy_view(agent: Agent) -> dict | None:
     from services.agent_commands import capability
 
@@ -1175,6 +1182,9 @@ def _probe_fields(agent: Agent, now: datetime, host_count: int | None = None) ->
         # What the probe reported about deploying agents (its local opt-in);
         # credential names only. None for agents that are not probes.
         "deploy": _deploy_view(agent),
+        # The self-update keeps failing: {error, failed_since, attempts}; None
+        # while updates work.
+        "update_error": update_view(agent),
     }
     if agent.is_probe:
         st = ProbeState(

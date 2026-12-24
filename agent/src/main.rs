@@ -78,6 +78,8 @@ async fn main() {
     let server_config: Arc<RwLock<config::ServerConfig>> =
         Arc::new(RwLock::new(config::ServerConfig::default()));
     let update_counter = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    // Failing update checks, reported with every heartbeat until one succeeds.
+    let mut update_status = updater::UpdateStatus::default();
 
     // Probe mode state. All of it stays empty for an agent the backend never
     // assigns a host to: no client is built, no check task is spawned, and the
@@ -165,6 +167,7 @@ async fn main() {
                 relay_status.as_ref(),
                 Some(&deploy_capability),
                 &answers,
+                update_status.report(),
             )
             .await
         {
@@ -265,13 +268,15 @@ async fn main() {
         // An update restarts the agent: not while a deploy is running.
         let deploying = deploys_running.load(std::sync::atomic::Ordering::SeqCst) > 0;
         if count % checks_per_update == 0 && !deploying {
-            match updater::check_and_update(&api, &cfg, &mut trust, &trust_path).await {
+            let result = updater::check_and_update(&api, &cfg, &mut trust, &trust_path).await;
+            update_status.observe(&result, timefmt::now());
+            match result {
                 Ok(true) => {
                     info!("Update applied, restarting...");
                     std::process::exit(0);
                 }
                 Ok(false) => {} // no update
-                Err(e) => warn!("Update check failed: {e}"),
+                Err(e) => warn!("Update check failed: {e:#}"),
             }
         }
 

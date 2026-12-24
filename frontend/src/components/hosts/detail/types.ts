@@ -1,4 +1,4 @@
-import type { HttpOptions } from '@/types';
+import type { AgentUpdateError, HttpOptions } from '@/types';
 
 export interface DiskInfo {
   mount: string;
@@ -26,6 +26,8 @@ export interface AgentMetrics {
   platform: string | null;
   arch: string | null;
   agent_version: string | null;
+  /** The agent's self-update keeps failing; null while updates work. */
+  update_error?: AgentUpdateError | null;
   last_seen: string | null;
   cpu_pct: number | null;
   mem_pct: number | null;

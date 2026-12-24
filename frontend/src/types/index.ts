@@ -165,6 +165,18 @@ export interface Agent {
   site_id?: number | null;
   /** Probes only: whether the probe may install agents (its local deploy.json), with credential names. */
   deploy?: { enabled: boolean; credentials: string[]; arch: string[] } | null;
+  /** The agent's self-update keeps failing; null while updates work. */
+  update_error?: AgentUpdateError | null;
+}
+
+/** A self-update that keeps failing, as the agent last reported it. */
+export interface AgentUpdateError {
+  /** The last error the agent's update check ended with. */
+  error: string;
+  /** When the consecutive failures began (ISO, UTC). */
+  failed_since: string | null;
+  /** Failed update checks in a row (one every five minutes). */
+  attempts: number | null;
 }
 
 /** Last reported state of one watched service on an agent. */

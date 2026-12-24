@@ -1057,11 +1057,12 @@ async def run_log_analytics():
 async def check_agent_silence():
     """Raise an incident for every agent that stopped reporting, and resolve
     it when the agent is back. Nothing else notices a silent agent: its host
-    still answers a ping."""
+    still answers a ping. Agents whose self-update has failed for a day get
+    one too (``services.agent_update``)."""
     import os
     import time as _time
 
-    from services import agent_silence
+    from services import agent_silence, agent_update
     from services import condition_incidents as cond
 
     process_start = float(os.environ.get("NODEGLOW_START_TIME", _time.time()))
@@ -1073,8 +1074,15 @@ async def check_agent_silence():
             db, agent_silence.RULE, wanted, event_type="agent_silent",
             resolved_summary="Auto-resolved: the agent reports again, or was disabled or removed",
         )
+        # Not bundled with the silence notes: those read "N agents silent".
+        update_notes = await cond.sync_rule(
+            db, agent_update.RULE, await agent_update.failing_conditions(db, datetime.utcnow()),
+            event_type="agent_update_failing",
+            resolved_summary="Auto-resolved: the agent's update check works again, "
+                             "or the agent was disabled or removed",
+        )
         await db.commit()
-    await cond.send(agent_silence.bundle(notes))
+    await cond.send(agent_silence.bundle(notes) + update_notes)
 
 
 @instrument_job("self_check")

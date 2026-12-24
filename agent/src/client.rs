@@ -54,6 +54,9 @@ struct ReportPayload<'a> {
     /// Answers to commands of earlier heartbeats.
     #[serde(skip_serializing_if = "no_command_results")]
     command_results: &'a [crate::deploy::CommandResult],
+    /// The self-update keeps failing; absent while updates work.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update: Option<&'a crate::updater::UpdateFailure>,
 }
 
 fn no_command_results(results: &&[crate::deploy::CommandResult]) -> bool {
@@ -190,6 +193,7 @@ impl ApiClient {
         syslog_relay: Option<&RelayStatus>,
         deploy: Option<&serde_json::Value>,
         command_results: &[crate::deploy::CommandResult],
+        update: Option<&crate::updater::UpdateFailure>,
     ) -> anyhow::Result<ReportResponse> {
         let resp = self
             .client
@@ -202,6 +206,7 @@ impl ApiClient {
                 syslog_relay,
                 deploy,
                 command_results,
+                update,
             })
             .send()
             .await?;
@@ -475,6 +480,7 @@ mod tests {
             syslog_relay: None,
             deploy: None,
             command_results: &[],
+            update: None,
         };
         let with_probe_field = serde_json::to_value(&payload).unwrap();
         let plain = serde_json::to_value(&metrics).unwrap();
@@ -495,6 +501,7 @@ mod tests {
             syslog_relay: None,
             deploy: None,
             command_results: &[],
+            update: None,
         };
         let json = serde_json::to_value(&payload).unwrap();
 
@@ -528,6 +535,7 @@ mod tests {
             syslog_relay: None,
             deploy: None,
             command_results: &[],
+            update: None,
         };
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["hostname"], "probe01");
@@ -535,6 +543,32 @@ mod tests {
         assert_eq!(
             json["service_states"],
             serde_json::json!([{"name": "nginx", "state": "stopped", "start_type": "enabled"}])
+        );
+    }
+
+    #[test]
+    fn a_failing_self_update_rides_along_at_the_top_level() {
+        let metrics = sample_metrics();
+        let failure = crate::updater::UpdateFailure {
+            error: "Hash verification failed".into(),
+            failed_since: "2026-12-24T10:00:00Z".into(),
+            attempts: 12,
+        };
+        let payload = ReportPayload {
+            metrics: &metrics,
+            check_results: &[],
+            service_states: &[],
+            syslog_relay: None,
+            deploy: None,
+            command_results: &[],
+            update: Some(&failure),
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["hostname"], "probe01");
+        assert_eq!(
+            json["update"],
+            serde_json::json!({"error": "Hash verification failed",
+                               "failed_since": "2026-12-24T10:00:00Z", "attempts": 12})
         );
     }
 
@@ -587,6 +621,7 @@ mod tests {
             syslog_relay: Some(&status),
             deploy: None,
             command_results: &[],
+            update: None,
         };
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["hostname"], "probe01");

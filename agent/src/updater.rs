@@ -306,6 +306,71 @@ impl TrustState {
     }
 }
 
+// ── Reporting update failures (issue #204) ────────────────────────────────────
+//
+// A failed update check used to end in the agent's local log only, so an agent
+// could stay on an old version for months while the server showed it healthy.
+// The last failure, when the failures began and how many checks failed since
+// travel with every heartbeat until a check succeeds again.
+
+/// Longest error text sent to the server.
+const MAX_ERROR_LEN: usize = 300;
+
+/// What the heartbeat says about failing self-updates (`"update"` key).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UpdateFailure {
+    /// The last error, with its causes (`anyhow` `{:#}`).
+    pub error: String,
+    /// When the first of the consecutive failures happened (RFC 3339, UTC).
+    pub failed_since: String,
+    /// Consecutive failed checks.
+    pub attempts: u32,
+}
+
+/// Consecutive update check failures, kept in memory between heartbeats.
+#[derive(Debug, Default)]
+pub struct UpdateStatus {
+    failure: Option<UpdateFailure>,
+}
+
+impl UpdateStatus {
+    /// Fold the result of one update check in. Any success (up to date, or an
+    /// update applied) clears the failure.
+    pub fn observe(&mut self, result: &anyhow::Result<bool>, now: jiff::Timestamp) {
+        match result {
+            Ok(_) => self.failure = None,
+            Err(e) => {
+                let mut error = format!("{e:#}");
+                if error.len() > MAX_ERROR_LEN {
+                    let mut cut = MAX_ERROR_LEN;
+                    while !error.is_char_boundary(cut) {
+                        cut -= 1;
+                    }
+                    error.truncate(cut);
+                }
+                match self.failure.as_mut() {
+                    Some(f) => {
+                        f.error = error;
+                        f.attempts = f.attempts.saturating_add(1);
+                    }
+                    None => {
+                        self.failure = Some(UpdateFailure {
+                            error,
+                            failed_since: crate::timefmt::rfc3339_secs(now),
+                            attempts: 1,
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    /// What the next heartbeat sends; None while updates work.
+    pub fn report(&self) -> Option<&UpdateFailure> {
+        self.failure.as_ref()
+    }
+}
+
 /// Check for updates and apply if available. Returns true if an update was applied.
 pub async fn check_and_update(
     api: &ApiClient,
@@ -440,6 +505,47 @@ mod tests {
     // Python `cryptography` — the format CI produces with openssl.
     const KEY_ID: &str = "56475aa75463474c";
     const RELEASE_SIGNATURE: &str = "cef5b9f712e05917b4b1fee6a61b670191de215f06f2a67c346e0f919ee876c3e98cc82499024551e1e8611acafd1fe200f21cb479e15096c8e4324bad793501";
+
+    fn at(s: &str) -> jiff::Timestamp {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn a_failed_check_is_kept_for_the_heartbeat_until_one_succeeds() {
+        let mut st = UpdateStatus::default();
+        assert_eq!(st.report(), None);
+
+        st.observe(&Err(anyhow::anyhow!("Hash verification failed")), at("2026-12-24T10:00:00Z"));
+        st.observe(
+            &Err(anyhow::anyhow!("connection refused").context("download failed")),
+            at("2026-12-24T10:05:00Z"),
+        );
+        assert_eq!(
+            st.report(),
+            Some(&UpdateFailure {
+                error: "download failed: connection refused".into(),
+                failed_since: "2026-12-24T10:00:00Z".into(),
+                attempts: 2,
+            })
+        );
+
+        st.observe(&Ok(false), at("2026-12-24T10:10:00Z"));
+        assert_eq!(st.report(), None);
+
+        // A new run of failures starts over.
+        st.observe(&Err(anyhow::anyhow!("x")), at("2026-12-24T11:00:00Z"));
+        let f = st.report().unwrap();
+        assert_eq!((f.failed_since.as_str(), f.attempts), ("2026-12-24T11:00:00Z", 1));
+    }
+
+    #[test]
+    fn a_long_error_is_cut_on_a_char_boundary() {
+        let mut st = UpdateStatus::default();
+        st.observe(&Err(anyhow::anyhow!("ä".repeat(400))), at("2026-12-24T10:00:00Z"));
+        let f = st.report().unwrap();
+        assert!(f.error.len() <= MAX_ERROR_LEN && f.error.len() >= MAX_ERROR_LEN - 1);
+        assert!(f.error.chars().all(|c| c == 'ä'));
+    }
 
     fn throwaway(seed: u8) -> (SigningKey, String) {
         let sk = SigningKey::from_bytes(&[seed; 32]);
