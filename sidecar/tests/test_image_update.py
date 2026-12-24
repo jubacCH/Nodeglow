@@ -110,6 +110,7 @@ class Docker:
         self.ch_steps = {}  # throwaway step container name -> image
         self.ch_left = {}  # step containers that exist (not removed) -> label
         self.ch_stopped = False
+        self.ch_start_fail = set()  # containers `docker start` fails for
         # The id of the real container. With ch_recreated_at_stop a parallel
         # `docker compose up -d` replaces it just before the walk stops it: the
         # stop fails and the new container already runs the compose image.
@@ -169,6 +170,12 @@ class Docker:
                 return CmdResult(1, "", "Error response from daemon: No such container: ch1")
             if argv[-1] == self.ch_id:
                 self.ch_stopped = True
+            return CmdResult(0, "", "")
+        if argv[:2] == ["docker", "start"]:
+            if argv[-1] in self.ch_start_fail:
+                return CmdResult(1, "", "Cannot connect to the Docker daemon")
+            if argv[-1] == self.ch_id:
+                self.ch_stopped = False
             return CmdResult(0, "", "")
         if argv[:2] == ["docker", "run"] and "--volumes-from" in argv:
             name = argv[argv.index("--name") + 1]
@@ -967,6 +974,70 @@ def test_a_stop_that_times_out_leaves_clickhouse_as_it_was(tmp_path):
     assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
     assert not any("--volumes-from" in c for c in docker.calls)
     assert not os.path.exists(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER))
+
+
+def stop_times_out_after_stopping(docker):
+    """`docker stop ch1` times out on the CLI side, but the daemon stops it anyway."""
+    plain = docker._clickhouse
+
+    def late(argv):
+        if argv == ["docker", "stop", "-t", "120", "ch1"]:
+            docker.ch_stopped = True
+            raise subprocess.TimeoutExpired(argv, 180)
+        return plain(argv)
+
+    docker._clickhouse = late
+
+
+def test_a_stop_that_times_out_but_stopped_clickhouse_starts_it_again(tmp_path):
+    """`unless-stopped` keeps a container stopped on purpose down: start it again."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+    stop_times_out_after_stopping(docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "could not stop ClickHouse" in state.error
+    assert "ClickHouse was started again on the same container" in state.error
+    assert iu.MIGRATED_ONLY in state.error
+    assert ["docker", "start", "ch1"] in docker.calls
+    assert docker.ch_running == CH_OLD and not docker.ch_stopped
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+    assert not any("--volumes-from" in c for c in docker.calls)
+
+
+def test_a_stop_failure_that_cannot_start_clickhouse_again_says_it_may_be_stopped(tmp_path):
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    docker.ch_start_fail = {"ch1"}
+    ctx = ch_ctx(tmp_path, docker)
+    stop_times_out_after_stopping(docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "ClickHouse may be stopped now" in state.error
+    assert "`docker start ch1`" in state.error
+    assert iu.MIGRATED_FILES_ONLY in state.error
+    assert "ClickHouse and the previous release files are as before" not in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+
+
+def test_a_stop_failure_after_an_interrupted_walk_does_not_start_the_older_container(tmp_path):
+    """The record says 26.3 opened the data; the container's own image is 24.8."""
+    docker, ctx = updated_by_old_updater(tmp_path)
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("26.3\n")
+    docker.ch_stopped = True
+    stop_times_out_after_stopping(docker)
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert "ClickHouse may be stopped now" in state.error
+    assert ["docker", "start", "ch1"] not in docker.calls
+    assert docker.ch_stopped
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:26.3-alpine")
 
 
 def test_a_version_check_that_times_out_puts_the_release_files_back(tmp_path):

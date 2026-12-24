@@ -1109,6 +1109,26 @@ def _commands_fail_instead_of_raising(ctx: Ctx):
         ctx.run_cmd = run_cmd
 
 
+def _restart_after_failed_stop(ctx: Ctx, container: str, old_image: str,
+                               current_image: str) -> str:
+    """A failed or timed-out ``docker stop`` may still have stopped ClickHouse.
+
+    With ``restart: unless-stopped`` a container stopped on purpose stays
+    down, so start it again, but only if its own image is the version the
+    data is on (after an interrupted walk the data is newer than the
+    container's image). Returns a note for the error message and whether
+    ClickHouse may be down.
+    """
+    if current_image != old_image:
+        return (". ClickHouse may be stopped now; it is not started again here because its "
+                f"container runs {old_image}, older than the data ({current_image})"), True
+    started = ctx.run_cmd(["docker", "start", container], timeout=180)
+    if started.returncode == 0:
+        return ". ClickHouse was started again on the same container", False
+    return (". ClickHouse may be stopped now: once docker answers again, run "
+            f"`docker start {container}`"), True
+
+
 def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, target,
                      catch_up: bool) -> str:
     """Pull every image, then start each LTS in between once and the target last.
@@ -1135,10 +1155,14 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
     current_image = (old_image if clickhouse_image_version(old_image) == current
                      else clickhouse_image_at(target_image, current))
 
+    stop_note = {}  # "down": a failed stop may have left ClickHouse stopped
+
     def refuse(message: str) -> StepError:
         """Nothing was started on the data yet: ClickHouse stays where it is."""
         if not catch_up:
             revert_install(ctx)
+            if stop_note.get("down"):
+                return StepError(f"{message} — {MIGRATED_FILES_ONLY}")
             return StepError(f"{message} — {MIGRATED_ONLY}")
         # The compose file names the target. Pin it to the running version,
         # unless the container is no longer the one of the snapshot: then
@@ -1177,8 +1201,10 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
         _remove_step_containers(ctx, container)
         stop = ctx.run_cmd(["docker", "stop", "-t", "120", container], timeout=180)
         if stop.returncode != 0:
+            note, stop_note["down"] = _restart_after_failed_stop(ctx, container, old_image,
+                                                                 current_image)
             raise StepError(f"could not stop ClickHouse: "
-                            f"{(stop.stderr or '')[-MAX_ERROR_CHARS:]}")
+                            f"{(stop.stderr or '')[-MAX_ERROR_CHARS:]}{note}")
     except Exception as exc:  # anything at all: nothing was started yet
         raise refuse(str(exc)) from exc
 
@@ -1217,6 +1243,8 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
 
 # The clickhouse step runs after `migrate`: what is left as it was is
 # ClickHouse and the release files, not the database schema.
+MIGRATED_FILES_ONLY = ("the previous release files are back; the database stays at the new "
+                       "schema, which the previous release runs against")
 MIGRATED_ONLY = ("ClickHouse and the previous release files are as before; the database stays "
                  "at the new schema, which the previous release runs against")
 

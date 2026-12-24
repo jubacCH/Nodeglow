@@ -551,7 +551,7 @@ clickhouse_walk() {
     # start_or_prepare then recreates ClickHouse on CH_TO.
     [ "$CH_MOVE" = 1 ] || return 0
     clickhouse_remove_steps
-    docker stop -t 120 "$CH_CONTAINER" >/dev/null || die "could not stop ClickHouse"
+    docker stop -t 120 "$CH_CONTAINER" >/dev/null || clickhouse_stop_failed
     # From here on a version gets started on the data: clickhouse_hold
     # decides where ClickHouse stays after a failure.
     CH_UNSTARTED=0
@@ -688,10 +688,32 @@ verify_sums_signature() {
 # reads on at byte 23897, which must be the "}" closing is_deploy_dir
 # below: a lone "}" is a syntax error, so nothing else runs. Edits above
 # move it; test_install_self_update.py fails then. Adjust this padding:
-#----------------------------------------------------------------------------------------
+#-------------------------------------------------------------------------------------------------
 is_deploy_dir() {
     [ -f "$1/VERSION" ] && [ -f "$1/docker-compose.yml" ] && [ -f "$1/clickhouse/config.xml" ] \
         && [ -f "$1/clickhouse/init.sql" ]
+}
+
+set_traps() {
+    trap cleanup EXIT
+    trap 'exit 130' INT TERM
+    # dash does not run the EXIT trap for a signal it does not trap: a lost
+    # SSH session (HUP) or a closed output pipe must still run cleanup, which
+    # pins ClickHouse back (clickhouse_keep_running).
+    trap 'exit 129' HUP
+    trap 'exit 141' PIPE
+}
+
+clickhouse_stop_failed() {
+    # A failed `docker stop` may still have stopped ClickHouse, and with
+    # `restart: unless-stopped` a container stopped on purpose stays down.
+    # Start it again, but only if its own image is the version the data is on.
+    if [ "$CH_FROM_GOOD" != "$CH_FROM_IMAGE" ]; then
+        die "could not stop ClickHouse. It may be stopped now; it is not started again here because its container runs $CH_FROM_IMAGE, older than the data ($CH_FROM)"
+    fi
+    docker start "$CH_CONTAINER" >/dev/null 2>&1 \
+        || die "could not stop ClickHouse. It may be stopped now: once docker answers again, run docker start $CH_CONTAINER"
+    die "could not stop ClickHouse. It was started again on the same container"
 }
 
 latest_version() {
@@ -983,8 +1005,7 @@ main() {
     parse_args "$@"
     check_prereqs
     WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/nodeglow-install.XXXXXX")
-    trap cleanup EXIT
-    trap 'exit 130' INT TERM
+    set_traps
 
     script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || echo "")
     if [ -n "$OFFLINE_BUNDLE" ]; then

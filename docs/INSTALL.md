@@ -377,6 +377,8 @@ or fails, run `install.sh` again: it removes step containers left behind,
 starts the recorded version once more, since nothing confirms that it
 finished, and goes on from there, never with an older one. The updater reads and writes the same file.
 The file is removed when ClickHouse runs on the new version.
+If ClickHouse cannot be stopped for the move, both tools start it again on
+the version it ran, or say that it may be stopped and how to start it.
 
 Without a ClickHouse container (after `docker compose down`, which keeps the
 data volume) nothing tells which version last opened the data. If the

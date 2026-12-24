@@ -6,6 +6,7 @@ updater's version of the same logic is tested in test_image_update.py.
 """
 import json
 import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -83,8 +84,12 @@ elif argv[0] == "image" and argv[1] == "inspect":
 elif argv[0] == "stop":
     if argv[-1] in st["stop_fail"]:
         rc, err = 1, "Error response from daemon: cannot stop container"
+        # The CLI gave up, but the daemon stopped it anyway.
+        st["stopped"] = st["stopped"] or argv[-1] in st["stop_fail_stops"]
     elif argv[-1] == "ch1":
         st["stopped"] = True
+elif argv[0] == "start" and argv[-1] in st["start_fail"]:
+    rc, err = 1, "Cannot connect to the Docker daemon"
 elif argv[0] == "start":
     st["stopped"] = False
 elif argv[0] == "ps" and "--filter" in argv:
@@ -140,7 +145,7 @@ class Host:
     def __init__(self, tmp_path, running=CH_OLD, release=CH_NEW, fail=(), pull_fail=(),
                  loaded=(), bundle_images=None, kill_at=None, slow_start=0, recreate_at=None,
                  stop_fail=(), rm_fail=(), installed=None, data=None, volumes=(),
-                 ps_fail=0, ps_fail_after=None):
+                 ps_fail=0, ps_fail_after=None, stop_fail_stops=(), start_fail=()):
         self.tmp = tmp_path
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
@@ -155,7 +160,8 @@ class Host:
             "id": "ch1", "slow_start": slow_start, "silent": 0, "recreate_at": recreate_at,
             "install": str(tmp_path / "install"),
             "stop_fail": list(stop_fail), "rm_fail": list(rm_fail),
-            "volumes": list(volumes), "ps_fail": ps_fail, "ps_fail_after": ps_fail_after}))
+            "volumes": list(volumes), "ps_fail": ps_fail, "ps_fail_after": ps_fail_after,
+            "stop_fail_stops": list(stop_fail_stops), "start_fail": list(start_fail)}))
         self.src = tmp_path / "src"
         self.src.mkdir()
         (self.src / "docker-compose.yml").write_text(compose(release))
@@ -169,18 +175,22 @@ class Host:
         self.work = tmp_path / "work"
         self.work.mkdir()
 
-    def run(self, script, offline=False, no_start=0):
-        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
-               "FAKE_DOCKER_STATE": str(self.state), "NODEGLOW_INSTALL_SOURCED": "1"}
-        prelude = textwrap.dedent(f"""\
+    def env(self):
+        return {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
+                "FAKE_DOCKER_STATE": str(self.state), "NODEGLOW_INSTALL_SOURCED": "1"}
+
+    def prelude(self, offline=False, no_start=0):
+        return textwrap.dedent(f"""\
             . "{INSTALL_SH}"
             SRC_DIR="{self.src}"; INSTALL_DIR="{self.install}"; WORK_DIR="{self.work}"
             mkdir -p "$WORK_DIR"  # cleanup removes it on exit, as in the real run
             OFFLINE_BUNDLE="{'bundle.tar.gz' if offline else ''}"; UPGRADE=1; NO_START={no_start}
             sleep() {{ :; }}
             """)
-        return subprocess.run(["sh", "-c", prelude + script], env=env, capture_output=True,
-                              text=True, timeout=60)
+
+    def run(self, script, offline=False, no_start=0):
+        return subprocess.run(["sh", "-c", self.prelude(offline, no_start) + script],
+                              env=self.env(), capture_output=True, text=True, timeout=60)
 
     def upgrade(self, **kw):
         """What main() does for an upgrade around the ClickHouse functions."""
@@ -556,6 +566,75 @@ def test_rerun_after_a_stop_failure_continues_the_move(tmp_path):
     assert host.docker["started"] == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
     assert host.docker["running"] == CH_NEW
     assert host.compose_file() == compose(CH_NEW)
+
+
+def test_stop_failure_that_stopped_clickhouse_starts_it_again(tmp_path):
+    """`unless-stopped` keeps a container stopped on purpose down: start it again."""
+    host = Host(tmp_path, stop_fail={"ch1"}, stop_fail_stops={"ch1"})
+    r = host.upgrade()
+    assert r.returncode != 0
+    assert "could not stop ClickHouse. It was started again" in r.stderr
+    assert ["start", "ch1"] in host.docker["calls"]
+    assert not host.docker["stopped"] and host.docker["running"] == CH_OLD
+    assert host.compose_file() == compose(CH_OLD)
+
+
+def test_stop_failure_that_cannot_start_clickhouse_again_says_it_may_be_stopped(tmp_path):
+    host = Host(tmp_path, stop_fail={"ch1"}, stop_fail_stops={"ch1"}, start_fail={"ch1"})
+    r = host.upgrade()
+    assert r.returncode != 0
+    assert "It may be stopped now: once docker answers again, run docker start ch1" in r.stderr
+    assert host.compose_file() == compose(CH_OLD)
+
+
+def test_stop_failure_after_an_interrupted_walk_does_not_start_the_older_container(tmp_path):
+    """The record says 26.3 opened the data; the container's own image is 24.8."""
+    host = Host(tmp_path, stop_fail={"ch1"}, stop_fail_stops={"ch1"})
+    st = host.docker
+    st["stopped"] = True
+    host.state.write_text(json.dumps(st))
+    (host.install / ".clickhouse-data-version").write_text("26.3\n")
+    r = host.upgrade()
+    assert r.returncode != 0
+    assert "It may be stopped now; it is not started again here" in r.stderr
+    assert ["start", "ch1"] not in host.docker["calls"]
+    assert host.compose_file() == compose(f"{CH}:26.3-alpine")
+
+
+@pytest.mark.skipif(not os.path.exists("/bin/dash"), reason="needs dash, the /bin/sh of Debian")
+def test_lost_ssh_session_while_pulling_pins_the_running_version(tmp_path):
+    """SIGHUP while the images are pulled: dash runs the EXIT trap only for trapped signals.
+
+    The new compose file names 26.8 next to 24.8 data and nothing was started
+    yet; without the pin-back the next `docker compose up -d` would jump.
+    """
+    host = Host(tmp_path)
+    script = (host.prelude() + 'set_traps\n'
+              'clickhouse_plan\nclickhouse_pull\nclickhouse_arm\n'
+              'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+              'load_or_pull_images() { echo PULLING; /bin/sleep 30; }\n'
+              'load_or_pull_images\necho NOT_REACHED\n')
+    proc = subprocess.Popen(["/bin/dash", "-c", script], env=host.env(), text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            start_new_session=True)
+    try:
+        for line in proc.stdout:
+            if line.strip() == "PULLING":
+                break
+        else:
+            pytest.fail("never reached the pull")
+        assert host.compose_file() == compose(CH_NEW)
+        # The terminal hangs up: its whole process group gets SIGHUP.
+        os.killpg(proc.pid, signal.SIGHUP)
+        out, err = proc.communicate(timeout=30)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+    assert proc.returncode == 129, err
+    assert "NOT_REACHED" not in out
+    assert f"ClickHouse stays on {CH_OLD}" in err
+    assert host.compose_file() == compose(CH_OLD)
+    assert host.docker["started"] == []
 
 
 def test_step_cleanup_failure_pins_the_running_version(tmp_path):
