@@ -96,6 +96,37 @@ def _task_result(status: str) -> str:
     return "error"
 
 
+class _Forbidden(ValueError):
+    """HTTP 403: the token lacks a privilege for one request."""
+
+    def __init__(self, path: str, reason: str):
+        super().__init__(f"PBS denied {path} (HTTP 403)" + (f": {reason}" if reason else ""))
+
+
+def _reason(resp: httpx.Response) -> str:
+    """PBS's own short error text ("permission check failed - missing ..."), bounded."""
+    text = (resp.text or "").strip().splitlines()
+    return text[0][:200] if text else ""
+
+
+def _has_privilege(perms: dict, path: str, privilege: str) -> bool:
+    """Whether ``privilege`` holds on ``path``, from the nearest listed ACL path
+    (PBS lists the privileges per path, inherited ones included)."""
+    parts = [p for p in path.split("/") if p]
+    for i in range(len(parts), -1, -1):
+        entry = perms.get("/" + "/".join(parts[:i]))
+        if isinstance(entry, dict):
+            return bool(entry.get(privilege))
+    return False
+
+
+def _any_datastore_privilege(perms: dict) -> bool:
+    return any(
+        isinstance(entry, dict) and any(str(k).startswith("Datastore.") and v for k, v in entry.items())
+        for entry in perms.values()
+    )
+
+
 # ── API Client ────────────────────────────────────────────────────────────────
 
 
@@ -113,8 +144,11 @@ class PbsAPI:
     async def _get(self, client: httpx.AsyncClient, path: str, params: dict | None = None):
         """The ``data`` member of a PBS answer. Raises with a message free of secrets."""
         resp = await client.get(f"{self.base}/api2/json{path}", headers=self._headers(), params=params)
-        if resp.status_code in (401, 403):
-            raise ValueError(f"PBS rejected the API token (HTTP {resp.status_code}) for {path}")
+        if resp.status_code == 401:
+            raise ValueError(f"PBS rejected the API token (HTTP 401) for {path}: "
+                             "check the token ID (user@realm!name) and the secret")
+        if resp.status_code == 403:
+            raise _Forbidden(path, _reason(resp))
         if resp.status_code >= 400:
             raise ValueError(f"PBS request {path} failed (HTTP {resp.status_code})")
         body = resp.json()
@@ -122,14 +156,33 @@ class PbsAPI:
             raise ValueError(f"PBS request {path} returned an unexpected answer")
         return body["data"]
 
-    async def _optional(self, label: str, coro):
-        """Result of an optional sub-request; None (and a note) when it fails."""
+    async def _optional(self, label: str, coro, privilege: str | None = None):
+        """Result of an optional sub-request; None (and a note) when it fails.
+        A refused request names the privilege the token lacks."""
         try:
             return await coro
+        except _Forbidden as exc:
+            log.warning("PBS %s unavailable: %s", label, exc)
+            self.unavailable.add(f"{label} (token lacks {privilege})" if privilege else f"{label} (HTTP 403)")
+            return None
         except Exception as exc:
             log.warning("PBS %s unavailable: %s", label, exc)
             self.unavailable.add(label)
             return None
+
+    def _note(self, label: str) -> None:
+        """Mark ``label`` unavailable unless it is already, with a reason."""
+        if not any(u == label or u.startswith(f"{label} (") for u in self.unavailable):
+            self.unavailable.add(label)
+
+    async def _privileges(self, client: httpx.AsyncClient, path: str | None = None) -> dict | None:
+        """The token's privileges (``{acl path: {privilege: true}}``), None when unknown."""
+        try:
+            perms = await self._get(client, "/access/permissions", {"path": path} if path else None)
+        except Exception as exc:
+            log.debug("PBS permissions unavailable: %s", exc)
+            return None
+        return perms if isinstance(perms, dict) else None
 
     async def fetch_all(self) -> dict:
         self.unavailable = set()
@@ -140,13 +193,31 @@ class PbsAPI:
             usage = await self._get(client, "/status/datastore-usage")
             if not isinstance(usage, list):
                 raise ValueError("PBS datastore usage returned an unexpected answer")
+            if not usage:
+                # PBS lists only the datastores the token may see and answers
+                # an empty list, not 403, when it may see none. With privilege
+                # separation the token gets only what its user has as well.
+                perms = await self._privileges(client)
+                if perms is not None and not _any_datastore_privilege(perms):
+                    raise ValueError(
+                        "The API token may not see any datastore: grant it (and, with privilege "
+                        "separation, its user) the DatastoreAudit role on /datastore")
 
             since = int((collected_at - timedelta(hours=TASK_WINDOW_HOURS)).timestamp())
             version_t = self._optional("version", self._get(client, "/version"))
-            node_t = self._optional("node status", self._get(client, "/nodes/localhost/status"))
+            node_t = self._optional("node status", self._get(client, "/nodes/localhost/status"),
+                                    "Sys.Audit on /system/status")
             tasks_t = self._optional("tasks", self._get(
-                client, "/nodes/localhost/tasks", {"since": since, "limit": TASK_LIMIT}))
-            version, node, tasks = await asyncio.gather(version_t, node_t, tasks_t)
+                client, "/nodes/localhost/tasks", {"since": since, "limit": TASK_LIMIT}),
+                "Sys.Audit on /system/tasks")
+            task_perms_t = self._privileges(client, "/system/tasks")
+            version, node, tasks, task_perms = await asyncio.gather(version_t, node_t, tasks_t, task_perms_t)
+            if tasks is not None and task_perms is not None and not _has_privilege(
+                    task_perms, "/system/tasks", "Sys.Audit"):
+                # Without Sys.Audit PBS answers with the token's own tasks only,
+                # so failed backups of everybody else would look like "none".
+                tasks = None
+                self.unavailable.add("tasks (token lacks Sys.Audit on /system/tasks)")
 
             groups: dict[str, list | None] = {}
             snapshots: dict[str, list | None] = {}
@@ -162,7 +233,8 @@ class PbsAPI:
                 # backups in namespaces would otherwise be invisible.
                 spaces = [""]
                 listed = await self._optional(f"namespaces ({store})",
-                                              self._get(client, f"/admin/datastore/{store}/namespace"))
+                                              self._get(client, f"/admin/datastore/{store}/namespace"),
+                                              f"Datastore.Audit on /datastore/{store}")
                 if isinstance(listed, list):
                     for item in listed:
                         ns = item.get("ns") if isinstance(item, dict) else None
@@ -174,17 +246,19 @@ class PbsAPI:
                     spaces = spaces[:MAX_NAMESPACES]
                     self.unavailable.add(f"namespaces ({store}, truncated)")
                 g_res, s_res = await asyncio.gather(
-                    asyncio.gather(*(self._optional(f"groups ({store})", ns_list(store, ns, "groups"))
+                    asyncio.gather(*(self._optional(f"groups ({store})", ns_list(store, ns, "groups"),
+                                                    f"Datastore.Audit on /datastore/{store}")
                                      for ns in spaces)),
-                    asyncio.gather(*(self._optional(f"snapshots ({store})", ns_list(store, ns, "snapshots"))
+                    asyncio.gather(*(self._optional(f"snapshots ({store})", ns_list(store, ns, "snapshots"),
+                                                    f"Datastore.Audit on /datastore/{store}")
                                      for ns in spaces)),
                 )
                 groups[store] = _merge_ns(spaces, g_res)
                 snapshots[store] = _merge_ns(spaces, s_res)
                 if groups[store] is None:
-                    self.unavailable.add(f"groups ({store})")
+                    self._note(f"groups ({store})")
                 if snapshots[store] is None:
-                    self.unavailable.add(f"snapshots ({store})")
+                    self._note(f"snapshots ({store})")
 
             stores = [
                 u["store"] for u in usage

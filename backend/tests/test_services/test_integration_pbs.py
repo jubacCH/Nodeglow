@@ -205,6 +205,8 @@ def install(monkeypatch, routes: dict[str, object], seen: list | None = None):
         if path not in routes:
             return httpx.Response(404, json={"data": None})
         r = routes[path]
+        if callable(r):
+            return r(request)
         if isinstance(r, int):
             return httpx.Response(r, json={"data": None})
         return httpx.Response(200, json={"data": r})
@@ -265,7 +267,8 @@ async def test_failing_optional_requests_are_listed_as_unavailable(monkeypatch):
     })
     res = await PbsIntegration(CFG).collect()
     assert res.success
-    assert res.data["unavailable"] == ["node status", "snapshots (main)", "tasks", "version"]
+    assert res.data["unavailable"] == [
+        "node status", "snapshots (main)", "tasks (token lacks Sys.Audit on /system/tasks)", "version"]
     assert res.data["tasks"] is None and res.data["node"] is None and res.data["version"] is None
     main = res.data["datastores"][0]
     assert main["snapshots"] is None and len(main["groups"]) == 2
@@ -337,7 +340,7 @@ async def test_failing_namespace_is_unavailable_not_a_partial_list(monkeypatch):
                         lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     res = await PbsIntegration(CFG).collect()
     assert res.success
-    assert "groups (main)" in res.data["unavailable"]
+    assert "groups (main) (token lacks Datastore.Audit on /datastore/main)" in res.data["unavailable"]
     assert res.data["datastores"][0]["groups"] is None
     assert res.data["totals"]["groups"] is None
 
@@ -356,3 +359,118 @@ async def test_namespace_listing_failure_still_reads_the_root(monkeypatch):
     res = await PbsIntegration(CFG).collect()
     assert "namespaces (main)" in res.data["unavailable"]
     assert len(res.data["datastores"][0]["groups"]) == 2
+
+
+# ── Token privileges (answers of PBS 4.2.16) ──────────────────────────────────
+# PBS filters instead of refusing: a token that may see no datastore gets an
+# empty usage list, one without Sys.Audit only its own tasks, both with 200.
+
+def _permissions(by_path: dict, full: dict):
+    """/access/permissions: ``?path=x`` answers only that path, else the full map."""
+    def answer(request: httpx.Request) -> httpx.Response:
+        path = request.url.params.get("path")
+        return httpx.Response(200, json={"data": by_path.get(path, {}) if path else full})
+    return answer
+
+
+BASE = {"/version": {"version": "4.2", "release": "16", "repoid": "r"},
+        "/nodes/localhost/status": {"uptime": 100, "cpu": 0.1}}
+
+
+def _denied(text: str):
+    return lambda request: httpx.Response(403, text=text)
+
+
+async def test_token_that_may_see_no_datastore_is_an_error_not_empty(monkeypatch):
+    # A token of a user without any ACL entry (privilege separation).
+    install(monkeypatch, {
+        "/status/datastore-usage": [], "/version": {"version": "4.2", "release": "16"},
+        "/nodes/localhost/status": _denied("permission check failed"),
+        "/nodes/localhost/tasks": [],
+        "/access/permissions": _permissions({}, {}),
+    })
+    res = await PbsIntegration(CFG).collect()
+    assert res.success is False
+    assert "DatastoreAudit" in res.error and "/datastore" in res.error
+
+
+async def test_empty_server_with_datastore_privilege_is_fine(monkeypatch):
+    install(monkeypatch, {
+        **BASE, "/status/datastore-usage": [], "/nodes/localhost/tasks": [],
+        "/access/permissions": _permissions(
+            {"/system/tasks": {"/system": {"Sys.Audit": True}}},
+            {"/": {"Datastore.Audit": True, "Sys.Audit": True}}),
+    })
+    res = await PbsIntegration(CFG).collect()
+    assert res.success and res.data["datastores"] == [] and res.data["tasks"]["total"] == 0
+
+
+async def test_tasks_without_sys_audit_are_unknown_not_none_failed(monkeypatch):
+    # DatastoreAudit on /datastore only: PBS lists the token's own tasks (none),
+    # so a failed verify job of root@pam would never show.
+    install(monkeypatch, {
+        **BASE, "/status/datastore-usage": USAGE[:1],
+        "/nodes/localhost/status": _denied("permission check failed"),
+        "/nodes/localhost/tasks": [],
+        "/admin/datastore/main/namespace": [{"ns": ""}],
+        "/admin/datastore/main/groups": GROUPS_MAIN, "/admin/datastore/main/snapshots": SNAPS_MAIN,
+        "/access/permissions": _permissions({}, {"/datastore": {"Datastore.Audit": True}}),
+    })
+    res = await PbsIntegration(CFG).collect()
+    assert res.success and res.data["tasks"] is None
+    assert res.data["unavailable"] == [
+        "node status (token lacks Sys.Audit on /system/status)",
+        "tasks (token lacks Sys.Audit on /system/tasks)",
+    ]
+    assert res.data["totals"]["groups"] == 2
+
+
+@pytest.mark.parametrize("by_path", [
+    {"/system/tasks": {"Sys.Audit": True}},       # Audit on /system/tasks itself
+    {"/system": {"Sys.Audit": True}},             # inherited from /system
+    {"/": {"Sys.Audit": True, "Datastore.Audit": True}},
+])
+async def test_tasks_with_sys_audit_are_read(monkeypatch, by_path):
+    install(monkeypatch, {
+        **BASE, "/status/datastore-usage": USAGE[:1], "/nodes/localhost/tasks": [],
+        "/admin/datastore/main/namespace": [{"ns": ""}],
+        "/admin/datastore/main/groups": GROUPS_MAIN, "/admin/datastore/main/snapshots": SNAPS_MAIN,
+        "/access/permissions": _permissions({"/system/tasks": by_path}, by_path),
+    })
+    res = await PbsIntegration(CFG).collect()
+    assert res.success and res.data["tasks"] == {**res.data["tasks"], "total": 0}
+    assert res.data["unavailable"] == []
+
+
+async def test_denied_datastore_names_the_privilege_once(monkeypatch):
+    msg = "permission check failed - missing Datastore.Audit|Datastore.Backup on /datastore/main"
+    install(monkeypatch, {
+        **BASE, "/status/datastore-usage": USAGE[:1], "/nodes/localhost/tasks": [],
+        "/admin/datastore/main/namespace": _denied(msg),
+        "/admin/datastore/main/groups": _denied(msg),
+        "/admin/datastore/main/snapshots": _denied(msg),
+    })
+    res = await PbsIntegration(CFG).collect()
+    assert res.success
+    assert res.data["unavailable"] == [
+        "groups (main) (token lacks Datastore.Audit on /datastore/main)",
+        "namespaces (main) (token lacks Datastore.Audit on /datastore/main)",
+        "snapshots (main) (token lacks Datastore.Audit on /datastore/main)",
+    ]
+    assert res.data["totals"]["groups"] is None
+
+
+async def test_wrong_token_names_what_to_check(monkeypatch):
+    install(monkeypatch, {"/status/datastore-usage": lambda r: httpx.Response(401, text="authentication failed")})
+    res = await PbsIntegration(CFG).collect()
+    assert res.success is False and "401" in res.error and "user@realm!name" in res.error
+    assert "s3cr3t" not in res.error
+
+
+async def test_permissions_endpoint_failing_keeps_the_old_behaviour(monkeypatch):
+    install(monkeypatch, {
+        **BASE, "/status/datastore-usage": [], "/nodes/localhost/tasks": [],
+        "/access/permissions": 500,
+    })
+    res = await PbsIntegration(CFG).collect()
+    assert res.success and res.data["tasks"]["total"] == 0 and res.data["unavailable"] == []
