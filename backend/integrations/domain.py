@@ -8,7 +8,11 @@ Not every registry can answer. Some ccTLDs are absent from the IANA bootstrap
 (.ch, .li, .de, .io, .at, .eu ...), and some run RDAP without publishing an
 expiration event (.ch, .de and .nl answer, but the response has no expiry).
 Such domains are reported per domain as ``expiry: None`` with a ``reason`` and
-listed in ``data["unavailable"]`` — never as healthy.
+listed in ``data["unavailable"]`` — never as healthy. A lookup that failed
+(network, HTTP error, bad answer) is listed there too and raises a warning.
+
+Registries know only registered domains. A host name such as ``www.example.com``
+is checked as the registered domain it lies below (``registered_domain``).
 """
 from __future__ import annotations
 
@@ -27,6 +31,8 @@ BOOTSTRAP_URL = "https://data.iana.org/rdap/dns.json"
 MAX_DOMAINS = 100
 MAX_CONCURRENCY = 5
 MAX_BODY_BYTES = 2 * 1024 * 1024
+# Lookups above a host name before giving up (a.b.c.d.example.com needs 4).
+MAX_PARENT_LOOKUPS = 4
 
 # Record kinds (DomainRecord["kind"]).
 KIND_OK = "ok"                  # an expiry date was read
@@ -209,6 +215,16 @@ def parse_rdap_domain(name: str, body: object, rdap_server: str = "") -> dict:
     return rec
 
 
+def is_registered_domain(body: object) -> bool:
+    """True when an RDAP domain object carries a registration or expiration
+    event: registered domains do, public suffixes such as co.uk do not."""
+    if not isinstance(body, dict):
+        return False
+    actions = {str(e.get("eventAction", "")).strip().lower()
+               for e in body.get("events") or [] if isinstance(e, dict)}
+    return bool(actions & {"registration", "expiration"})
+
+
 def tld_of(name: str) -> str:
     return name.rsplit(".", 1)[-1]
 
@@ -218,6 +234,10 @@ def tld_of(name: str) -> str:
 
 class BodyTooLarge(Exception):
     """A response exceeded MAX_BODY_BYTES."""
+
+
+class ParentLookupFailed(Exception):
+    """The lookup of a host name's parent domain got an unexpected answer."""
 
 
 async def _get_bounded(client: httpx.AsyncClient, url: str, headers: dict | None = None) -> tuple[int, bytes]:
@@ -240,6 +260,36 @@ class DomainAPI:
     def __init__(self, domains: list[str]):
         self.domains = domains
 
+    async def _get_domain(self, client: httpx.AsyncClient, sem: asyncio.Semaphore,
+                          base: str, name: str) -> tuple[int, bytes]:
+        async with sem:
+            return await _get_bounded(client, f"{base.rstrip('/')}/domain/{name}",
+                                      {"Accept": "application/rdap+json, application/json"})
+
+    async def _registered_parent(self, client: httpx.AsyncClient, sem: asyncio.Semaphore,
+                                 base: str, name: str) -> tuple[str, dict] | None:
+        """(parent, RDAP body) of the registered domain a host name lies below.
+
+        Registries know only registered domains: ``www.example.com`` gets a 404
+        (Verisign, Nominet, SIDN, AFNIC) or a 400 (Google, PIR). Walk up until a
+        parent answers. A parent without registration and expiration events is
+        a public suffix (Nominet answers for ``co.uk``): then the name itself is
+        what is unregistered, and None keeps the original answer.
+        """
+        labels = name.split(".")
+        for i in range(1, min(len(labels) - 1, MAX_PARENT_LOOKUPS + 1)):
+            parent = ".".join(labels[i:])
+            status, body = await self._get_domain(client, sem, base, parent)
+            if status in (400, 404):
+                continue
+            if status != 200:
+                raise ParentLookupFailed(f"RDAP server answered HTTP {status} for {parent}")
+            data = json.loads(body)
+            if is_registered_domain(data):
+                return parent, data
+            return None
+        return None
+
     async def _query(self, client: httpx.AsyncClient, sem: asyncio.Semaphore,
                      name: str, bootstrap: dict[str, str]) -> dict:
         base = bootstrap.get(tld_of(name))
@@ -247,11 +297,15 @@ class DomainAPI:
             return _record(name, KIND_NO_RDAP,
                            f"No RDAP service for .{tld_of(name)} in the IANA bootstrap; "
                            "the registry does not publish expiry data this way")
-        url = f"{base.rstrip('/')}/domain/{name}"
         try:
-            async with sem:
-                status, body = await _get_bounded(
-                    client, url, {"Accept": "application/rdap+json, application/json"})
+            status, body = await self._get_domain(client, sem, base, name)
+            if status in (400, 404) and name.count(".") >= 2:
+                found = await self._registered_parent(client, sem, base, name)
+                if found:
+                    parent, data = found
+                    rec = parse_rdap_domain(name, data, rdap_server=base)
+                    rec["registered_domain"] = parent
+                    return rec
             if status == 404:
                 return _record(name, KIND_NOT_FOUND, "Domain not found in the registry", rdap_server=base)
             if status != 200:
@@ -259,6 +313,8 @@ class DomainAPI:
             return parse_rdap_domain(name, json.loads(body), rdap_server=base)
         except BodyTooLarge:
             return _record(name, KIND_ERROR, "RDAP answer is too large", rdap_server=base)
+        except ParentLookupFailed as exc:
+            return _record(name, KIND_ERROR, str(exc), rdap_server=base)
         except ValueError:
             return _record(name, KIND_ERROR, "RDAP answer is not valid JSON", rdap_server=base)
         except Exception as exc:
@@ -366,12 +422,23 @@ class DomainIntegration(BaseIntegration):
                                 detail=f"{entry!r} is not a valid domain name and is not monitored",
                                 entity=f"invalid domain: {entry}"))
 
-        for rec in data.get("domains") or []:
-            if not isinstance(rec, dict) or not rec.get("name"):
-                continue
+        records = [r for r in data.get("domains") or [] if isinstance(r, dict) and r.get("name")]
+        listed = {str(r["name"]) for r in records}
+        for rec in records:
             name = str(rec["name"])
             entity = f"domain: {name}"
             kind = rec.get("kind")
+            registered = str(rec.get("registered_domain") or "")
+            if registered and registered in listed:
+                continue  # the registered domain is listed itself and alerts there
+            label = f"{name} (registered domain {registered})" if registered else name
+
+            if kind == KIND_ERROR:
+                alerts.append(Alert(severity="warning", title="Domain expiry not readable",
+                                    detail=f"The registry lookup for {name} failed: "
+                                           f"{rec.get('reason') or 'unknown error'}",
+                                    entity=f"domain lookup: {name}"))
+                continue
 
             if kind == KIND_NOT_FOUND:
                 alerts.append(Alert(severity="critical", title="Domain not found",
@@ -382,7 +449,7 @@ class DomainIntegration(BaseIntegration):
             for status in rec.get("status") or []:
                 if isinstance(status, str) and is_hold_status(status):
                     alerts.append(Alert(severity="critical", title="Domain on hold",
-                                        detail=f"{name} has status '{status}' and does not resolve",
+                                        detail=f"{label} has status '{status}' and does not resolve",
                                         entity=f"domain hold: {name}"))
                     break
 
@@ -393,11 +460,11 @@ class DomainIntegration(BaseIntegration):
             when = expiry.strftime("%Y-%m-%d")
             if days <= 0:
                 alerts.append(Alert(severity="critical", title="Domain expired",
-                                    detail=f"{name} expired on {when}", entity=entity))
+                                    detail=f"{label} expired on {when}", entity=entity))
             elif days <= crit:
                 alerts.append(Alert(severity="critical", title="Domain expires soon",
-                                    detail=f"{name} expires in {int(days)} days ({when})", entity=entity))
+                                    detail=f"{label} expires in {int(days)} days ({when})", entity=entity))
             elif days <= warn:
                 alerts.append(Alert(severity="warning", title="Domain expiring",
-                                    detail=f"{name} expires in {int(days)} days ({when})", entity=entity))
+                                    detail=f"{label} expires in {int(days)} days ({when})", entity=entity))
         return alerts

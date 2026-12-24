@@ -134,7 +134,7 @@ for longer but has not been through that test yet. Details are in the
 | **Veeam Backup & Replication** | Job results and age, repository capacity, sessions | Never ran against a real system |
 | **Synology Backup** | Hyper Backup and Active Backup for Business task results | Never ran against a real system |
 | **Prometheus exporter** | Any `/metrics` endpoint, with your own alert rules per series | node_exporter 1.10.2 (2026-12-24) |
-| **Domain expiry** | Registration expiry and hold status via RDAP (registries without expiry data, such as .ch, are shown as not readable) | Not yet tested here |
+| **Domain expiry** | Registration expiry and hold status via RDAP; host names such as www.example.com are checked as their registered domain (registries without expiry data, such as .ch and .nl, are shown as not readable) | Public RDAP of .com, .org, .dev, .uk, .fr, .nl and .swiss (2026-12-25) |
 | **Microsoft 365 / Entra ID** | Service health, licence usage, expiring app secrets and certificates | Never ran against a real system |
 | **VMware vSphere** | Hosts, VMs, datastores, vCenter appliance health | Never ran against a real system |
 | **FortiGate** | CPU, memory, interfaces, IPsec tunnels, HA, FortiGuard licences | Never ran against a real system |

@@ -346,3 +346,103 @@ async def test_oversized_rdap_answer_stops_reading_and_is_an_error(monkeypatch):
     b = {r["name"]: r for r in res.data["domains"]}["b.com"]
     assert b["kind"] == "error" and "too large" in b["reason"]
     assert len(read) <= dom.MAX_BODY_BYTES // (1024 * 1024) + 1
+
+
+# ── Host names below a registered domain ─────────────────────────────────────
+# Registries know only registered domains: Verisign, Nominet, SIDN and AFNIC
+# answer 404 for www.<domain>, Google and PIR answer 400 (seen 2026-12-25).
+
+
+def _registry(answers: dict[str, httpx.Response | dict]):
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url == dom.BOOTSTRAP_URL:
+            return httpx.Response(200, json=BOOTSTRAP)
+        name = url.rsplit("/domain/", 1)[1]
+        answer = answers.get(name, httpx.Response(404, json={"errorCode": 404}))
+        return answer if isinstance(answer, httpx.Response) else httpx.Response(200, json=answer)
+    return handler
+
+
+@pytest.mark.parametrize("status", [404, 400])
+async def test_host_name_is_checked_as_its_registered_domain(monkeypatch, status):
+    _patch_client(monkeypatch, _registry({
+        "www.example.com": httpx.Response(status), "example.com": rdap_body("2027-08-13T04:00:00Z")}))
+    res = await DomainIntegration({"domains": "www.example.com"}).collect()
+    assert res.success
+    rec = res.data["domains"][0]
+    assert rec["name"] == "www.example.com" and rec["kind"] == "ok"
+    assert rec["registered_domain"] == "example.com"
+    assert rec["expiry"].startswith("2027-08-13")
+    assert res.data["unavailable"] == []
+    assert alerts(res.data) == []
+
+
+async def test_deep_host_name_walks_up_to_the_registered_domain(monkeypatch):
+    _patch_client(monkeypatch, _registry({"example.com": rdap_body("2026-11-15T00:00:00Z")}))
+    res = await DomainIntegration({"domains": "a.b.example.com"}).collect()
+    rec = res.data["domains"][0]
+    assert rec["kind"] == "ok" and rec["registered_domain"] == "example.com"
+    out = DomainIntegration({}).parse_alerts({**res.data, "collected_at": NOW.isoformat()})
+    assert len(out) == 1 and out[0].severity == "critical"
+    assert out[0].entity == "domain: a.b.example.com" and "example.com" in out[0].detail
+
+
+async def test_unregistered_name_below_a_public_suffix_stays_not_found(monkeypatch):
+    # Nominet answers 200 for co.uk itself, without registration or expiry.
+    suffix = {"objectClassName": "domain", "status": ["server update prohibited"],
+              "events": [{"eventAction": "last update of RDAP database", "eventDate": "2026-12-24T23:28:21Z"}]}
+    _patch_client(monkeypatch, _registry({"co.uk": suffix}))
+    res = await DomainIntegration({"domains": "lapsed.co.uk"}).collect()
+    rec = res.data["domains"][0]
+    assert rec["kind"] == "not_found" and "registered_domain" not in rec
+    assert [a.title for a in alerts(res.data)] == ["Domain not found"]
+
+
+async def test_two_label_not_found_does_not_look_further(monkeypatch):
+    asked = []
+
+    def handler(request):
+        asked.append(str(request.url))
+        return _registry({})(request)
+
+    _patch_client(monkeypatch, handler)
+    res = await DomainIntegration({"domains": "gone.com"}).collect()
+    assert res.data["domains"][0]["kind"] == "not_found"
+    assert [u for u in asked if "/domain/" in u] == ["https://rdap.verisign.com/com/v1/domain/gone.com"]
+
+
+async def test_400_without_registered_parent_stays_an_error(monkeypatch):
+    _patch_client(monkeypatch, _registry({"x.example.com": httpx.Response(400)}))
+    res = await DomainIntegration({"domains": "x.example.com\nok.com"}).collect()
+    by = {r["name"]: r for r in res.data["domains"]}
+    assert by["x.example.com"]["kind"] == "error" and "HTTP 400" in by["x.example.com"]["reason"]
+
+
+def test_host_name_and_its_domain_alert_once():
+    exp = "2026-11-14T00:00:00+00:00"
+    recs = [{**dom._record("example.com", dom.KIND_OK), "expiry": exp},
+            {**dom._record("www.example.com", dom.KIND_OK), "expiry": exp, "registered_domain": "example.com"}]
+    out = alerts(build_snapshot(recs, now=NOW))
+    assert [a.entity for a in out] == ["domain: example.com"]
+
+
+# ── Failed lookups are visible ───────────────────────────────────────────────
+
+
+def test_failed_lookup_warns_but_missing_expiry_data_does_not():
+    recs = [dom._record("b.com", dom.KIND_ERROR, "RDAP server answered HTTP 429"),
+            dom._record("switch.ch", dom.KIND_NO_RDAP, "no rdap"),
+            parse_rdap_domain("sidn.nl", rdap_body(expiry=None))]
+    out = alerts(build_snapshot(recs, now=NOW))
+    assert len(out) == 1
+    assert out[0].severity == "warning" and out[0].title == "Domain expiry not readable"
+    assert out[0].entity == "domain lookup: b.com" and "HTTP 429" in out[0].detail
+
+
+
+async def test_failed_parent_lookup_is_an_error_not_not_found(monkeypatch):
+    _patch_client(monkeypatch, _registry({"example.com": httpx.Response(503)}))
+    res = await DomainIntegration({"domains": "www.example.com\nok.com"}).collect()
+    rec = {r["name"]: r for r in res.data["domains"]}["www.example.com"]
+    assert rec["kind"] == "error" and rec["reason"] == "RDAP server answered HTTP 503 for example.com"
