@@ -327,6 +327,15 @@ cannot finish, the compose file is pinned to
 the version the data is on, so `docker compose up -d` cannot start the new
 version on it; the error says how to retry.
 
+Until that run has finished, the compose file names the new ClickHouse while
+the data is still on the old one. Do not run `docker compose up -d` (or `up`
+for `nodeglow` or `frontend` without `--no-deps`) in that time: it would start
+the new version straight on the data. If 2.0.0's update page says that the
+updater was not recreated, run
+`docker compose up -d --no-deps --force-recreate updater` in the installation
+directory; the updater depends on no other service, so this starts only the
+new updater, which then runs the catch-up.
+
 Once a ClickHouse version has been started on the data, the updater and
 `install.sh` never start an older one on it again: a server may change the
 data before it answers. If a step or the new version fails, ClickHouse is

@@ -61,6 +61,16 @@ def test_the_release_compose_file_has_the_assumed_dependencies():
     assert not services["clickhouse"] and not services["db"]
 
 
+def test_the_updater_service_has_no_dependencies():
+    # 2.0.0's updater runs the update to this release. When its handoff fails
+    # it tells the operator to run `docker compose up -d updater` (without
+    # --no-deps), with the new compose file in place and ClickHouse still on
+    # 24.8. That command is safe only while the updater depends on nothing:
+    # a dependency on nodeglow would recreate ClickHouse on the new version.
+    services = _services()
+    assert "updater" in services and not services["updater"]
+
+
 def test_every_compose_up_naming_a_service_with_dependencies_uses_no_deps():
     services = _services()
     seen, bad = 0, []

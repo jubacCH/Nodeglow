@@ -349,7 +349,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   updater notices this when it starts and moves ClickHouse up as an update
   run of its own, visible on the update page. If that run cannot finish, it
   pins the compose file to the version the data is on, so a later
-  `docker compose up -d` cannot make the jump. If the ClickHouse container
+  `docker compose up -d` cannot make the jump. Until the new updater has
+  started and that run has finished, do not run `docker compose up -d`: the
+  compose file already names 26.8. If 2.0.0's update page says the updater
+  was not recreated, run
+  `docker compose up -d --no-deps --force-recreate updater`. If the ClickHouse container
   was recreated in the meantime (a parallel `docker compose up -d`), the
   compose file names the new version and nothing else is started. The
   updater waits up to 15 minutes for ClickHouse to answer on the new version,
