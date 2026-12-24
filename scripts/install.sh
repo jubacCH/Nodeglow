@@ -183,7 +183,7 @@ env_unset() {
     # env_unset FILE KEY — drop every assignment of KEY, keep the rest
     tmp="$1.tmp.$$"
     awk -v k="$2" '
-        { line = $0; sub(/^[ \t]*export[ \t]+/, "", line) }
+        { line = $0; sub(/^[ \t]*(export[ \t]+)?/, "", line) }
         index(line, k "=") != 1 { print }
     ' "$1" > "$tmp"
     chmod 600 "$tmp"

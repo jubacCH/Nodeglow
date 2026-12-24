@@ -582,7 +582,7 @@ def test_community_install_is_switched_to_the_one_backend_image(tmp_path):
     assert "NODEGLOW_BACKEND_IMAGE=nodeglow-backend" in handoff[-1]
 
 
-def test_default_install_updates_unchanged(tmp_path):
+def test_default_install_keeps_its_image_and_drops_the_key(tmp_path):
     repo = str(tmp_path / "install")
     write_env(repo, extra="NODEGLOW_BACKEND_IMAGE=nodeglow-backend\n")
     docker = Docker()
@@ -592,7 +592,10 @@ def test_default_install_updates_unchanged(tmp_path):
     state = run_update(ctx, steps=steps())
 
     assert state.status == "done", state.error
-    assert iu.read_env_value(os.path.join(repo, ".env"), "NODEGLOW_BACKEND_IMAGE") == "nodeglow-backend"
+    # the key is dropped like the community value, no override is needed
+    with open(os.path.join(repo, ".env"), encoding="utf-8") as fh:
+        assert "NODEGLOW_BACKEND_IMAGE" not in fh.read()
+    assert iu.read_env_value(os.path.join(repo, ".env"), "NODEGLOW_VERSION") == "1.1.0"
     assert _backend_cosign_calls(docker) == [f"{REG}/nodeglow-backend:1.1.0"]
     assert not any("NODEGLOW_BACKEND_IMAGE=" in a for c in docker.calls for a in c)
     assert docker.running_backend == "nodeglow-backend"
@@ -607,6 +610,7 @@ def test_custom_backend_image_is_left_alone(tmp_path):
     iu.make_step_resolve(fetch_json=lambda url: releases("v1.1.0"), cfg_fn=lambda: cfg())(ctx)
     assert "NODEGLOW_BACKEND_IMAGE" not in ctx.compose_env
     assert ctx.plan["images"]["nodeglow"] == f"{REG}/my-backend:1.1.0"
+    assert not ctx.plan.get("drop_backend_image_key")
 
 
 def test_rollback_of_a_switched_community_install_restores_the_old_image(tmp_path):

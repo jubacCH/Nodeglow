@@ -59,8 +59,7 @@ and `nodeglow-backend-community`, picked with `NODEGLOW_BACKEND_IMAGE` in
 - `--edition` of `install.sh` and `scripts/make-offline-bundle.sh` is accepted
   and ignored, with a warning.
 
-`NODEGLOW_DISABLE_EE=1` in `.env` turns `ee/` off in the default image as
-well. See [LICENSING.md](../LICENSING.md) for the license terms.
+`NODEGLOW_DISABLE_EE=1` in `.env` turns `ee/` off. See [LICENSING.md](../LICENSING.md) for the license terms.
 
 The release images never contain the proprietary Ookla speedtest CLI
 (`BUNDLE_OOKLA` is a build option for your own builds only).

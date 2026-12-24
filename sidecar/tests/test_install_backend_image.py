@@ -54,6 +54,17 @@ def test_upgrade_of_a_2_0_0_install_drops_the_image_choice(tmp_path, image):
     assert ("switched from nodeglow-backend-community" in out) == (image != "nodeglow-backend")
 
 
+@pytest.mark.parametrize("line", ["  NODEGLOW_BACKEND_IMAGE=nodeglow-backend-community",
+                                  "\texport NODEGLOW_BACKEND_IMAGE='nodeglow-backend'",
+                                  'export  NODEGLOW_BACKEND_IMAGE="nodeglow-backend"'])
+def test_upgrade_drops_a_hand_edited_image_choice(tmp_path, line):
+    # every line env_get reads must also be removed
+    env, _ = _write_env(tmp_path / "install", 1,
+                        f"NODEGLOW_VERSION=2.0.0\n{line}\nSECRET_KEY=keep-me\n")
+    assert "NODEGLOW_BACKEND_IMAGE" not in env
+    assert "SECRET_KEY=keep-me\n" in env
+
+
 def test_upgrade_keeps_an_image_of_your_own(tmp_path):
     env, _ = _write_env(tmp_path / "install", 1, OLD_ENV.format(image="my-backend"))
     assert "NODEGLOW_BACKEND_IMAGE=my-backend\n" in env

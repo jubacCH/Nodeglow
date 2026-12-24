@@ -84,7 +84,9 @@ VERSION_KEY = "NODEGLOW_VERSION"
 # alias of the same image through 2.x, so that the 2.0.0 updater (which
 # resolves the images with the old .env) can still install a newer release.
 # This updater switches such an installation to the one image: the update
-# runs with nodeglow-backend and ``install`` drops the key from .env.
+# runs with nodeglow-backend and ``install`` drops the key from .env. The key
+# is dropped for the default value as well, like install.sh does, so that .env
+# no longer names an image before the key leaves the compose file in 3.0.0.
 BACKEND_IMAGE_KEY = "NODEGLOW_BACKEND_IMAGE"
 BACKEND_IMAGE = "nodeglow-backend"
 LEGACY_BACKEND_IMAGES = {"nodeglow-backend-community"}
@@ -381,6 +383,8 @@ def make_step_resolve(fetch_json=http_get_json, cfg_fn=settings):
         ctx.plan["target"] = target
         ctx.compose_env[VERSION_KEY] = target
         legacy = read_env_value(env_path(ctx), BACKEND_IMAGE_KEY)
+        if legacy == BACKEND_IMAGE or legacy in LEGACY_BACKEND_IMAGES:
+            ctx.plan["drop_backend_image_key"] = True
         if legacy in LEGACY_BACKEND_IMAGES:
             # The shell environment overrides .env: verify, pull and start the
             # one backend image; ``install`` then removes the old name.
@@ -547,7 +551,7 @@ def step_install(ctx: Ctx) -> str:
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copy2(src, dst)
         write_env_value(env_path(ctx), VERSION_KEY, target)
-        if ctx.plan.get("legacy_backend_image"):
+        if ctx.plan.get("drop_backend_image_key"):
             remove_env_value(env_path(ctx), BACKEND_IMAGE_KEY)
     except OSError as exc:
         revert_install(ctx)
