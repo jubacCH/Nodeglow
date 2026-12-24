@@ -10,6 +10,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- A warning when notification channels are set up but **Send notifications**
+  is off, so alerts go nowhere: on the Overview under "Needs a look" (admins),
+  in the Delivery section of Settings → Notifications, and in the result of
+  **Send test**, which ignores the switch. The switch keeps its default (#146).
 - Metric rollups. Ping, agent and bandwidth metrics are kept at 5-minute
   (90 days), hourly (400 days) and daily (5 years) resolution in nine new
   ClickHouse tables, filled by materialized views and a one-time backfill of
@@ -357,6 +361,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - An agent's own log entries are attributed to its own host by name, no
   longer by the address the request came from (behind NAT that was the
   customer's router).
+- Nodeglow is fully open source. All of it, including the former enterprise
+  features (high availability, the AI features, multi-tenancy, single
+  sign-on), is licensed under the AGPL-3.0-only; the draft Nodeglow
+  Enterprise License no longer applies to any part of it. There is one
+  edition and nothing to buy.
+- Contributions need a DCO sign-off (`git commit -s`) instead of the
+  contributor license agreement, which is gone. A CI check ("DCO") verifies
+  the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
 - Agent logs keep the time they were logged. The server parsed an agent

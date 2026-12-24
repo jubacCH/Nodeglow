@@ -289,6 +289,36 @@ async def _retry_delivery(name: str, factory, title: str, message: str, severity
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+async def muted_channels(db) -> list[str]:
+    """Channels of the current tenant that are set up but get no alerts
+    because the global "Send notifications" switch is off. Empty when the
+    switch is on or nothing is set up. Reads only whether values are stored;
+    nothing is decrypted, so a broken secret does not hide the warning."""
+    from database import get_setting
+
+    async def val(key: str) -> str:
+        return ((await get_setting(db, key, "")) or "").strip()
+
+    if await get_setting(db, "notify_enabled", "0") == "1":
+        return []
+    # Keys spelled out, not built: the settings registry scan resolves them.
+    checks = (
+        ("telegram", (await val("telegram_bot_token"), await val("telegram_chat_id"))),
+        ("discord", (await val("discord_webhook_url"),)),
+        ("webhook", (await val("webhook_url"),)),
+        ("email", (await val("smtp_host"), await val("smtp_user"),
+                   await val("smtp_password"), await val("smtp_to"))),
+        # Channels with their own switch count only while it is on.
+        ("teams", (await val("teams_enabled") == "1", await val("teams_webhook_url"))),
+        ("slack", (await val("slack_enabled") == "1", await val("slack_webhook_url"))),
+        ("ntfy", (await val("ntfy_enabled") == "1", await val("ntfy_topic"))),
+        ("pagerduty", (await val("pagerduty_enabled") == "1", await val("pagerduty_routing_key"))),
+        ("opsgenie", (await val("opsgenie_enabled") == "1", await val("opsgenie_api_key"))),
+        ("jsm", (await val("jsm_enabled") == "1", await val("jsm_api_key"))),
+    )
+    return [name for name, parts in checks if all(parts)]
+
+
 async def notify(title: str, message: str, severity: str = "critical",
                  channels: list[str] | None = None,
                  link_path: str | None = None, *, tenant_id: int | None = None) -> None:

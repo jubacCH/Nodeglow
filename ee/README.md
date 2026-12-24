@@ -1,13 +1,14 @@
 # Nodeglow Enterprise (`ee/`)
 
-This directory holds Nodeglow's commercial features. Its contents are licensed
-under the [Nodeglow Enterprise License](LICENSE) (draft, pending legal review),
-**not** under the AGPL-3.0 that covers the rest of the repository. See
+This directory holds the features that used to make up Nodeglow's enterprise
+edition: high availability, the AI features, multi-tenancy and SSO. Like the
+rest of the repository, its contents are licensed under the
+[GNU Affero General Public License v3.0 only](LICENSE) (AGPL-3.0-only). See
 [`../LICENSING.md`](../LICENSING.md) for the overview.
 
-The license text still describes the former subscription terms; it is being
-replaced by AGPL-3.0-only. No license key or subscription is needed: the code
-contains no license check (since 2.1).
+Up to and including 2.0.0 this directory was under the draft Nodeglow
+Enterprise License and its features needed a license key. Since 2.1 the code
+contains no license check and no key is needed.
 
 ## What is here
 
@@ -51,7 +52,7 @@ These stay in the core on purpose:
 
 ```
 ee/
-├── LICENSE                  Nodeglow Enterprise License (draft)
+├── LICENSE                  GNU AGPL-3.0-only
 ├── README.md                this file
 ├── .dockerignore            keeps tests and caches out of the image
 └── backend/
@@ -87,9 +88,8 @@ The rule is one-way: **`ee/` may depend on the core; the core never depends on
   core-only installation never creates them. (The features here today need
   no tables of their own: postmortems use the core `incidents.postmortem`
   column, usage goes to the core `ai_usage_log`.)
-- Copying code from `ee/` into the core relicenses it under the AGPL, so it
-  needs the owner's decision; copying core code into `ee/` is fine (it stays
-  available under the AGPL in the core).
+- Moving code between `ee/` and the core does not change its license: both
+  are AGPL-3.0-only.
 
 ## How the core finds `ee/` (`backend/ee_loader.py`)
 
@@ -158,5 +158,5 @@ variant.
 
 ## Contributing
 
-Contributions to `ee/` are welcome under the same [CLA](../CLA.md) as the core.
+Contributions to `ee/` are welcome under the same terms as the core: AGPL-3.0-only and a DCO sign-off on every commit.
 See [`../CONTRIBUTING.md`](../CONTRIBUTING.md).

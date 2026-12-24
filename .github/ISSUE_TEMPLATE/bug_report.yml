@@ -1,0 +1,97 @@
+name: Bug report
+description: Something in Nodeglow does not work as described in the docs.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug.
+
+        **Security problems do not belong here.** Report them privately through
+        [Security → Report a vulnerability](https://github.com/jubacCH/Nodeglow/security/advisories/new),
+        see [SECURITY.md](https://github.com/jubacCH/Nodeglow/blob/main/SECURITY.md).
+
+        Please search the [existing issues](https://github.com/jubacCH/Nodeglow/issues) first.
+  - type: input
+    id: version
+    attributes:
+      label: Nodeglow version
+      description: Shown under Administration → System status, or in the `VERSION` file of a source checkout.
+      placeholder: e.g. 2.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install-type
+    attributes:
+      label: Install type
+      options:
+        - Release images (install.sh or docker-compose.release.yml)
+        - Offline / air-gapped bundle
+        - From source (docker-compose.yml in a git checkout)
+        - Other (please describe below)
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected part
+      multiple: true
+      options:
+        - Web UI
+        - Backend / API
+        - Checks and alerting
+        - Notifications
+        - Integrations
+        - Syslog / logs
+        - Agent
+        - Updater / upgrade
+        - Install, backup or restore
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and Docker version
+      description: Output of `docker version --format '{{.Server.Version}}'` and `docker compose version`, plus the OS of the Docker host. For agent bugs, also the OS of the monitored host.
+      placeholder: e.g. Debian 12, Docker 27.3.1, Compose v2.29.7
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The exact steps, starting from a working installation.
+      placeholder: |
+        1. Go to …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: What happened instead. Screenshots help — with demo data, please.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Relevant lines from `docker compose logs nodeglow` (or `updater`, `frontend`), the browser console, or the agent.
+        **Remove passwords, tokens, API keys, host names and IP addresses before you post** — this issue is public.
+      render: text
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Configuration changes from the defaults, reverse proxy, when it started (e.g. after an update).

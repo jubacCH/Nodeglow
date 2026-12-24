@@ -135,7 +135,7 @@ def page(name: str, title: str, desc: str, body: str) -> None:
 </div></header>
 <main id="main">{body}</main>
 <footer><div class="wrap">
-<p>Nodeglow is developed in the open. <a href="{REPO}/blob/main/LICENSING.md">Licensing</a>, <a href="{REPO}/blob/main/SECURITY.md">security policy</a>, <a href="{REPO}/blob/main/CONTRIBUTING.md">contributing</a>, <a href="feed.xml">RSS</a>.</p>
+<p>Nodeglow is free and open source software under the <a href="{REPO}/blob/main/LICENSING.md">AGPL-3.0</a>, developed in the open. <a href="{REPO}/blob/main/SECURITY.md">Security policy</a>, <a href="{REPO}/blob/main/CONTRIBUTING.md">contributing</a>, <a href="feed.xml">RSS</a>.</p>
 </div></footer>
 </body>
 </html>

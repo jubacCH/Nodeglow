@@ -161,9 +161,10 @@ export default function SettingsPage() {
 
   const [testingChannel, setTestingChannel] = useState<string | null>(null);
   const testNotifMut = useMutation({
-    mutationFn: (channel: string) => post<{ ok: boolean; message: string }>('/settings/notifications/test', { channel }),
+    mutationFn: (channel: string) => post<{ ok: boolean; message: string; notify_off?: boolean }>('/settings/notifications/test', { channel }),
     onSuccess: (data) => {
-      toast.show(data.message || 'Test sent', 'success');
+      // Delivered, but real alerts stay off until "Send notifications" is on.
+      toast.show(data.message || 'Test sent', data.notify_off ? 'warning' : 'success');
       setTestingChannel(null);
       qc.invalidateQueries({ queryKey: ['notification-history'] });
     },

@@ -1,4 +1,4 @@
-"""Nodeglow ee/ — HA, AI, multi-tenancy and SSO (licence terms: ee/LICENSE).
+"""Nodeglow ee/ — HA, AI, multi-tenancy and SSO (AGPL-3.0-only, see ee/LICENSE).
 
 Loaded by the core's ``ee_loader`` (entry point ``nodeglow.plugins`` →
 ``nodeglow_ee:plugin``, or from the source tree). This package may import the
