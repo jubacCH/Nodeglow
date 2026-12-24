@@ -197,6 +197,28 @@ async def test_an_agents_own_logs_go_to_its_own_host_not_by_address():
         assert [(m[syslog.TENANT_KEY], m["host_id"]) for m in captured] == [(A, None)]
 
 
+async def test_an_agents_log_keeps_the_time_it_was_logged():
+    """#141: the agent's own timestamp is stored, not the receive time."""
+    from datetime import datetime, timedelta, timezone
+
+    logged = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=3)
+    formats = [
+        logged.isoformat() + "+00:00",                       # Linux journal / file
+        logged.isoformat(timespec="microseconds") + "4Z",    # Windows, 7 digits
+        "garbage",
+    ]
+    async with _env() as (client, sf, captured):
+        resp = await _relay([{"timestamp": ts, "message": f"m{i}"} for i, ts in enumerate(formats)],
+                            who="plain-a", client=client, hostname="plain-a.example")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["count"] == 3
+        assert captured[0]["timestamp"] == logged
+        assert captured[1]["timestamp"] == logged
+        # Unparsable: the receive time, never dropped.
+        assert captured[2]["timestamp"] == captured[2]["received_at"]
+        assert all(m["received_at"] - logged >= timedelta(minutes=3) for m in captured)
+
+
 async def test_relayed_rows_reach_clickhouse_stamped_with_the_probes_tenant_and_site():
     async with make_client() as (client, sf):
         await _seed(sf)
