@@ -188,7 +188,10 @@ Channels are under **Administration → Settings → Notifications**, not under
 
 **Send test does not check the switch.** It goes to the channel even while
 "Send notifications" is off, so a successful test alone does not mean that
-alerts are delivered. Check the switch.
+alerts are delivered. Nodeglow points this out: while a channel is set up and
+the switch is off, the result of Send test says so, the Delivery section shows
+a warning, and the Overview lists "Alerts are not sent" under "Needs a look"
+for admins.
 
 ### 3. What happens when a host goes down
 

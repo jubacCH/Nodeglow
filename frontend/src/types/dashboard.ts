@@ -60,6 +60,8 @@ export interface HealthSection {
     probes_stale: number;
   };
   failing_integrations?: FailingIntegration[];
+  /** Channels that are set up but get no alerts because "Send notifications" is off. */
+  muted_channels?: string[];
 }
 
 export interface SpeedPoint {

@@ -243,6 +243,46 @@ export interface NotifForm {
   jsmMinSev: string;
 }
 
+export type ChannelId =
+  | 'telegram' | 'discord' | 'webhook' | 'email' | 'teams' | 'slack' | 'ntfy' | 'pagerduty' | 'jsm' | 'opsgenie';
+
+/** Whether a channel has what it needs to deliver (stored secrets, form values). */
+export function channelConfigured(ch: ChannelId, s: SettingsData, f: NotifForm): boolean {
+  switch (ch) {
+    case 'telegram': return !!s.telegram_bot_token_has_value && !!f.telegramChat;
+    case 'discord': return !!s.discord_webhook_url_has_value;
+    case 'webhook': return !!s.webhook_url_has_value;
+    // Same rule as the backend (notifications.notify, muted_channels): mail
+    // goes out only with host, user, password and recipient.
+    case 'email': return !!f.smtpHost && !!f.smtpUser && (!!s.smtp_has_pw || !!f.smtpPassword) && !!f.smtpTo;
+    case 'teams': return !!s.teams_has_url;
+    case 'slack': return !!s.slack_has_url;
+    case 'ntfy': return !!f.ntfyTopic;
+    case 'pagerduty': return !!s.pagerduty_has_key;
+    case 'jsm': return !!s.jsm_has_key;
+    case 'opsgenie': return !!s.opsgenie_has_key;
+  }
+}
+
+const CHANNEL_SWITCH: Partial<Record<ChannelId, keyof NotifForm>> = {
+  teams: 'teamsEnabled', slack: 'slackEnabled', ntfy: 'ntfyEnabled',
+  pagerduty: 'pagerdutyEnabled', jsm: 'jsmEnabled', opsgenie: 'opsgenieEnabled',
+};
+
+/**
+ * Channels that are set up (and switched on, where they have their own
+ * switch) but get no alerts because "Send notifications" is off. Empty
+ * while the switch is on.
+ */
+export function mutedChannels(s: SettingsData, f: NotifForm): ChannelId[] {
+  if (f.notifyEnabled) return [];
+  const all: ChannelId[] = ['telegram', 'discord', 'webhook', 'email', 'teams', 'slack', 'ntfy', 'pagerduty', 'jsm', 'opsgenie'];
+  return all.filter((ch) => {
+    const sw = CHANNEL_SWITCH[ch];
+    return (!sw || !!f[sw]) && channelConfigured(ch, s, f);
+  });
+}
+
 export function notifFromSettings(s: SettingsData): NotifForm {
   return {
     notifyEnabled: s.notify_enabled === '1',

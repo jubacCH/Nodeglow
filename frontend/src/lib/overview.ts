@@ -94,8 +94,19 @@ export function incidentCause(
 
 // ── Needs a look ─────────────────────────────────────────────────────────
 
+const CHANNEL_LABELS: Record<string, string> = {
+  telegram: 'Telegram', discord: 'Discord', webhook: 'Webhook', email: 'Email',
+  teams: 'Microsoft Teams', slack: 'Slack', ntfy: 'ntfy', pagerduty: 'PagerDuty',
+  opsgenie: 'Opsgenie', jsm: 'Jira Service Management',
+};
+
+/** Display name of a notification channel id ("jsm" → "Jira Service Management"). */
+export function channelLabel(id: string): string {
+  return CHANNEL_LABELS[id] ?? id;
+}
+
 export type NeedTone = 'down' | 'warning' | 'unknown' | 'info';
-export type NeedIcon = 'probe' | 'host' | 'integration' | 'disk' | 'certificate' | 'discovery';
+export type NeedIcon = 'probe' | 'host' | 'integration' | 'disk' | 'certificate' | 'discovery' | 'notification';
 
 export interface NeedItem {
   key: string;
@@ -163,6 +174,19 @@ export function needItems(
         action: 'Show',
       });
     }
+  }
+
+  const muted = d.health?.muted_channels ?? [];
+  if (muted.length > 0) {
+    out.push({
+      key: 'notify-off',
+      tone: 'warning',
+      icon: 'notification',
+      title: 'Alerts are not sent: Send notifications is off',
+      detail: `${muted.map(channelLabel).join(', ')} ${muted.length === 1 ? 'is set up but gets' : 'are set up but get'} no alerts`,
+      href: '/settings?tab=notifications',
+      action: 'Turn on',
+    });
   }
 
   for (const f of d.health?.failing_integrations ?? []) {
