@@ -16,9 +16,10 @@ are listed in the [Configuration reference](#configuration-reference).
 
 Nodeglow runs as **one backend process** (a single uvicorn worker running the
 API, the scheduler, the syslog receiver and all collectors) next to
-PostgreSQL, ClickHouse, the Next.js frontend and the updater. It is built and
-run at homelab / small-network scale; the numbers below come from the code and
-from that experience, not from a load test.
+PostgreSQL, ClickHouse, the Next.js frontend and the updater. The numbers
+below come from a load test of `main` after 2.0.0 (December 2026, scripts in
+[tools/loadtest](../tools/loadtest/README.md), all results in the issue
+"Load test results").
 
 | | Minimum | Comfortable |
 |---|---|---|
@@ -34,12 +35,34 @@ from that experience, not from a load test.
   volume. Its tables are TTL-reaped; plan disk for your retention × message
   rate.
 - A git-mode update needs **2 GB free** (preflight check) for the image build.
-- **Practical ceiling: roughly 1000 monitored hosts** at the default 60 s
-  interval. Checks run 50 at a time, and an unreachable host holds its slot
-  for the full timeout (2 s ping, 3 s TCP, 5 s HTTP), so many hosts down at
-  once stretches a round towards the interval. Scheduled jobs are
-  `max_instances=1`: a round that overruns is skipped, not stacked, and the
-  self-check raises an incident when a job stops completing.
+- **Measured:** 500 hosts (ICMP, HTTP and TCP checks every 60 s), 100 agents
+  (a report every 30 s) and 50 syslog messages/s, with the containers limited
+  to 1 CPU / 1.5 GB (backend), 0.9 CPU / 1.5 GB (ClickHouse) and 0.6 CPU /
+  1 GB (PostgreSQL). Peak memory: backend 150 MB, ClickHouse 425 MB,
+  PostgreSQL 95 MB. Average CPU stayed below 15 % of one core for the backend
+  and 25 % for ClickHouse. A check round of 500 hosts took about 3 s, with a
+  fifth of them unreachable about 6.5 s; no round was skipped and every
+  result was stored. Agent reports took 150 ms at the 95th percentile, the API
+  calls behind the overview, hosts, logs and incidents pages under 130 ms
+  (median) and 260 ms (worst). The frontend and the updater were not part of
+  the test; the minimum above leaves room for them.
+- **More than 500 hosts was not measured.** Checks run 50 at a time, and an
+  unreachable host holds its slot for the full timeout (2 s ping, 3 s TCP,
+  5 s HTTP), so many hosts down at once stretches a round towards the
+  interval; from the round times above, about 1000 hosts at 60 s should still
+  fit. Scheduled jobs are `max_instances=1`: a round that overruns is skipped,
+  not stacked, and the self-check raises an incident when a job stops
+  completing.
+- **Syslog rate limits:** by default the receiver takes at most 500 messages
+  per sender address and 10 000 messages in total per 10 s window (50 and
+  1000 per second on average); more is dropped and counted in
+  `nodeglow_syslog_messages_dropped_total{reason="rate_limit_ip"}` or
+  `{reason="rate_limit_global"}`. A central syslog server or a relay that
+  forwards for many devices is one sender: raise `NODEGLOW_SYSLOG_RATE_MAX`
+  for it (see [Advanced backend settings](#advanced-backend-settings)). Above
+  about 1000 UDP messages/s some datagrams are lost in the kernel's socket
+  buffer before Nodeglow sees them, and that loss is not counted yet. TCP
+  senders do not lose messages this way (TCP was not part of the test).
 - Scaling out is not supported out of the box. `REDIS_URL` makes the rate
   limiter multi-process safe; scheduler leader election across several
   backend processes (only one runs the jobs) runs whenever `REDIS_URL`
@@ -1337,6 +1360,9 @@ it — see [INSTALL.md](INSTALL.md#customising-the-compose-file)).
 | `NODEGLOW_PING_LOOKBACK_HOURS` | `nodeglow` | `24` | How far back the "latest check" lookup searches |
 | `NODEGLOW_SYSLOG_LISTENER` | `nodeglow` | `auto` | The server's own syslog listener: `auto` (default tenant while there is one tenant), `on`, `off` (probe-only, SaaS) — [Probe syslog relay](#the-direct-listener) |
 | `NODEGLOW_SSH_DEPLOY` | `nodeglow` | `auto` | Install agents over SSH from the server: `auto` (on, except in a multi-tenant build), `on`, `off` — see the API reference, "Install over SSH" |
+| `NODEGLOW_SYSLOG_RATE_MAX` | `nodeglow` | `500` | Syslog messages one sender address may send per window; more is dropped and counted (`reason="rate_limit_ip"`) |
+| `NODEGLOW_SYSLOG_RATE_WINDOW` | `nodeglow` | `10` | Length of the syslog rate-limit window in seconds |
+| `NODEGLOW_SYSLOG_GLOBAL_RATE_MAX` | `nodeglow` | `10000` | Syslog messages from all senders together per window (`reason="rate_limit_global"`) |
 | `NODEGLOW_SYSLOG_CLOCK_SKEW_HOURS` | `nodeglow` | `24` | How far a sender's clock may lag and its messages still show up in time-window queries |
 | `NODEGLOW_SYSLOG_TCP_IDLE_TIMEOUT` | `nodeglow` | `0` | Seconds a syslog TCP sender may stay silent before its connection is closed; `0` keeps it open. Persistent senders (rsyslog, syslog-ng) lose a message on every server-side close |
 | `NODEGLOW_CLICKHOUSE_COMPRESSION` | `nodeglow` | `lz4` | ClickHouse client compression |
