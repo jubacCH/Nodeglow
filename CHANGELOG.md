@@ -244,6 +244,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   probe-only.
 
 ### Changed
+- HA, AI, multi-tenancy and SSO are part of the backend itself
+  (`backend/features/`); the `ee/` directory, its plugin loader and the `ee`
+  build context are gone. A source install builds the backend image from
+  `backend/` alone, and `NODEGLOW_EE_PATH` is no longer read. Behaviour and
+  database schema are unchanged (#152).
 - One backend image. Releases publish `nodeglow-backend` only, labelled
   `AGPL-3.0-only`; the community build is gone. Installations of either 2.0.0
   image need nothing: the updater and `install.sh` switch them to

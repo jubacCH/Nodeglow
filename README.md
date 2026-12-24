@@ -237,7 +237,7 @@ syslog senders ──► 514/udp, 1514/tcp ────────────�
 | Part | Directory | Stack |
 |---|---|---|
 | Backend | `backend/` | Python 3.12, FastAPI, SQLAlchemy 2 (async), Alembic, APScheduler |
-| Enterprise plugin | `ee/backend/` | loaded by `backend/ee_loader.py` through `backend/extensions.py` |
+| HA, AI, multi-tenancy, SSO | `backend/features/` | plugged into the core through `backend/extensions.py` |
 | Frontend | `frontend/` | Next.js 15, React 19, TypeScript, Tailwind, TanStack Query, ECharts; Node 22 |
 | Agent | `agent/` | Rust (Tokio, reqwest), Linux and Windows |
 | Updater | `sidecar/` | Python, Docker socket; git mode (build from checkout) or image mode (signed releases) |

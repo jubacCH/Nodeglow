@@ -339,9 +339,9 @@ def step_preflight(ctx: Ctx) -> str:
             f"HEAD is not on {EXPECTED_REF} (got {head.stdout.strip() or 'detached'})"
         )
 
-    # The backend image is built with a named build context (ee/), which only
-    # BuildKit can do. Without the buildx plugin, "build" would fail after the
-    # backup and the pull, so refuse here while nothing has changed.
+    # `docker compose build` hands the image builds to the buildx plugin.
+    # Without it, "build" would fail after the backup and the pull, so refuse
+    # here while nothing has changed.
     buildx = ctx.run_cmd(["docker", "buildx", "version"], timeout=15)
     if buildx.returncode != 0:
         raise StepError(

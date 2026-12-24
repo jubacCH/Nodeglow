@@ -135,7 +135,7 @@ class Tenant(Base):
     name = Column(String(128), nullable=False)
     slug = Column(String(64), nullable=False)
     status = Column(String(16), nullable=False, default="active")  # active | suspended | deleting
-    # Retention plan tier (ee: nodeglow_ee.tenancy.plans); NULL = no plan cap.
+    # Retention plan tier (features.tenancy.plans); NULL = no plan cap.
     plan = Column(String(32), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     # Lifecycle (ee, revision 045). A tenant is suspended (status
