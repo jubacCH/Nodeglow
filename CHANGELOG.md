@@ -500,6 +500,17 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Proxmox Backup Server: an API token that may not see the tasks of other
+  users (no Sys.Audit on `/system/tasks`, e.g. only DatastoreAudit on
+  `/datastore`) showed "0 failed tasks", because PBS answers with the token's
+  own tasks only; failed backup and verify jobs never alerted. The tasks are
+  now shown as not readable, naming the missing privilege. A token that may
+  see no datastore at all (with privilege separation, its user has no ACL
+  entry) fails with a worded error instead of passing with zero datastores,
+  refused requests name the privilege they need, and a wrong token names what
+  to check. Tested against Proxmox Backup Server 4.2.16: datastores,
+  namespaces, verification, failed verify task, overdue group, wrong token,
+  self-signed certificate, stopped server and recovery.
 - Kubernetes: an API server certificate that is not trusted was reported as
   "ConnectError … No connection"; it is now named as a TLS verification
   failure with OpenSSL's reason and a pointer to the CA certificate field.
