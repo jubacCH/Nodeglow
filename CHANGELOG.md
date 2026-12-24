@@ -493,6 +493,18 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- UPS / NUT: the low-battery and replace-battery alerts fire again. Only the
+  first status flag was read, so `OB LB` (on battery, battery low) raised
+  "on battery" only and `OL RB` raised nothing. Overloaded (`OVER`) and
+  forced shutdown (`FSD`) now open critical incidents too, and the detail view
+  shows every flag and colours its status banner for them, also on mains power. Values the UPS does not report (many small units send no
+  voltages or load) are shown as unknown instead of 0 V and 0 %. A UPS name
+  upsd does not know, a driver that is not connected, stale data, a refused
+  or dropped connection and a timeout fail with a worded error (the unknown
+  name lists the names upsd has) instead of `ERR UNKNOWN-UPS` or an empty
+  message, and a connection upsd closes no longer keeps the collector busy.
+  The username and password fields say that reading needs none: upsd does not
+  check them for reading. Tested against Network UPS Tools 2.8.2.
 - Proxmox: the backup task logs kept in memory are kept per API token. Two
   integrations pointing at the same Proxmox with different tokens each read
   a log with their own token.
