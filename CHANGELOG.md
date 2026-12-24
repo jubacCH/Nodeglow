@@ -10,6 +10,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- phpIPAM: the detail view lists every subnet with its description, section,
+  used addresses, usage and phpIPAM's own threshold, and the address list
+  shows each address's subnet. A subnet used up to its phpIPAM threshold opens
+  a warning incident, which resolves when it falls below again; subnets
+  without a threshold raise none. Tested against phpIPAM 1.9.5.
+- phpIPAM: an installation without addresses collects instead of failing,
+  and an address that does not point at the phpIPAM API fails with a worded
+  error instead of passing with zero addresses.
 - Home Assistant: the detail view lists unavailable entities (their device or
   integration does not answer) and pending updates (Home Assistant, add-ons,
   device firmware) with installed and latest version, and shows whether Home
@@ -497,6 +505,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   invalid one is refused. New admin-only route
   `GET /api/integration/{type}/{id}/config` returns the stored values without
   secrets (#173).
+- phpIPAM: addresses tagged "Offline" counted as active and were imported
+  as ping hosts; phpIPAM 1.9 has no "active" flag, so "Inactive" always showed
+  0. They now count as inactive and are not imported. "Subnets" counted the
+  subnets that hold an address rather than all of them. A plain-HTTP address,
+  the API being turned off, an unknown App ID, a wrong app code and a wrong
+  username or password showed a raw HTTP error ("503 Service Unavailable",
+  "401 Unauthorized"), as did a configuration with neither an App Secret nor
+  a login; each is now named with what to change.
 - Home Assistant: "Total entities" counted ten domains only (58 of 133 on the
   test instance); it now counts every entity, and "Entities by domain" lists
   every domain. A wrong access token and an address Home Assistant banned

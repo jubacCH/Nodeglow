@@ -123,7 +123,7 @@ for longer but has not been through that test yet. Details are in the
 | **pfSense / OPNsense** | Interface stats, rules, DHCP leases | Not yet tested here |
 | **Home Assistant** | Entities per domain, unavailable entities, pending updates, automations, recovery or safe mode | Home Assistant 2026.12.3 (2026-12-24) |
 | **Gitea** | Repos, users, organisations, open issues per repo, version | Gitea 1.25.3 (2026-12-24) |
-| **phpIPAM** | Subnets, address utilisation, import into Hosts | Not yet tested here |
+| **phpIPAM** | Subnets with usage and phpIPAM thresholds, addresses (Offline ones as inactive); import into Hosts through the API only, no button yet ([#194](https://github.com/jubacCH/Nodeglow/issues/194)) | phpIPAM 1.9.5 (2026-12-24) |
 | **Speedtest** | Download, upload, latency — Ookla CLI if bundled (`BUNDLE_OOKLA=1`, own builds only), otherwise `speedtest-cli` | Not yet tested here |
 | **UPS / NUT** | Battery charge, on-line / on-battery, runtime | Not yet tested here |
 | **Redfish / iDRAC** | Server temperatures, fans, power, system info | Not yet tested here |
