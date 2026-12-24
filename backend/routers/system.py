@@ -201,6 +201,15 @@ async def _heartbeat_status(db) -> dict:
     return heartbeat.status(time.time(), mode, source)
 
 
+def _scheduler_state() -> dict:
+    try:
+        from scheduler import scheduler_state
+        return scheduler_state()
+    except Exception as exc:  # noqa: BLE001
+        return {"mode": "unknown", "state": "unknown", "jobs_running": None,
+                "error": f"{type(exc).__name__}: {exc}"}
+
+
 @router.get("/api/system/status")
 async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
     now = datetime.utcnow()
@@ -638,6 +647,7 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
         "top_tables": top_tables,
         "pool": pool_info,
         "scheduler_jobs": scheduler_jobs,
+        "scheduler": _scheduler_state(),
         "integrations": integration_summary,
         "operational": {
             "ping_stats": ping_stats,

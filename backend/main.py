@@ -212,7 +212,8 @@ async def readyz():
     ch_ok = await _check_clickhouse()
     ok = pg_ok and ch_ok
     # Informational, not part of the verdict: an instance that is not the
-    # scheduler leader (enterprise HA) is ready without ever ticking.
+    # scheduler leader is ready without ever ticking, and a scheduler that
+    # waits for Redis must not take the UI that reports it out of service.
     import time
 
     import scheduler as _scheduler
@@ -223,6 +224,7 @@ async def readyz():
             "db": "connected" if pg_ok else "connection failed",
             "clickhouse": "connected" if ch_ok else "connection failed",
             "scheduler_last_tick_seconds_ago": None if tick is None else round(time.time() - tick),
+            "scheduler": _scheduler.scheduler_state(),
         },
         status_code=200 if ok else 503,
     )

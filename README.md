@@ -274,7 +274,7 @@ incidents; the UI reads everything through the REST API (`/api/v1`,
 | | |
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | Installing and upgrading a release, editions, offline installs, verifying signatures |
-| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Sizing, ports, hardening, updates, backups, the encryption key, license, AI, troubleshooting, **configuration reference** |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Sizing, ports, hardening, updates, backups, the encryption key, former license keys, AI, troubleshooting, **configuration reference** |
 | [docs/API.md](docs/API.md) | REST API: authentication, v1 and v2 endpoints |
 | [docs/README.md](docs/README.md) | Index of all documentation, current and historical |
 | [CHANGELOG.md](CHANGELOG.md) | Changes per release |

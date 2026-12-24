@@ -57,3 +57,67 @@ async def test_probes_need_no_session(auth_client):
     for path in ("/livez", "/readyz", "/health"):
         resp = await client.get(path, follow_redirects=False)
         assert resp.status_code in (200, 503), path
+
+
+class _StalledCoordinator:
+    def wants_control(self):
+        return True
+
+    async def start(self, scheduler):
+        pass
+
+    def stop(self):
+        pass
+
+    def status(self):
+        return {"mode": "leader-election", "state": "stalled", "jobs_running": False,
+                "redis_unanswered_seconds": 95, "error": "ConnectionError: refused"}
+
+
+async def test_readyz_reports_a_stalled_scheduler_without_failing(auth_client, monkeypatch):
+    """With leader election, jobs can stop while Redis is away. /readyz says so,
+    but stays 200: the UI must stay reachable to show the problem."""
+    import scheduler as sched
+
+    client, _sf = auth_client
+    monkeypatch.setattr(sched.extensions.registry, "scheduler_coordinator", _StalledCoordinator())
+    monkeypatch.setattr(sched, "_coordinated", True)
+    resp = await client.get("/readyz")
+    assert resp.status_code == 200
+    assert resp.json()["scheduler"]["state"] == "stalled"
+    assert resp.json()["scheduler"]["jobs_running"] is False
+
+
+async def test_readyz_reports_single_instance_scheduler(auth_client, monkeypatch):
+    import scheduler as sched
+
+    client, _sf = auth_client
+    monkeypatch.setattr(sched, "_coordinated", False)
+    state = (await client.get("/readyz")).json()["scheduler"]
+    assert state["mode"] == "single"
+    assert state["state"] in ("running", "paused", "stopped")
+
+
+def test_a_failing_coordinator_status_is_reported_as_unknown(monkeypatch):
+    import scheduler as sched
+
+    class Broken(_StalledCoordinator):
+        def status(self):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(sched.extensions.registry, "scheduler_coordinator", Broken())
+    monkeypatch.setattr(sched, "_coordinated", True)
+    assert sched.scheduler_state() == {"mode": "leader-election", "state": "unknown",
+                                       "jobs_running": None, "error": "RuntimeError: boom"}
+
+
+async def test_system_status_shows_a_stalled_scheduler(monkeypatch):
+    import scheduler as sched
+    from tests.test_routers.conftest import make_client
+
+    monkeypatch.setattr(sched.extensions.registry, "scheduler_coordinator", _StalledCoordinator())
+    monkeypatch.setattr(sched, "_coordinated", True)
+    async with make_client() as (client, _sf):
+        data = (await client.get("/api/system/status")).json()
+    assert data["scheduler"]["state"] == "stalled"
+    assert data["scheduler"]["redis_unanswered_seconds"] == 95

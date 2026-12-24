@@ -18,6 +18,7 @@ import { Tag } from '@/components/ui/Tag';
 import { UpdateProgress } from '@/components/system/UpdateProgress';
 import { useConfirm } from '@/hooks/useConfirm';
 import { get, post } from '@/lib/api';
+import { schedulerRow, type SchedulerState } from '@/lib/schedulerState';
 import { HEALTH_LABEL, STATE_TEXT, type HealthState } from '@/lib/status';
 import type { UpdateRunState } from '@/lib/updateSteps';
 import { cn } from '@/lib/utils';
@@ -95,6 +96,7 @@ interface SystemStatus {
     trigger: string;
     next_run: string;
   }>;
+  scheduler?: SchedulerState;
   integrations: Array<{
     type: string;
     name: string;
@@ -403,9 +405,7 @@ export default function SystemStatusPage() {
                     />
                     <ComponentRow
                       name="Background jobs"
-                      state={jobs.length > 0 ? 'ok' : 'unknown'}
-                      detail={jobs.length > 0 ? `${jobs.length} scheduled · ${jobs.filter((j) => j.next_run === 'paused').length} paused` : 'Scheduler reported no jobs'}
-                      label={jobs.length > 0 ? 'Scheduled' : undefined}
+                      {...schedulerRow(status.scheduler, jobs.length, jobs.filter((j) => j.next_run === 'paused').length)}
                     />
                     <ComponentRow name="External monitor" {...heartbeatRow(ops.heartbeat)} />
                   </ul>
