@@ -613,10 +613,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   in the Go standard library (crypto/x509, crypto/tls, net/http) and in Go
   modules (containerd, klauspost/compress, golang.org/x/net). pip, which the
   updater never used, is removed together with the old setuptools it vendored
-  (1 high advisory). Compose and buildx are still built with Go 1.27.4 and
-  cosign with Go 1.27.3 upstream, so 19 high advisories in the Go standard
-  library, golang.org/x/net and moby/go-archive remain until their next
-  releases (none critical).
+  (1 high advisory). Compose, buildx and cosign are now built from source in
+  the updater image with Go 1.27.5 and patched golang.org/x/net and
+  moby/go-archive, instead of the upstream binaries built with Go 1.27.3/1.27.4:
+  this removes the remaining 19 high advisories, and the image scans clean.
+  Building the updater locally (git mode) takes a few minutes longer.
 - Frontend image: the runtime stage now applies Alpine package updates
   (busybox 1.38.0-r13) and no longer ships npm, npx, corepack or yarn, which
   carried one critical and many high advisories in their own dependencies
