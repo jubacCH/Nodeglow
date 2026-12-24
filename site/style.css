@@ -72,4 +72,6 @@ footer { margin-top: 3rem; border-top: 1px solid var(--ng-border); color: var(--
   .areas li, .news li { grid-template-columns: 1fr; }
   .states li { grid-template-columns: .75rem 1fr; } .states li span { grid-column: 2; }
   th, td { display: block; width: auto; padding-right: 0; } th { border: 0; padding-bottom: 0; } td { padding-top: .1rem; }
+  #integrations thead { display: none; } #integrations td:not(.tested) { border: 0; padding-bottom: .2rem; }
+  td.tested { padding-top: 0; font-size: .92rem; } td.tested p::before { content: "Tested against: "; }
 }
