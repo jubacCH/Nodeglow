@@ -32,19 +32,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
-      # Core + ee/ (ee/backend/tests is collected via pytest.ini).
       - name: Run tests
         run: pytest -q
-
-      # Boundary check: the core must not depend on code in ee/, so it
-      # passes on its own until ee/ is moved into the core (#152). With ee/
-      # moved away the loader finds no ee package and pytest.ini skips the
-      # missing ee test path.
-      - name: Run tests without ee/ (core boundary)
-        run: |
-          mv ../ee "$RUNNER_TEMP/ee"
-          trap 'mv "$RUNNER_TEMP/ee" ../ee' EXIT
-          pytest -q tests
 
   # The same suite, read thirty days from now. A test whose fixtures carry
   # fixed dates passes today and fails on its own later, on every branch at
@@ -90,9 +79,6 @@ jobs:
       - name: Ruff (backend)
         working-directory: backend
         run: ruff check --output-format github .
-
-      - name: Ruff (ee backend)
-        run: ruff check --config backend/ruff.toml --output-format github ee/backend
 
       - name: Ruff (sidecar)
         run: ruff check --config backend/ruff.toml --output-format github sidecar

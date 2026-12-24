@@ -170,7 +170,7 @@ print(json.dumps({"registered": sorted(registry), "loaded": loaded}))
 
 FORBIDDEN_RUNTIME = ["fastapi", "starlette", "pydantic", "sqlalchemy", "models", "services",
                      "database", "config", "routers", "scheduler", "main", "extensions",
-                     "nodeglow_ee", "asyncpg", "aiosqlite", "clickhouse_connect", "cryptography",
+                     "features", "asyncpg", "aiosqlite", "clickhouse_connect", "cryptography",
                      # httpx's optional command-line extras, absent from the pack
                      # (httpx falls back when they cannot be imported).
                      "click", "pygments", "rich"]

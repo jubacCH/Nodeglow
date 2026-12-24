@@ -244,6 +244,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   probe-only.
 
 ### Changed
+- HA, AI, multi-tenancy and SSO are part of the backend itself
+  (`backend/features/`); the `ee/` directory, its plugin loader and the `ee`
+  build context are gone. A source install builds the backend image from
+  `backend/` alone, and `NODEGLOW_EE_PATH` is no longer read. Behaviour and
+  database schema are unchanged (#152).
 - The integration table in the README and on the website says per integration
   which version of the real product it was last tested against, and marks the
   ones that never ran against a real system. The AdGuard Home and Gitea rows now

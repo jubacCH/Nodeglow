@@ -80,10 +80,10 @@ scheduler = AsyncIOScheduler(job_defaults=JOB_DEFAULTS,
                              executors={"default": ContextFreeExecutor()})
 
 # ── Scheduler leadership (multi-worker / HA safety) ──────────────────────────
-# The core runs single-instance: this process is always the leader and runs
-# every job. Leader election across several workers/replicas (a Redis lease,
-# only the holder runs jobs) is an enterprise feature; it plugs in as the
-# scheduler coordinator in ``extensions.registry`` (see ee/README.md).
+# Without a coordinator this process is always the leader and runs every job.
+# Leader election across several workers/replicas (a Redis lease, only the
+# holder runs jobs) lives in ``features/ha``; it plugs in as the scheduler
+# coordinator in ``extensions.registry``.
 
 
 # ── Generic integration collection ───────────────────────────────────────────

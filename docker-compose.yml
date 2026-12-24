@@ -72,12 +72,6 @@ services:
   nodeglow:
     build:
       context: ./backend
-      # HA, AI, multi-tenancy and SSO (ee/) are built into the same image: the
-      # Dockerfile copies this context to /opt/nodeglow-ee. No key is needed;
-      # each feature stays off until it is configured. Needs Docker Compose
-      # >= 2.17.
-      additional_contexts:
-        ee: ./ee
       args:
         # Opt in to bundling the proprietary Ookla speedtest CLI. Leave unset
         # for anything you distribute: Ookla's licence restricts redistribution

@@ -2631,9 +2631,8 @@ async def set_watched_services(
 
 
 # ── AI status ────────────────────────────────────────────────────────────────
-# The AI features themselves (Glow chat, postmortems, daily summary) are
-# enterprise features (ee/backend/nodeglow_ee/ai); the opt-in and provider
-# settings they build on are core.
+# The AI features themselves (Glow chat, postmortems, daily summary) live in
+# features/ai; the opt-in and provider settings they build on are here.
 
 
 @router.get("/ai/status", summary="Whether AI features are enabled")

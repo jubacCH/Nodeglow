@@ -553,7 +553,7 @@ async def test_retention_issues_no_mutation_when_nothing_expired(monkeypatch):
 
 # ── Static scan: every SQL string that reads a tenant table is filtered ──────
 
-_SCAN_DIRS = [ROOT / "backend", ROOT / "ee" / "backend"]
+_SCAN_DIRS = [ROOT / "backend"]
 _SKIP_PARTS = {"tests", "alembic", "__pycache__", "static", "templates"}
 # The helpers build their predicate with tenant_clause(); their own tests check
 # each one's SQL against the guard (test_clickhouse_helpers.py).

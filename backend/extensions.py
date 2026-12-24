@@ -1,8 +1,9 @@
 """Extension points of the core.
 
-Plugins (today: the enterprise package under ``ee/``) do not patch core
-internals. They receive the :data:`registry` below from ``ee_loader`` and add
-to it; the core reads it at the few places where it can be extended:
+The packages in ``features/`` (HA, AI, multi-tenancy, SSO) do not patch core
+internals. ``main.py`` hands them the :data:`registry` below
+(``features.register``) and they add to it; the core reads it at the few
+places where it can be extended:
 
 * ``main.py`` mounts the registered **routers**;
 * ``scheduler.start_scheduler`` calls the registered **scheduler hooks** (to
@@ -21,10 +22,8 @@ to it; the core reads it at the few places where it can be extended:
 * ``GET /api/v2/features`` reports the **edition** and **feature flags** so
   the UI shows only what this build contains. No feature needs a key.
 
-With no plugin loaded every list is empty, every flag keeps its community
-default and every call site behaves exactly as the plain core.
-
-This module must stay free of imports from ``ee/`` (see ``ee/README.md``).
+With nothing registered (some tests) every list is empty, every flag keeps
+its default and every call site behaves as a single-tenant core.
 """
 from __future__ import annotations
 

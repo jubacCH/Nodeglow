@@ -39,7 +39,6 @@ Two installation types, one set of docs:
 | [../frontend/README.md](../frontend/README.md) | Frontend development: dev server, tokens, navigation registry, tests |
 | [design/04-design-system.md](design/04-design-system.md) | **The** design system: tokens, components, glow and state rules, app shell (German) |
 | [design/02-information-architecture.md](design/02-information-architecture.md) | Navigation, object model and workflows behind the UI (German); `frontend/src/lib/navigation.ts` is the source of truth for sections and routes |
-| [../ee/README.md](../ee/README.md) | The open-core boundary, the plugin loader, extension points, adding an enterprise feature |
 
 ### Licensing
 

@@ -640,10 +640,12 @@ app.include_router(backups_router.router)
 app.include_router(maintenance_router.router)
 app.include_router(sites_router.router)
 
-# ── Plugins (enterprise features under ee/, when present) ─────────────────────
-# The loader is the only core module that knows ee/ exists; without it nothing
-# is registered and this is the community edition. Plugin routers are mounted after the core ones.
-import ee_loader  # noqa: E402
+# ── HA, AI, multi-tenancy and SSO ─────────────────────────────────────────────
+# They register through the extension points in extensions.py; their routers
+# are mounted after the core ones.
+import extensions  # noqa: E402
+import features  # noqa: E402
 
-ee_loader.load_plugins()
-ee_loader.mount_routers(app)
+features.register(extensions.registry)
+for _router in extensions.registry.routers:
+    app.include_router(_router)

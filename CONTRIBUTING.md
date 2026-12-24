@@ -56,10 +56,6 @@ with the AGPL-3.0 (MIT, BSD, Apache-2.0, ISC and similar), and say where it
 came from in the pull request. New dependencies need the same check — add
 them to [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-Changes in `ee/` must not be imported from core code — enterprise features
-plug in through `backend/extensions.py`, loaded by `backend/ee_loader.py`. See
-[`ee/README.md`](ee/README.md) for the boundary and how to add a feature.
-
 ## Development setup
 
 See the [README](README.md#run-from-source) for running the stack from a
@@ -69,7 +65,7 @@ documentation index.
 | Part | Location | Stack |
 |---|---|---|
 | Backend | `backend/` | Python 3.12, FastAPI, SQLAlchemy 2, Alembic (migrations in `backend/alembic/versions/`) |
-| Enterprise plugin | `ee/backend/` | Python, loaded through `backend/extensions.py` — see [ee/README.md](ee/README.md) |
+| HA, AI, multi-tenancy, SSO | `backend/features/` | Python, plugged into the core through `backend/extensions.py` |
 | Frontend | `frontend/` | Next.js 15, React 19, TypeScript, Tailwind, Node 22 — see [frontend/README.md](frontend/README.md) |
 | Agent | `agent/` | Rust (stable, MSRV in `Cargo.toml`) |
 | Sidecar | `sidecar/` | Python update orchestrator (git and image mode) |
@@ -91,10 +87,9 @@ runs the same ones.
 # Backend
 cd backend
 pip install -r requirements-dev.txt
-pytest -q                                      # core + ee/backend/tests
+pytest -q
 NG_SHIFT_DAYS=30 python -m pytest -p tests.clockshift -q   # the suite, 30 days from now
 ruff check .                                   # CI pins ruff==0.17.0
-ruff check --config ruff.toml ../ee/backend
 
 # Sidecar (from the repo root)
 ruff check --config backend/ruff.toml sidecar

@@ -21,8 +21,8 @@ current count without recording.
 
 Nothing here connects to anything at import time.
 
-The scheduler leader lock that used to live here is an enterprise feature
-(``ee/backend/nodeglow_ee/ha/``); it reuses the client via :func:`redis_client`.
+The scheduler leader lock that used to live here is in ``features/ha/``; it
+reuses the client via :func:`redis_client`.
 """
 import logging
 import threading

@@ -89,14 +89,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The same images the release workflow publishes. The backend is built
-        # with the ee/ named context like the release image. The updater is
+        # The same images the release workflow publishes. The updater is
         # built without the "deploy" context: that only adds the release
         # compose file and ClickHouse config, no packages.
         image:
           - name: backend
             context: backend
-            build-contexts: --build-context ee=ee
+            build-contexts: ""
           - name: frontend
             context: frontend
             build-contexts: ""

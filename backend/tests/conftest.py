@@ -117,8 +117,8 @@ def _reset_syslog_host_cache():
 @pytest.fixture(autouse=True)
 def _core_tenancy_backend(request, monkeypatch):
     """The core suite specifies the core's tenancy (``SingleTenancy``, no
-    retention policy) — also when the ee plugin is loaded and has registered
-    its own backend. The ee backend is covered by ``ee/backend/tests`` and by
+    retention policy) — although ``features.tenancy`` has registered its own
+    backend. That backend is covered by ``tests/test_features`` and by
     core tests marked ``ee_tenancy`` (the isolation walk), which keep
     whatever the plugin registered."""
     if request.node.get_closest_marker("ee_tenancy"):
@@ -131,7 +131,7 @@ def _core_tenancy_backend(request, monkeypatch):
     # imported — possibly during this test — and must not be lost afterwards.
     # A backend a test installs itself (monkeypatching the registry) is kept.
     def _plugin(obj) -> bool:
-        return getattr(type(obj), "__module__", "").startswith("nodeglow_ee") or             getattr(obj, "__module__", "").startswith("nodeglow_ee")
+        return getattr(type(obj), "__module__", "").startswith("features") or             getattr(obj, "__module__", "").startswith("features")
 
     def core_backend():
         b = extensions.registry.tenancy_backend
@@ -148,7 +148,7 @@ def _core_tenancy_backend(request, monkeypatch):
 
 def pytest_configure(config):
     config.addinivalue_line(
-        "markers", "ee_tenancy: run with the tenancy backend the ee plugin registered (if any)",
+        "markers", "ee_tenancy: run with the tenancy backend features.tenancy registered",
     )
 
 
