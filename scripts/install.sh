@@ -483,6 +483,22 @@ clickhouse_mark() {
         && mv "$INSTALL_DIR/$CH_MARKER.tmp" "$INSTALL_DIR/$CH_MARKER"
 }
 
+clickhouse_listed() {
+    # Prints the ClickHouse container id, nothing if there is none; fails if
+    # docker cannot list it, asked three times (a failed step often comes
+    # with a failing daemon).
+    tries=0
+    while :; do
+        if listed=$(dc ps -a -q clickhouse 2>/dev/null); then
+            printf '%s\n' "$listed" | head -n1
+            return 0
+        fi
+        tries=$((tries + 1))
+        [ $tries -lt 3 ] || return 1
+        sleep 5
+    done
+}
+
 clickhouse_hold() {
     # clickhouse_hold IMAGE MESSAGE: after a failure in the walk, nothing
     # older than IMAGE (the newest version started on the data) may run on it
@@ -491,9 +507,17 @@ clickhouse_hold() {
     v=$(ch_version "$1")
     # Someone else (a parallel `docker compose up -d`) recreated ClickHouse
     # meanwhile, on the compose file's CH_TO: pinning lower would start an
-    # older version on data CH_TO may have opened.
-    if [ "$(dc ps -a -q clickhouse 2>/dev/null | head -n1 || true)" != "$CH_CONTAINER" ]; then
-        die "$2. The ClickHouse container was recreated meanwhile (or cannot be listed); docker-compose.yml stays at $CH_TO_IMAGE and nothing else was started. Check docker compose ps clickhouse and docker compose logs clickhouse. Report the logs"
+    # older version on data CH_TO may have opened. Only a different container
+    # that docker lists counts: if it cannot list it, pin IMAGE (never newer
+    # than the data) and start nothing.
+    if ! now=$(clickhouse_listed); then
+        if [ "$1" != "$CH_TO_IMAGE" ] && ! pin_clickhouse "$1"; then
+            die "$2. Docker cannot list the ClickHouse container and docker-compose.yml could not be changed: set its clickhouse image to $1 by hand, never older. Do NOT run docker compose up -d until docker compose ps -a clickhouse works again, then run install.sh again. Report the logs"
+        fi
+        die "$2. Docker cannot list the ClickHouse container, so ClickHouse was not started again; docker-compose.yml pins $1, the newest version started on the data. Do NOT run docker compose up -d until cd $INSTALL_DIR && docker compose ps -a clickhouse works again and shows which image ClickHouse runs: if it runs $CH_TO_IMAGE, set docker-compose.yml to that; otherwise run install.sh again. It continues from $v and never starts an older version"
+    fi
+    if [ -n "$now" ] && [ "$now" != "$CH_CONTAINER" ]; then
+        die "$2. The ClickHouse container was recreated meanwhile; docker-compose.yml stays at $CH_TO_IMAGE and nothing else was started. Check docker compose ps clickhouse and docker compose logs clickhouse. Report the logs"
     fi
     if [ "$1" != "$CH_TO_IMAGE" ] && ! pin_clickhouse "$1"; then
         die "$2. ClickHouse $v is the newest version started on the data, but docker-compose.yml could not be changed: set its clickhouse image to $1 by hand, never older, then run: cd $INSTALL_DIR && docker compose up -d clickhouse. Report the logs"

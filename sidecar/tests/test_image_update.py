@@ -1084,6 +1084,56 @@ def test_failed_step_never_pins_below_a_clickhouse_started_meanwhile(tmp_path):
     assert not any("compose" in c and "up" in c and c[-1] == "clickhouse" for c in docker.calls)
 
 
+def ps_fails(docker, times, when=lambda: True):
+    """``docker compose ps -a -q clickhouse`` fails ``times`` times once ``when()`` holds."""
+    plain, left = docker._clickhouse, {"n": times}
+
+    def flaky(argv):
+        if "compose" in argv and argv[-4:] == ["ps", "-a", "-q", "clickhouse"] \
+                and left["n"] and when():
+            left["n"] -= 1
+            return CmdResult(1, "", "Cannot connect to the Docker daemon")
+        return plain(argv)
+
+    docker._clickhouse = flaky
+
+
+def test_failed_step_with_a_failed_listing_retries_it(tmp_path):
+    """Docker cannot list ClickHouse once, right after 25.8 failed: the listing is asked again."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, ch_fail={f"{CH}:25.8-alpine"})
+    ctx = ch_ctx(tmp_path, docker)
+    ps_fails(docker, 1, when=lambda: f"{CH}:25.8-alpine" in docker.ch_steps.values())
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert f"ClickHouse is starting on {CH}:25.8-alpine" in state.error
+    assert "recreated meanwhile" not in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.8-alpine")
+    assert docker.ch_running == f"{CH}:25.8-alpine"
+
+
+def test_failed_step_when_docker_cannot_list_clickhouse_never_pins_the_target(tmp_path):
+    """25.8 fails and docker cannot list ClickHouse any more: pin 25.8, start nothing."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, ch_fail={f"{CH}:25.8-alpine"})
+    ctx = ch_ctx(tmp_path, docker)
+    ps_fails(docker, 10**6, when=lambda: f"{CH}:25.8-alpine" in docker.ch_steps.values())
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "ClickHouse 25.8 did not come up on the data" in state.error
+    assert "Docker cannot list the ClickHouse container" in state.error
+    assert "Do NOT run `docker compose up -d`" in state.error
+    assert "recreated meanwhile" not in state.error
+    # The restored file of the previous release named 24.8; 25.8 opened the data.
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.8-alpine")
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert read(ctx.repo_path, iu.CLICKHOUSE_MARKER) == "25.8\n"
+    assert not any("compose" in c and "up" in c and c[-1] == "clickhouse" for c in docker.calls)
+    assert docker.ch_stopped
+
+
 def test_rollback_after_clickhouse_upgrade_keeps_clickhouse_on_the_new_version(tmp_path):
     """The new Nodeglow does not come up; the data is on 26.8 already."""
     docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, health={"1.1.0": "unhealthy"})
@@ -1261,7 +1311,13 @@ def test_catch_up_never_pins_below_a_clickhouse_that_replaced_it_when_its_own_up
     assert docker.ch_running == CH_NEW
 
 
-def test_catch_up_does_not_pin_down_when_the_containers_cannot_be_listed(tmp_path):
+def test_catch_up_pins_the_running_version_when_the_containers_cannot_be_listed(tmp_path):
+    """A failed listing is not a recreated container: the target must not stay in the file.
+
+    Nothing was started on the data, so the running version is the newest
+    one that opened it. Leaving the target in the compose file would let the
+    next `docker compose up -d` jump straight to it.
+    """
     docker, ctx = updated_by_old_updater(tmp_path, ch_pull_fail={f"{CH}:25.8-alpine"})
     plain = docker._clickhouse
     listed = []
@@ -1277,8 +1333,14 @@ def test_catch_up_does_not_pin_down_when_the_containers_cannot_be_listed(tmp_pat
     state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
 
     assert state.status == "failed"
-    assert f"docker-compose.yml stays at {CH_NEW}" in state.error
-    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert f"could not pull {CH}:25.8-alpine" in state.error
+    assert f"ClickHouse stays on {CH_OLD}, pinned in docker-compose.yml" in state.error
+    assert "Docker cannot list the ClickHouse container" in state.error
+    assert "recreated meanwhile" not in state.error
+    # asked again before giving up on knowing
+    assert len(listed) == 1 + iu.CLICKHOUSE_LIST_TRIES
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+    assert docker.ch_running == CH_OLD
 
 
 def test_clickhouse_step_containers_have_no_network(tmp_path):

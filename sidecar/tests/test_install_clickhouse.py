@@ -44,7 +44,12 @@ def compose_image():
 
 
 if argv[0] == "compose":
-    if argv[-4:] == ["ps", "-a", "-q", "clickhouse"]:
+    if argv[-4:] == ["ps", "-a", "-q", "clickhouse"] and st["ps_fail"] \
+            and st["ps_fail_after"] in st["started"]:
+        # The daemon has trouble right after this step failed.
+        st["ps_fail"] -= 1
+        rc, err = 1, "Cannot connect to the Docker daemon"
+    elif argv[-4:] == ["ps", "-a", "-q", "clickhouse"]:
         out = st["id"] + "\n" if st["running"] else ""
     elif argv[-3:] == ["ps", "-q", "clickhouse"]:
         out = st["id"] + "\n" if st["running"] and not st["stopped"] else ""
@@ -134,7 +139,8 @@ def compose(image, data=None):
 class Host:
     def __init__(self, tmp_path, running=CH_OLD, release=CH_NEW, fail=(), pull_fail=(),
                  loaded=(), bundle_images=None, kill_at=None, slow_start=0, recreate_at=None,
-                 stop_fail=(), rm_fail=(), installed=None, data=None, volumes=()):
+                 stop_fail=(), rm_fail=(), installed=None, data=None, volumes=(),
+                 ps_fail=0, ps_fail_after=None):
         self.tmp = tmp_path
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
@@ -149,7 +155,7 @@ class Host:
             "id": "ch1", "slow_start": slow_start, "silent": 0, "recreate_at": recreate_at,
             "install": str(tmp_path / "install"),
             "stop_fail": list(stop_fail), "rm_fail": list(rm_fail),
-            "volumes": list(volumes)}))
+            "volumes": list(volumes), "ps_fail": ps_fail, "ps_fail_after": ps_fail_after}))
         self.src = tmp_path / "src"
         self.src.mkdir()
         (self.src / "docker-compose.yml").write_text(compose(release))
@@ -439,6 +445,46 @@ def test_failed_step_never_pins_below_a_clickhouse_started_meanwhile(tmp_path):
     assert "recreated meanwhile" in r.stderr
     assert host.compose_file() == compose(CH_NEW)
     assert host.docker["running"] == CH_NEW
+
+
+def test_failed_step_with_a_failed_listing_retries_it(tmp_path):
+    host = Host(tmp_path, fail={f"{CH}:25.8-alpine"}, ps_fail=1, ps_fail_after=f"{CH}:25.8-alpine")
+    r = host.upgrade()
+    assert r.returncode != 0
+    assert f"ClickHouse is starting on {CH}:25.8-alpine" in r.stderr
+    assert "recreated meanwhile" not in r.stderr
+    assert host.compose_file() == compose(f"{CH}:25.8-alpine")
+    assert host.docker["running"] == f"{CH}:25.8-alpine"
+
+
+def test_failed_step_when_docker_cannot_list_clickhouse_never_pins_the_target(tmp_path):
+    """25.8 fails and docker cannot list ClickHouse any more: pin 25.8, start nothing."""
+    host = Host(tmp_path, fail={f"{CH}:25.8-alpine"}, ps_fail=10**6,
+                ps_fail_after=f"{CH}:25.8-alpine")
+    r = host.upgrade()
+    assert r.returncode != 0
+    assert "Docker cannot list the ClickHouse container" in r.stderr
+    assert "Do NOT run docker compose up -d" in r.stderr
+    assert "recreated meanwhile" not in r.stderr
+    assert host.compose_file() == compose(f"{CH}:25.8-alpine")
+    assert (host.install / ".clickhouse-data-version").read_text() == "25.8\n"
+    assert "STACK_STARTED" not in r.stdout
+    assert not any(c[0] == "compose" and "up" in c for c in host.docker["calls"])
+    assert host.docker["stopped"]
+
+
+def test_rerun_after_a_failed_listing_continues_the_move(tmp_path):
+    host = Host(tmp_path, fail={f"{CH}:25.8-alpine"}, ps_fail=10**6,
+                ps_fail_after=f"{CH}:25.8-alpine")
+    assert host.upgrade().returncode != 0
+    st = host.docker
+    st["fail"], st["ps_fail"] = [], 0
+    host.state.write_text(json.dumps(st))
+    r = host.upgrade()
+    assert r.returncode == 0, r.stderr
+    assert host.docker["started"][-2:] == [f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert host.docker["running"] == CH_NEW
+    assert host.compose_file() == compose(CH_NEW)
 
 
 def test_step_containers_have_no_network(tmp_path):

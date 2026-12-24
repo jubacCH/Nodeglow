@@ -120,6 +120,12 @@ CLICKHOUSE_DATA_PATH = "/var/lib/clickhouse"
 # depends on clickhouse would start a newer ClickHouse straight on the data.
 UPDATER_RECREATE_CMD = "docker compose up -d --no-deps --force-recreate updater"
 CLICKHOUSE_STEP_TIMEOUT = 900
+# After a failure in the walk, whether the ClickHouse container was recreated
+# decides which version the compose file may name. A listing that fails (often
+# together with the failure itself: a daemon restart, a busy host) is asked
+# again a few times before the updater gives up on knowing.
+CLICKHOUSE_LIST_TRIES = 3
+CLICKHOUSE_LIST_RETRY = 5
 # Log tail quoted in a step failure; the message around it says what to do.
 CLICKHOUSE_LOG_CHARS = 300
 _CH_TAG_RE = re.compile(r"^(?P<repo>[^@]+):(?P<major>\d+)\.(?P<minor>\d+)(?P<rest>[^:/]*)$")
@@ -736,6 +742,18 @@ def _clickhouse_container(ctx: Ctx) -> str:
     return ids[0] if ids else ""
 
 
+def _clickhouse_container_listed(ctx: Ctx):
+    """The ClickHouse container's id, "" if there is none; None if docker cannot list it."""
+    for attempt in range(CLICKHOUSE_LIST_TRIES):
+        if attempt:
+            ctx.sleep(CLICKHOUSE_LIST_RETRY)
+        ps = _compose(ctx, "ps", "-a", "-q", CLICKHOUSE_SERVICE, timeout=60)
+        if ps.returncode == 0:
+            ids = (ps.stdout or "").split()
+            return ids[0] if ids else ""
+    return None
+
+
 def _compose_config(ctx: Ctx) -> dict:
     cfg = _compose(ctx, "config", "--format", "json", timeout=60)
     try:
@@ -916,6 +934,9 @@ def _hold_clickhouse(ctx: Ctx, compose_image: str, image: str, target_image: str
     has not recreated it itself; if another container exists by then,
     someone else (a parallel ``docker compose up``) started ClickHouse from
     the compose file of the new release, and nothing lower may be pinned.
+    Only a different container that docker lists counts as that: if docker
+    cannot list it, ``image`` is pinned (never newer than the data) and
+    nothing is started.
     """
     restored = bool(ctx.plan.get("replaced"))
     revert_install(ctx)
@@ -923,13 +944,25 @@ def _hold_clickhouse(ctx: Ctx, compose_image: str, image: str, target_image: str
     if previous:
         ctx.compose_env[VERSION_KEY] = previous
     files = "; the previous release files are back" if restored else ""
-    if container and _clickhouse_container(ctx) != container:
+    now = _clickhouse_container_listed(ctx) if container else ""
+    if now is None:
+        pinned = image == compose_image or pin_clickhouse_image(ctx.compose_file, compose_image,
+                                                                image)
+        where = (f"docker-compose.yml pins {image}, the newest version started on the data" if pinned
+                 else f"WARNING: set the clickhouse image in docker-compose.yml to {image} by "
+                      "hand, never older")
+        return (f"Docker cannot list the ClickHouse container, so ClickHouse was not started "
+                f"again; {where}{files}. Do NOT run `docker compose up -d` until `docker compose "
+                f"ps -a clickhouse` works again and shows which image ClickHouse runs: if it "
+                f"runs {target_image}, set docker-compose.yml to that; otherwise {retry}. The "
+                "next run continues from this version and never starts an older one")
+    if now and now != container:
         image = target_image
         pinned = image == compose_image or pin_clickhouse_image(ctx.compose_file, compose_image,
                                                                 image)
         where = (f"docker-compose.yml pins {image}" if pinned else
                  f"WARNING: set the clickhouse image in docker-compose.yml to {image} by hand")
-        return (f"The ClickHouse container was recreated meanwhile (or docker cannot list it); "
+        return (f"The ClickHouse container was recreated meanwhile; "
                 f"{where} and nothing else was started{files}. Check `docker compose ps "
                 "clickhouse` and `docker compose logs clickhouse`")
     if image != compose_image and not pin_clickhouse_image(ctx.compose_file, compose_image, image):
@@ -1111,15 +1144,24 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
         # unless the container is no longer the one of the snapshot: then
         # someone else (a parallel `docker compose up`) recreated it, maybe on
         # the target, and the file must not go below that.
-        if _clickhouse_container(ctx) != container or _container_image(ctx, container) != old_image:
+        # Only a different container that docker lists counts: a failed
+        # listing (or inspect) says nothing, and the target must not stay in
+        # the file next to data on an older version.
+        now = _clickhouse_container_listed(ctx)
+        image_now = _container_image(ctx, container) if now == container else ""
+        if now and (now != container or (image_now and image_now != old_image)):
             return StepError(f"{message}. The ClickHouse container is not the one this step "
-                             "started from (recreated meanwhile, or docker cannot list it); "
+                             "started from (recreated meanwhile); "
                              f"docker-compose.yml stays at {target_image}")
         if current_image == target_image or pin_clickhouse_image(ctx.compose_file, target_image,
                                                                  current_image):
             kept = f"ClickHouse stays on {current_image}, pinned in docker-compose.yml"
         else:
             kept = f"WARNING: set the clickhouse image in docker-compose.yml to {current_image} by hand"
+        if now is None:
+            kept += (". Docker cannot list the ClickHouse container: before any `docker compose "
+                     "up -d`, check with `docker compose ps -a clickhouse` that it still runs "
+                     f"{current_image}")
         return StepError(f"{message}. {kept}. To retry, set it back to {target_image} "
                          f"and run `{UPDATER_RECREATE_CMD}`")
 
