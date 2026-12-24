@@ -313,7 +313,7 @@ runs, observable step by step:
 | `stage` | Copies the release's compose file and ClickHouse config out of the new (verified) updater image | Old containers keep serving |
 | `install` | Puts them in place and sets `NODEGLOW_VERSION` in `.env`; previous files kept as `*.bak-<run>` | Files restored |
 | `migrate` | Applies migrations with the new backend image | Files restored, old containers keep serving |
-| `clickhouse` | If the release moves ClickHouse to a newer version: pulls the images, then starts every LTS release in between once on the data (24.8 → 25.3 → 25.8 → 26.3 → 26.8) and ClickHouse on the new version. Refuses a release whose ClickHouse is older than the data | Files restored; ClickHouse runs on the newest version that opened the data, and the restored compose file pins it |
+| `clickhouse` | If the release moves ClickHouse to a newer version: pulls the images, then starts every LTS release in between once on the data (24.8 → 25.3 → 25.8 → 26.3 → 26.8) and ClickHouse on the new version. Refuses a release whose ClickHouse is older than the data | Files restored; ClickHouse stays on the newest version started on the data (even if that one failed), and the restored compose file pins it |
 | `restart` | Recreates backend and frontend | Shown as failed; the backup is listed |
 | `handoff` | A short-lived helper recreates the updater itself on the new version | Reported; run `docker compose up -d updater` |
 
@@ -325,11 +325,15 @@ the compose file names, runs the `clickhouse` step as an update run of its own
 the version the data is on, so `docker compose up -d` cannot start the new
 version on it; the error says how to retry.
 
-Before the updater or `install.sh` pins the compose file to an older
-ClickHouse, they check again which ClickHouse runs. If a newer one answers on
-the data, or the ClickHouse container was recreated in the meantime (for
-example by a `docker compose up -d` running in parallel), the compose file is
-left as it is and the error says so. The servers started for the steps in
+Once a ClickHouse version has been started on the data, the updater and
+`install.sh` never start an older one on it again: a server may change the
+data before it answers. If a step or the new version fails, ClickHouse is
+left running (or restarting) on the newest version started, the compose file
+pins it, and the error says to check `docker compose logs clickhouse`, fix
+the cause and try again. If the ClickHouse container was recreated in the
+meantime (for example by a `docker compose up -d` running in parallel), the
+compose file names the new version, nothing else is started and the error
+says so. The updater waits up to 15 minutes for each server to answer. The servers started for the steps in
 between have no network; they are only reached with `docker exec`.
 
 `NODEGLOW_VERIFY_SIGNATURES=0` disables the signature check (for images you
@@ -365,10 +369,11 @@ never answers, it stops there with a message and starts nothing else. With
 version; nothing else is started.
 
 While the data is moved, `.clickhouse-data-version` in the installation
-directory records the newest version that has opened it. If the move is
-interrupted (lost SSH session, host restart), run `install.sh` again: it
-removes step containers left behind, continues after that version and never
-starts an older one on the data. The updater reads and writes the same file.
+directory records the newest version started on it, written before that
+version starts. If the move is interrupted (lost SSH session, host restart)
+or fails, run `install.sh` again: it removes step containers left behind,
+starts the recorded version once more, since nothing confirms that it
+finished, and goes on from there, never with an older one. The updater reads and writes the same file.
 The file is removed when ClickHouse runs on the new version.
 
 **If `install.sh` in the installation directory is still the one from

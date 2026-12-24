@@ -947,6 +947,7 @@ def test_catch_up_failed_step_holds_the_version_it_started(tmp_path):
     assert "ClickHouse 25.8 did not come up on the data" in state.error
     assert f"ClickHouse is starting on {CH}:25.8-alpine" in state.error
     assert "previous release files" not in state.error
+    assert f"set the image back to {CH_NEW} and run `docker compose up -d updater`" in state.error
     assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.8-alpine")
     assert docker.ch_running == f"{CH}:25.8-alpine"
     assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.1.0"

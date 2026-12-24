@@ -815,7 +815,7 @@ def _pin_clickhouse_note(ctx: Ctx, old_image: str, image: str) -> str:
 
 
 def _hold_clickhouse(ctx: Ctx, compose_image: str, image: str, target_image: str,
-                     container: str) -> str:
+                     container: str, retry: str) -> str:
     """After a failure in a walk: ClickHouse back on ``image``, nothing older.
 
     ``image`` is the newest version this run started on the data (or the one
@@ -856,7 +856,7 @@ def _hold_clickhouse(ctx: Ctx, compose_image: str, image: str, target_image: str
                 "clickhouse` and start it by hand (`docker compose up -d clickhouse`).")
     return (f"ClickHouse is starting on {image}, the newest version started on the data, and "
             f"docker-compose.yml pins it{files}. Check `docker compose logs clickhouse`, fix "
-            "the cause and update again; the next run continues from this version and never "
+            f"the cause and {retry}; the next run continues from this version and never "
             "starts an older one")
 
 
@@ -1035,7 +1035,10 @@ def _walk_clickhouse(ctx: Ctx, container, old_image, current, target_image, targ
         _wait_clickhouse_on(ctx, target)
     except StepError as failure:
         mine = held == target_image  # this run's own `up` may have recreated it
-        note = _hold_clickhouse(ctx, compose_image, held, target_image, "" if mine else container)
+        retry = (f"set the image back to {target_image} and run `docker compose up -d updater`"
+                 if catch_up else "update again")
+        note = _hold_clickhouse(ctx, compose_image, held, target_image, "" if mine else container,
+                                retry)
         raise StepError(f"{failure}. {note}") from failure
     # The real container now runs the target: its image says the rest.
     _clear_clickhouse_marker(ctx)

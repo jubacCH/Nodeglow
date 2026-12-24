@@ -335,23 +335,25 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   each on the data before 26.8 runs. `install.sh` does the same, and offline
   bundles carry the images it needs. A release whose ClickHouse is older than
   the data (for example a checkout on 26.8 moved to an older release) is
-  refused before anything changes. If a step fails, the previous release
-  files come back and ClickHouse keeps running on the newest version that
-  already opened the data, pinned in the restored compose file.
-  Progress is recorded after every step in `.clickhouse-data-version` in the
-  installation directory, so a move that is interrupted (updater restarted,
-  host rebooted, SSH session lost) continues after the last version that
-  opened the data, removes step containers left behind, and never falls back
-  to an older version.
+  refused before anything changes. Once a version has been started on the
+  data, nothing older starts on it again: if a step or the new version fails,
+  the previous release files come back, but ClickHouse stays on the newest
+  version started, pinned in the restored compose file, and the error says
+  what to check. That version is recorded in `.clickhouse-data-version` in the
+  installation directory before it starts, so a move that is interrupted or
+  fails (updater restarted, host rebooted, SSH session lost) starts it once
+  more on the next attempt, removes step containers left behind, and goes on
+  from there.
   An update from 2.0.0 runs 2.0.0's updater, which has no such step: it
   installs the 26.8 compose file but leaves ClickHouse on 24.8. The new
   updater notices this when it starts and moves ClickHouse up as an update
   run of its own, visible on the update page. If that run cannot finish, it
   pins the compose file to the version the data is on, so a later
-  `docker compose up -d` cannot make the jump. Before such a pin, the
-  updater and `install.sh` look again: if a newer ClickHouse already answers
-  on the data or the container was recreated in the meantime, the compose
-  file stays as it is. After a move, `install.sh` starts ClickHouse alone
+  `docker compose up -d` cannot make the jump. If the ClickHouse container
+  was recreated in the meantime (a parallel `docker compose up -d`), the
+  compose file names the new version and nothing else is started. The
+  updater waits up to 15 minutes for ClickHouse to answer on the new version,
+  as `install.sh` does. After a move, `install.sh` starts ClickHouse alone
   and waits until it answers on the new version before it starts the rest of
   the stack (with `--no-start` it stops there). The servers started for the
   steps in between run without a network.
