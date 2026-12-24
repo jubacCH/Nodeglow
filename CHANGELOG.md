@@ -249,6 +249,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   build context are gone. A source install builds the backend image from
   `backend/` alone, and `NODEGLOW_EE_PATH` is no longer read. Behaviour and
   database schema are unchanged (#152).
+- The integration table in the README and on the website says per integration
+  which version of the real product it was last tested against, and marks the
+  ones that never ran against a real system. The AdGuard Home and Gitea rows now
+  describe what is actually collected (AdGuard Home shows no filter lists).
 - One backend image. Releases publish `nodeglow-backend` only, labelled
   `AGPL-3.0-only`; the community build is gone. Installations of either 2.0.0
   image need nothing: the updater and `install.sh` switch them to
