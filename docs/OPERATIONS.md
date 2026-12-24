@@ -1011,6 +1011,45 @@ well and can be removed.
 
 ---
 
+## Tenants
+
+Multi-tenancy lets an installation hold several customers (tenants) whose
+data never meets. It is off until a second tenant is created. Installation
+operators manage tenants under Administration → Tenants (`/tenants`).
+
+- **The second tenant** is refused until the ClickHouse tenant rebuild has
+  completed (System → Status, `clickhouse_tenant_rebuild`) and PostgreSQL
+  row-level security protects the app's connection
+  ([Row-level security](#row-level-security): `NODEGLOW_RLS=on`, the app as
+  `nodeglow_app`). An install that knowingly runs without RLS sets
+  `NODEGLOW_TENANTS_WITHOUT_RLS=1`; the application filter is then the only
+  isolation layer.
+- **Suspending** stops monitoring of the tenant and every login, API key,
+  agent and install token of it; nothing is deleted. **Deleting** suspends
+  the tenant for 30 days (cancellable), then a background job purges every
+  PostgreSQL and ClickHouse row of it, its memberships and the users who
+  belong to no other tenant (audit entry `tenant.purged`). The purge
+  destroys the tenant's data keys first ([Tenant keys](#tenant-keys-envelope-encryption)). The default
+  tenant (id 1) cannot be suspended or deleted.
+- **Plans** (Standard 30 / Professional 90 / Enterprise 365 days) cap every
+  retention setting of a tenant; its admins choose within the plan. A plan
+  below the tenant's stored retention lowers it after a confirmation, and
+  the nightly cleanup then deletes the older history for good. The default
+  tenant gets no plan; "No plan" takes a tenant back to the installation
+  caps.
+- **Operators see no tenant data.** A tenant's admin grants time-limited
+  support access under Settings → Support access; every access is in that
+  tenant's audit log (`acting_via = support`). Support access cannot manage
+  users, passwords, API keys or install tokens of the tenant, and never
+  makes anyone an operator.
+- **Users are global.** A tenant admin can reset the password only of users
+  who belong to that tenant alone; for a user who also reaches another
+  tenant, the provider or the installation, only the user or an operator
+  can. The AI provider, its endpoint and keys (Settings → AI) are
+  installation settings: only operators change them.
+
+---
+
 ## AI features
 
 Glow (the chat), automatic incident postmortems and the daily AI summary send
@@ -1141,7 +1180,7 @@ start from `.env.example`.
 | `POSTGRES_WORK_MEM` | `8MB` | Per-operation sort/hash memory | both |
 | `POSTGRES_MAINTENANCE_WORK_MEM` | `128MB` | Memory for vacuum and index builds | both |
 | `SECRET_KEY` | unset (file in `./data`) | Encryption key for stored credentials. Strongly recommended; `install.sh` generates it — see [The encryption key](#the-encryption-key) | both |
-| `NODEGLOW_TENANTS_WITHOUT_RLS` | unset | `1` lets the enterprise multi-tenancy create a second tenant without PostgreSQL row-level security ([Tenants](#tenants-enterprise)) | both |
+| `NODEGLOW_TENANTS_WITHOUT_RLS` | unset | `1` lets multi-tenancy create a second tenant without PostgreSQL row-level security ([Tenants](#tenants)) | both |
 | `NODEGLOW_ALLOW_SHARED_ENROLLMENT` | unset | `1` re-enables the legacy shared agent enrollment key; leave unset | both |
 | `UI_BIND` | `0.0.0.0` | Host address for the UI port 8000 (`127.0.0.1` behind a local reverse proxy) | both |
 | `SYSLOG_BIND` | `0.0.0.0` | Host address for the syslog ports 514/udp, 1514/tcp | both |
