@@ -64,11 +64,12 @@ def features() -> list[tuple[str, list[tuple[str, str]]]]:
     return groups
 
 
-def integrations() -> list[tuple[str, str]]:
-    rows = re.findall(r"^\| \*\*(.+?)\*\* \| (.+?) \|$", section(read("README.md"), "### Integrations"), re.M)
+def integrations() -> list[tuple[str, str, str]]:
+    """(name, what is monitored, tested against a real system) per README row."""
+    rows = re.findall(r"^\| \*\*(.+?)\*\* \| (.+?) \| (.+?) \|$", section(read("README.md"), "### Integrations"), re.M)
     if len(rows) < 10:
         die("could not read the integrations from README.md")
-    return sorted(((n, md(t)) for n, t in rows), key=lambda r: r[0].lower())
+    return sorted(((n, md(t), md(s)) for n, t, s in rows), key=lambda r: r[0].lower())
 
 
 def changelog() -> list[dict]:
@@ -211,11 +212,15 @@ turn to “No data”. They never stay green out of habit.</p></div>
 
     body = "".join(f'<section id="{slug(t)}"><h2>{t}</h2><dl>' + "".join(f"<div><dt>{html.escape(n)}</dt><dd>{d}</dd></div>" for n, d in items) +
                    "</dl></section>" for t, items in feats)
-    table = "".join(f"<tr><th scope=row>{html.escape(n)}</th><td>{t}</td></tr>" for n, t in ints)
+    table = "".join(f"<tr><th scope=row>{html.escape(n)}</th><td>{t}</td><td class=tested>{s}</td></tr>" for n, t, s in ints)
+    tested = sum(1 for _, _, s in ints if not re.search(r">(not yet|never)", s, re.I))
     page("features.html", "Features", f"Everything Nodeglow does today, including {len(ints)} integrations.", f"""<div class="wrap doc wide">
 <h1>Features</h1><p class="lead">Taken from the repository, so this is what the current code does. What is already in a release and
 what comes with the next one is in the <a href="changelog.html">changelog</a>.</p>{body}
-<section id="integrations"><h2>Integrations</h2><table><tbody>{table}</tbody></table></section></div>""")
+<section id="integrations"><h2>Integrations</h2><p>{tested} of {len(ints)} have been tested against the real product, with the version
+named below. "Never ran against a real system" means the integration was written from the vendor's API documentation only, so expect rough
+edges and please <a href="{REPO}/issues">report</a> what you find. The <a href="{REPO}/issues/157">integration test matrix</a> has the details.</p>
+<table><thead><tr><th scope=col>Integration</th><th scope=col>What is monitored</th><th scope=col>Tested against</th></tr></thead><tbody>{table}</tbody></table></section></div>""")
 
     page("news.html", "News", "News about Nodeglow.", '<div class="wrap doc"><h1>News</h1>' + "".join(
         f'<article id="{p["id"]}"><h2>{html.escape(p["title"])}</h2><time datetime="{p["date"]}">{nice(p["date"])}</time>{p["html"]}</article>'

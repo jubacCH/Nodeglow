@@ -100,40 +100,49 @@ It is free and open source: all of it is licensed under the
 
 ### Integrations
 
-| Integration | What is monitored |
-|---|---|
-| **Proxmox VE** | Nodes, VMs, LXC containers — CPU, RAM, disk, IO rates |
-| **UniFi** | APs, switches, clients, signal strength, PoE ports |
-| **UniFi NAS** | Storage, volumes, RAID |
-| **Pi-hole** | Query stats, blocking %, top domains |
-| **AdGuard Home** | Query stats, blocking %, filter lists |
-| **Technitium DNS** | Queries, blocking, cluster health, available updates |
-| **Portainer** | Docker containers across all endpoints |
-| **TrueNAS** | Pools, datasets, alerts, system info |
-| **Synology DSM** | Volumes, shares, CPU, RAM, SMART |
-| **pfSense / OPNsense** | Interface stats, rules, DHCP leases |
-| **Home Assistant** | Entity states, system info |
-| **Gitea** | Repos, users, issues, system stats |
-| **phpIPAM** | Subnets, address utilisation, import into Hosts |
-| **Speedtest** | Download, upload, latency — Ookla CLI if bundled (`BUNDLE_OOKLA=1`, own builds only), otherwise `speedtest-cli` |
-| **UPS / NUT** | Battery charge, on-line / on-battery, runtime |
-| **Redfish / iDRAC** | Server temperatures, fans, power, system info |
-| **Swisscom Internet-Box** | WAN status, connected devices, device info |
-| **Cloudflare** | Zones, DNS records, analytics, security events |
-| **Nginx Proxy Manager** | Proxy hosts, certificates and their expiry, redirections, streams |
-| **Proxmox Backup Server** | Datastore usage, backup age per group (all namespaces), verification, failed tasks |
-| **Veeam Backup & Replication** | Job results and age, repository capacity, sessions |
-| **Synology Backup** | Hyper Backup and Active Backup for Business task results |
-| **Prometheus exporter** | Any `/metrics` endpoint, with your own alert rules per series |
-| **Domain expiry** | Registration expiry and hold status via RDAP (registries without expiry data, such as .ch, are shown as not readable) |
-| **Microsoft 365 / Entra ID** | Service health, licence usage, expiring app secrets and certificates |
-| **VMware vSphere** | Hosts, VMs, datastores, vCenter appliance health |
-| **FortiGate** | CPU, memory, interfaces, IPsec tunnels, HA, FortiGuard licences |
-| **Kubernetes** | Nodes, failing pods, stalled workloads, pending volume claims |
-| **NetBox** | Sites, devices, VMs, prefixes, optional import into Hosts |
-| **Hetzner Cloud** | Servers, volumes, load balancers, traffic quota |
-| **Infomaniak** | Products, expiry, locked or in maintenance |
-| **Exoscale** | Instances, SKS clusters, DBaaS, load balancers |
+"Tested against" names the version of the real product that the
+integration was last checked against in a test setup: connected through the
+UI, values compared with the product itself, then a stopped target, wrong
+credentials and the recovery. "Never ran against a real system" means it was
+written from the vendor's API documentation only, so expect rough edges and
+please report what you find. "Not yet tested here" means it has been in use
+for longer but has not been through that test yet. Details are in the
+[integration test matrix](https://github.com/jubacCH/Nodeglow/issues/157).
+
+| Integration | What is monitored | Tested against |
+|---|---|---|
+| **Proxmox VE** | Nodes, VMs, LXC containers — CPU, RAM, disk, IO rates | Not yet tested here |
+| **UniFi** | APs, switches, clients, signal strength, PoE ports | Not yet tested here |
+| **UniFi NAS** | Storage, volumes, RAID | Not yet tested here |
+| **Pi-hole** | Query stats, blocking %, top domains | Not yet tested here |
+| **AdGuard Home** | Query stats, blocking %, top domains, filtering on or off | AdGuard Home 0.107.71 (2026-12-24) |
+| **Technitium DNS** | Queries, blocking, cluster health, available updates | Not yet tested here |
+| **Portainer** | Docker containers across all endpoints | Not yet tested here |
+| **TrueNAS** | Pools, datasets, alerts, system info | Not yet tested here |
+| **Synology DSM** | Volumes, shares, CPU, RAM, SMART | Not yet tested here |
+| **pfSense / OPNsense** | Interface stats, rules, DHCP leases | Not yet tested here |
+| **Home Assistant** | Entity states, system info | Not yet tested here |
+| **Gitea** | Repos, users, organisations, open issues per repo, version | Gitea 1.25.3 (2026-12-24) |
+| **phpIPAM** | Subnets, address utilisation, import into Hosts | Not yet tested here |
+| **Speedtest** | Download, upload, latency — Ookla CLI if bundled (`BUNDLE_OOKLA=1`, own builds only), otherwise `speedtest-cli` | Not yet tested here |
+| **UPS / NUT** | Battery charge, on-line / on-battery, runtime | Not yet tested here |
+| **Redfish / iDRAC** | Server temperatures, fans, power, system info | Not yet tested here |
+| **Swisscom Internet-Box** | WAN status, connected devices, device info | Not yet tested here |
+| **Cloudflare** | Zones, DNS records, analytics, security events | Not yet tested here |
+| **Nginx Proxy Manager** | Proxy hosts, certificates and their expiry, redirections, streams | Not yet tested here |
+| **Proxmox Backup Server** | Datastore usage, backup age per group (all namespaces), verification, failed tasks | Never ran against a real system |
+| **Veeam Backup & Replication** | Job results and age, repository capacity, sessions | Never ran against a real system |
+| **Synology Backup** | Hyper Backup and Active Backup for Business task results | Never ran against a real system |
+| **Prometheus exporter** | Any `/metrics` endpoint, with your own alert rules per series | node_exporter 1.10.2 (2026-12-24) |
+| **Domain expiry** | Registration expiry and hold status via RDAP (registries without expiry data, such as .ch, are shown as not readable) | Not yet tested here |
+| **Microsoft 365 / Entra ID** | Service health, licence usage, expiring app secrets and certificates | Never ran against a real system |
+| **VMware vSphere** | Hosts, VMs, datastores, vCenter appliance health | Never ran against a real system |
+| **FortiGate** | CPU, memory, interfaces, IPsec tunnels, HA, FortiGuard licences | Never ran against a real system |
+| **Kubernetes** | Nodes, failing pods, stalled workloads, pending volume claims | Never ran against a real system |
+| **NetBox** | Sites, devices, VMs, prefixes, optional import into Hosts | Never ran against a real system |
+| **Hetzner Cloud** | Servers, volumes, load balancers, traffic quota | Never ran against a real system |
+| **Infomaniak** | Products, expiry, locked or in maintenance | Never ran against a real system |
+| **Exoscale** | Instances, SKS clusters, DBaaS, load balancers | Never ran against a real system |
 
 ---
 
