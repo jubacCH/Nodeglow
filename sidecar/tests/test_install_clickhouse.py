@@ -1,0 +1,458 @@
+"""install.sh: ClickHouse moved one LTS release at a time (fake docker CLI).
+
+The functions are loaded with NODEGLOW_INSTALL_SOURCED=1 and run by /bin/sh
+against a fake ``docker`` on PATH that keeps its state in a JSON file. The
+updater's version of the same logic is tested in test_image_update.py.
+"""
+import json
+import os
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+INSTALL_SH = os.path.join(os.path.dirname(__file__), "..", "..", "scripts", "install.sh")
+BUNDLE_SH = os.path.join(os.path.dirname(__file__), "..", "..", "scripts", "make-offline-bundle.sh")
+
+CH = "clickhouse/clickhouse-server"
+CH_OLD = f"{CH}:24.8-alpine"
+CH_NEW = f"{CH}:26.8-alpine"
+
+FAKE_DOCKER = r'''
+import json, os, re, signal, sys
+
+path = os.environ["FAKE_DOCKER_STATE"]
+with open(path) as fh:
+    st = json.load(fh)
+argv = sys.argv[1:]
+st["calls"].append(argv)
+rc, out, err = 0, "", ""
+
+
+def version(image):
+    return image.rsplit(":", 1)[1].split("-")[0]
+
+
+def compose_image_of(install):
+    with open(os.path.join(install, "docker-compose.yml")) as fh:
+        return re.search(r"image:\s*(\S*clickhouse-server\S*)", fh.read())[1]
+
+
+def compose_image():
+    return compose_image_of(argv[argv.index("--project-directory") + 1])
+
+
+if argv[0] == "compose":
+    if argv[-4:] == ["ps", "-a", "-q", "clickhouse"]:
+        out = st["id"] + "\n" if st["running"] else ""
+    elif argv[-3:] == ["ps", "-q", "clickhouse"]:
+        out = st["id"] + "\n" if st["running"] and not st["stopped"] else ""
+    elif "up" in argv and argv[-1] == "clickhouse":
+        st["running"] = compose_image()
+        st["stopped"] = False
+        # A real server needs a while before it answers.
+        st["silent"] = st["slow_start"]
+elif argv[0] == "inspect" and argv[2] == "{{.Config.Image}}":
+    out = st["running"] or ""
+elif argv[0] == "inspect" and argv[2] == "{{.State.Status}}":
+    out = "exited" if st["steps"].get(argv[3]) in st["fail"] else "running"
+elif argv[0] == "exec":
+    name = argv[1]
+    image = st["running"] if name == st["id"] and not st["stopped"] else st["steps"].get(name)
+    if name == st["id"] and st["silent"] > 0:
+        st["silent"] -= 1
+        image = None
+    if not image or image in st["fail"]:
+        rc, err = 1, "Connection refused"
+    else:
+        out = version(image) + ".2.1\n"
+elif argv[0] == "pull":
+    if argv[-1] in st["pull_fail"]:
+        rc, err = 1, "connection refused"
+elif argv[0] == "image" and argv[1] == "inspect":
+    rc = 0 if argv[-1] in st["loaded"] else 1
+elif argv[0] == "stop":
+    if argv[-1] == "ch1":
+        st["stopped"] = True
+elif argv[0] == "start":
+    st["stopped"] = False
+elif argv[0] == "ps" and "--filter" in argv:
+    label = argv[argv.index("--filter") + 1].removeprefix("label=")
+    out = "".join(f"{n}\n" for n, lab in sorted(st["left"].items()) if lab == label)
+elif argv[0] == "rm" and argv[-1] in st["left"]:
+    del st["left"][argv[-1]]
+elif argv[0] == "run":
+    name = argv[argv.index("--name") + 1]
+    st["steps"][name] = argv[-1]
+    st["left"][name] = argv[argv.index("--label") + 1]
+    st["started"].append(argv[-1])
+    if argv[-1] == st["recreate_at"]:
+        # A parallel `docker compose up -d` replaces the stopped container
+        # with one on the compose file's image while this step runs.
+        st["id"], st["stopped"] = "ch2", False
+        st["running"] = compose_image_of(st["install"])
+    if argv[-1] == st["kill_at"]:
+        # The SSH session drops: install.sh dies while this step runs.
+        st["kill_at"] = None
+        with open(path, "w") as fh:
+            json.dump(st, fh)
+        os.kill(os.getppid(), signal.SIGKILL)
+        sys.exit(137)
+elif argv[0] == "logs":
+    err = "Code: 999. DB::Exception: cannot load metadata"
+
+with open(path, "w") as fh:
+    json.dump(st, fh)
+sys.stdout.write(out)
+sys.stderr.write(err)
+sys.exit(rc)
+'''
+
+
+def compose(image):
+    return f"services:\n  clickhouse:\n    image: {image}\n    container_name: nodeglow-ch\n"
+
+
+class Host:
+    def __init__(self, tmp_path, running=CH_OLD, release=CH_NEW, fail=(), pull_fail=(),
+                 loaded=(), bundle_images=None, kill_at=None, slow_start=0, recreate_at=None):
+        self.tmp = tmp_path
+        self.bin = tmp_path / "bin"
+        self.bin.mkdir()
+        docker = self.bin / "docker"
+        docker.write_text(f"#!{sys.executable}\n{FAKE_DOCKER}")
+        docker.chmod(0o755)
+        self.state = tmp_path / "docker.json"
+        self.state.write_text(json.dumps({
+            "running": running, "stopped": False, "fail": list(fail),
+            "pull_fail": list(pull_fail), "loaded": list(loaded),
+            "steps": {}, "left": {}, "started": [], "calls": [], "kill_at": kill_at,
+            "id": "ch1", "slow_start": slow_start, "silent": 0, "recreate_at": recreate_at,
+            "install": str(tmp_path / "install")}))
+        self.src = tmp_path / "src"
+        self.src.mkdir()
+        (self.src / "docker-compose.yml").write_text(compose(release))
+        if bundle_images is not None:
+            (self.src / "images.txt").write_text(
+                "".join(f"{image} sha256:{'0' * 64}\n" for image in bundle_images))
+        self.install = tmp_path / "install"
+        self.install.mkdir()
+        (self.install / "docker-compose.yml").write_text(compose(running or release))
+        self.work = tmp_path / "work"
+        self.work.mkdir()
+
+    def run(self, script, offline=False, no_start=0):
+        env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}",
+               "FAKE_DOCKER_STATE": str(self.state), "NODEGLOW_INSTALL_SOURCED": "1"}
+        prelude = textwrap.dedent(f"""\
+            . "{INSTALL_SH}"
+            SRC_DIR="{self.src}"; INSTALL_DIR="{self.install}"; WORK_DIR="{self.work}"
+            OFFLINE_BUNDLE="{'bundle.tar.gz' if offline else ''}"; UPGRADE=1; NO_START={no_start}
+            sleep() {{ :; }}
+            """)
+        return subprocess.run(["sh", "-c", prelude + script], env=env, capture_output=True,
+                              text=True, timeout=60)
+
+    def upgrade(self, **kw):
+        """What main() does for an upgrade around the ClickHouse functions."""
+        return self.run('clickhouse_plan\nclickhouse_pull\n'
+                        'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+                        # like the real one, `docker compose up -d` starts ClickHouse
+                        'start_stack() { echo STACK_STARTED; dc up -d --no-deps clickhouse; }\n'
+                        'print_summary() { :; }\n'
+                        'start_or_prepare\n', **kw)
+
+    @property
+    def docker(self):
+        return json.loads(self.state.read_text())
+
+    def compose_file(self):
+        return (self.install / "docker-compose.yml").read_text()
+
+
+@pytest.fixture(autouse=True)
+def _needs_sh():
+    if not os.path.exists("/bin/sh"):
+        pytest.skip("no /bin/sh")
+
+
+def test_version_helpers(tmp_path):
+    host = Host(tmp_path)
+    r = host.run(f'ch_version {CH_NEW}; ch_version {CH}:latest; ch_version nonsense\n'
+                 'ch_lts_between 24.8 26.8 | tr "\\n" " "; echo\n'
+                 'ch_lts_between 26.3 26.8 | wc -l | tr -d " "\n'
+                 f'ch_image_at {CH_NEW} 25.3\n'
+                 f'ch_image_at {CH}:26.8.3.1-alpine 25.3; ch_image_at {CH}:26.8.3.1 25.3\n')
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.split("\n")[:6] == ["26.8", "25.3 25.8 26.3 ", "0", f"{CH}:25.3-alpine",
+                                        f"{CH}:25.3-alpine", f"{CH}:25.3"]
+
+
+def test_upgrade_walks_every_lts_before_the_stack_starts(tmp_path):
+    host = Host(tmp_path)
+    r = host.upgrade()
+    assert r.returncode == 0, r.stderr
+    d = host.docker
+    assert d["started"] == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    pulls = [i for i, c in enumerate(d["calls"]) if c[0] == "pull"]
+    stop = d["calls"].index(["stop", "-t", "120", "ch1"])
+    assert len(pulls) == 3 and max(pulls) < stop
+    assert "STACK_STARTED" in r.stdout
+    assert ["rm", "-f", "nodeglow-clickhouse-step-26.3"] in d["calls"]
+
+
+def test_no_start_upgrade_walks_too_and_starts_only_clickhouse(tmp_path):
+    host = Host(tmp_path)
+    r = host.upgrade(no_start=1)
+    assert r.returncode == 0, r.stderr
+    d = host.docker
+    assert d["started"] == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert d["running"] == CH_NEW and not d["stopped"]
+    assert "STACK_STARTED" not in r.stdout
+    assert "prepared; start with" in r.stdout
+    ups = [c for c in d["calls"] if c[0] == "compose" and "up" in c]
+    assert ups and all(c[-1] == "clickhouse" for c in ups)
+
+
+def test_unchanged_version_touches_nothing(tmp_path):
+    host = Host(tmp_path, running=CH_NEW, release=CH_NEW)
+    r = host.upgrade(no_start=1)
+    assert r.returncode == 0, r.stderr
+    assert not any(c[0] in ("pull", "stop", "run") for c in host.docker["calls"])
+
+
+def test_downgrade_is_refused_before_anything_changes(tmp_path):
+    host = Host(tmp_path, running=CH_NEW, release=CH_OLD)
+    r = host.run("clickhouse_plan; echo NOT_REACHED")
+    assert r.returncode != 0
+    assert "cannot go back to an older version" in r.stderr
+    assert "NOT_REACHED" not in r.stdout
+    assert not any(c[0] in ("pull", "stop", "run") for c in host.docker["calls"])
+
+
+def test_pull_failure_stops_before_anything_changes(tmp_path):
+    host = Host(tmp_path, pull_fail={f"{CH}:25.8-alpine"})
+    r = host.run("clickhouse_plan; clickhouse_pull; echo NOT_REACHED")
+    assert r.returncode != 0
+    assert f"could not pull {CH}:25.8-alpine" in r.stderr
+    assert "NOT_REACHED" not in r.stdout
+    assert not any(c[0] == "stop" for c in host.docker["calls"])
+
+
+def test_offline_bundle_must_carry_the_lts_images(tmp_path):
+    host = Host(tmp_path, bundle_images=[CH_NEW, f"{CH}:25.3-alpine", f"{CH}:26.3-alpine"])
+    r = host.run("clickhouse_plan; echo NOT_REACHED", offline=True)
+    assert r.returncode != 0
+    assert f"the bundle does not contain {CH}:25.8-alpine" in r.stderr
+    assert "NOT_REACHED" not in r.stdout
+
+
+def test_offline_images_from_the_bundle_or_the_host_are_enough(tmp_path):
+    host = Host(tmp_path, bundle_images=[CH_NEW, f"{CH}:25.3-alpine", f"{CH}:26.3-alpine"],
+                loaded={f"{CH}:25.8-alpine"})
+    r = host.run("clickhouse_plan; clickhouse_pull; echo PLANNED", offline=True)
+    assert r.returncode == 0, r.stderr
+    assert "PLANNED" in r.stdout
+    assert not any(c[0] == "pull" for c in host.docker["calls"])
+
+
+def test_failed_step_holds_the_version_it_started(tmp_path):
+    """25.8 crashes after it was started: nothing older may run on the data again."""
+    host = Host(tmp_path, fail={f"{CH}:25.8-alpine"})
+    r = host.upgrade()
+    assert r.returncode != 0
+    assert "ClickHouse 25.8 did not come up on the data" in r.stderr
+    assert "cannot load metadata" in r.stderr
+    assert f"ClickHouse is starting on {CH}:25.8-alpine" in r.stderr
+    assert host.compose_file() == compose(f"{CH}:25.8-alpine")
+    d = host.docker
+    assert d["running"] == f"{CH}:25.8-alpine" and not d["stopped"]
+    assert (host.install / ".clickhouse-data-version").read_text() == "25.8\n"
+    assert "STACK_STARTED" not in r.stdout
+
+
+def test_rerun_after_a_failed_step_starts_that_version_again(tmp_path):
+    host = Host(tmp_path, fail={f"{CH}:25.8-alpine"})
+    host.upgrade()
+    st = host.docker
+    st["fail"] = []
+    st["started"] = []
+    # ClickHouse crash-loops on 25.8: it does not answer.
+    st["stopped"] = True
+    host.state.write_text(json.dumps(st))
+
+    r = host.upgrade()
+
+    assert r.returncode == 0, r.stderr
+    assert host.docker["started"] == [f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert host.docker["running"] == CH_NEW
+
+
+def test_failed_first_step_pins_that_step(tmp_path):
+    """The new compose file is in place already: it must not keep naming 26.8."""
+    host = Host(tmp_path, fail={f"{CH}:25.3-alpine"})
+    r = host.upgrade(no_start=1)
+    assert r.returncode != 0
+    assert host.compose_file() == compose(f"{CH}:25.3-alpine")
+    assert host.docker["running"] == f"{CH}:25.3-alpine" and not host.docker["stopped"]
+
+
+def test_offline_bundle_lists_the_lts_images(tmp_path):
+    """make-offline-bundle.sh computes the in-between images with install.sh's helpers."""
+    script = textwrap.dedent(f"""\
+        SCRIPT_DIR="{os.path.dirname(INSTALL_SH)}"
+        die() {{ echo "die $*" >&2; exit 1; }}
+        eval "$(sed -n '/^CLICKHOUSE_OLDEST_LTS=/p;/^installer_fn()/,/^}}/p;/^clickhouse_bundle_images()/,/^}}/p' "{BUNDLE_SH}")"
+        clickhouse_bundle_images {CH_NEW}
+        """)
+    r = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.split() == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+
+
+# ── Walk interrupted (SSH session dropped, host restarted) ───────────────────
+
+def test_interrupted_walk_starts_the_recorded_version_once_more(tmp_path):
+    host = Host(tmp_path, kill_at=f"{CH}:26.3-alpine")
+    r = host.upgrade()
+    assert r.returncode != 0 and "STACK_STARTED" not in r.stdout
+    assert (host.install / ".clickhouse-data-version").read_text() == "26.3\n"
+    d = host.docker
+    assert d["stopped"] and d["running"] == CH_OLD
+    assert "nodeglow-clickhouse-step-26.3" in d["left"]
+
+    # install.sh again: the compose file in place already names 26.8.
+    r = host.upgrade()
+
+    assert r.returncode == 0, r.stderr
+    d = host.docker
+    assert d["started"][-1:] == [f"{CH}:26.3-alpine"]
+    assert d["started"].count(f"{CH}:26.3-alpine") == 2
+    assert d["started"].count(f"{CH}:25.3-alpine") == 1
+    assert "ClickHouse 26.3 -> 26.8" in r.stdout
+    assert not d["left"]
+    assert "STACK_STARTED" in r.stdout
+
+
+def test_interrupted_walk_never_goes_back_when_the_resumed_step_fails(tmp_path):
+    host = Host(tmp_path, kill_at=f"{CH}:26.3-alpine")
+    host.upgrade()
+    st = host.docker
+    st["fail"] = [f"{CH}:26.3-alpine"]
+    host.state.write_text(json.dumps(st))
+
+    r = host.upgrade()
+
+    assert r.returncode != 0
+    assert "ClickHouse 26.3 did not come up on the data" in r.stderr
+    assert f"ClickHouse is starting on {CH}:26.3-alpine" in r.stderr
+    assert host.compose_file() == compose(f"{CH}:26.3-alpine")
+    assert host.docker["running"] == f"{CH}:26.3-alpine"
+
+
+def test_interrupted_walk_with_every_step_done_starts_the_target(tmp_path):
+    host = Host(tmp_path)
+    (host.install / "docker-compose.yml").write_text(compose(CH_NEW))
+    (host.install / ".clickhouse-data-version").write_text("26.8\n")
+    st = host.docker
+    st["stopped"] = True
+    host.state.write_text(json.dumps(st))
+
+    r = host.upgrade(no_start=1)
+
+    assert r.returncode == 0, r.stderr
+    d = host.docker
+    assert d["started"] == []
+    assert d["running"] == CH_NEW and not d["stopped"]
+    assert not (host.install / ".clickhouse-data-version").exists()
+
+
+def test_walk_removes_the_progress_record_when_done(tmp_path):
+    host = Host(tmp_path)
+    r = host.upgrade(no_start=1)
+    assert r.returncode == 0, r.stderr
+    assert not (host.install / ".clickhouse-data-version").exists()
+
+
+def test_failure_message_does_not_claim_a_pin_that_failed(tmp_path):
+    """The compose file names ClickHouse in a form the pin cannot rewrite."""
+    host = Host(tmp_path, fail={f"{CH}:25.8-alpine"})
+    (host.install / "docker-compose.yml").write_text(compose("${CH:-" + CH_NEW + "}"))
+    r = host.run("clickhouse_plan\nclickhouse_pull\nstart_or_prepare\n")
+    assert r.returncode != 0
+    assert "could not be changed" in r.stderr
+    assert "now pins it" not in r.stderr
+
+
+def test_no_start_waits_for_clickhouse_before_removing_the_record(tmp_path):
+    """ClickHouse needs a few seconds before it answers on the new version."""
+    host = Host(tmp_path, slow_start=3)
+    r = host.upgrade(no_start=1)
+    assert r.returncode == 0, r.stderr
+    assert not (host.install / ".clickhouse-data-version").exists()
+    assert "ClickHouse moved to 26.8 and running" in r.stdout
+
+
+def test_no_start_fails_when_clickhouse_never_answers(tmp_path):
+    host = Host(tmp_path, slow_start=10_000)
+    r = host.run('CH_WAIT_TRIES=5\nclickhouse_plan\nclickhouse_pull\n'
+                 'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+                 'start_or_prepare\n', no_start=1)
+    assert r.returncode != 0
+    assert "does not answer" in r.stderr
+    assert "prepared; start with" not in r.stdout
+    # the record stays: it still says how far the data got
+    assert (host.install / ".clickhouse-data-version").read_text() == "26.8\n"
+
+
+def test_failed_step_never_pins_below_a_clickhouse_started_meanwhile(tmp_path):
+    """While 25.8 fails, a parallel compose up has started 26.8 on the data."""
+    host = Host(tmp_path, fail={f"{CH}:25.8-alpine"}, recreate_at=f"{CH}:25.8-alpine")
+    r = host.run('clickhouse_plan\nclickhouse_pull\n'
+                 'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+                 'start_or_prepare\n')
+    assert r.returncode != 0
+    assert "recreated meanwhile" in r.stderr
+    assert host.compose_file() == compose(CH_NEW)
+    assert host.docker["running"] == CH_NEW
+
+
+def test_step_containers_have_no_network(tmp_path):
+    host = Host(tmp_path)
+    r = host.upgrade()
+    assert r.returncode == 0, r.stderr
+    runs = [c for c in host.docker["calls"] if c[0] == "run"]
+    assert runs and all(c[c.index("--network") + 1] == "none" for c in runs)
+
+
+def test_moving_upgrade_has_clickhouse_on_the_target_before_the_stack_starts(tmp_path):
+    """The full `docker compose up` also starts the new updater, whose
+    start-up catch-up must not find ClickHouse still stopped on its old image."""
+    host = Host(tmp_path, slow_start=3)
+    r = host.run('clickhouse_plan\nclickhouse_pull\n'
+                 'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+                 'start_stack() {\n'
+                 '  id=$(dc ps -q clickhouse)\n'
+                 '  echo "STACK_STARTED on $(docker exec "$id" clickhouse-client'
+                 ' --query "SELECT version()")"\n'
+                 '  [ -e "$INSTALL_DIR/.clickhouse-data-version" ] && echo RECORD_LEFT\n'
+                 '  return 0\n'
+                 '}\n'
+                 'print_summary() { :; }\n'
+                 'start_or_prepare\n')
+    assert r.returncode == 0, r.stderr
+    assert "STACK_STARTED on 26.8." in r.stdout
+    assert "RECORD_LEFT" not in r.stdout
+
+
+def test_moving_upgrade_does_not_start_the_stack_when_clickhouse_never_answers(tmp_path):
+    host = Host(tmp_path, slow_start=10_000)
+    r = host.run('CH_WAIT_TRIES=5\nclickhouse_plan\nclickhouse_pull\n'
+                 'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+                 'start_stack() { echo STACK_STARTED; }\nprint_summary() { :; }\n'
+                 'start_or_prepare\n')
+    assert r.returncode != 0
+    assert "does not answer" in r.stderr
+    assert "STACK_STARTED" not in r.stdout
+    assert (host.install / ".clickhouse-data-version").read_text() == "26.8\n"

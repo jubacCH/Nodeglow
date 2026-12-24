@@ -200,6 +200,262 @@ dc() {
     fi
 }
 
+# ── ClickHouse versions ──────────────────────────────────────────────────────
+# ClickHouse upgrades from one LTS release to the next: data last opened by
+# 24.8 must be opened by 25.3, 25.8 and 26.3 before 26.8 starts on it, and it
+# can never go back to an older version. LTS releases are YY.3 and YY.8.
+
+CH_CONTAINER=""
+CH_FROM=""            # newest version that may have opened the data, e.g. 24.8
+CH_FROM_IMAGE=""
+CH_TO=""
+CH_TO_IMAGE=""
+CH_STEPS=""           # images to start once in between, oldest first
+CH_FROM_GOOD=""       # image of CH_FROM: where ClickHouse stays if nothing was started
+CH_REOPEN=0           # 1: CH_FROM comes from the record and is started once more
+CH_MOVE=0             # 1: ClickHouse must be moved (data or stopped container behind)
+# Progress of a walk, next to the compose file (the updater uses the same
+# file): the newest version started on the data, written before each start.
+# Removed when ClickHouse answers on the new version.
+CH_MARKER=".clickhouse-data-version"
+CH_STEP_LABEL="org.nodeglow.clickhouse-step-of"
+CH_WAIT_TRIES=450     # 2 s apart: how long a ClickHouse server may take to answer
+
+ch_version() {
+    # ch_version IMAGE → "26.8" for ...clickhouse-server:26.8-alpine, else empty
+    tag=${1##*:}
+    [ "$tag" != "$1" ] || return 0
+    ver=${tag%%-*}
+    major=${ver%%.*}
+    minor=${ver#*.}
+    minor=${minor%%.*}
+    case "$major" in ''|*[!0-9]*) return 0 ;; esac
+    case "$minor" in ''|*[!0-9]*) return 0 ;; esac
+    printf '%s.%s\n' "$major" "$minor"
+}
+
+ch_code() {
+    # ch_code 26.8 → 2608 (comparable)
+    printf '%d\n' $(( ${1%%.*} * 100 + ${1#*.} ))
+}
+
+ch_image_at() {
+    # ch_image_at IMAGE 25.3 → the same reference at another version, suffix
+    # kept; a patch part (26.8.3.1-alpine) belongs to that release only.
+    repo=${1%:*}
+    tag=${1##*:}
+    rest=${tag#"$(ch_version "$1")"}
+    while :; do
+        case "$rest" in
+            .[0-9]*) rest=${rest#.}; rest=${rest#"${rest%%[!0-9]*}"} ;;
+            *) break ;;
+        esac
+    done
+    printf '%s:%s%s\n' "$repo" "$2" "$rest"
+}
+
+ch_lts_between() {
+    # ch_lts_between 24.8 26.8 → 25.3 25.8 26.3 (strictly between, oldest first)
+    from=$(ch_code "$1"); to=$(ch_code "$2")
+    year=${1%%.*}
+    while [ "$year" -le "${2%%.*}" ]; do
+        for minor in 3 8; do
+            code=$((year * 100 + minor))
+            if [ "$code" -gt "$from" ] && [ "$code" -lt "$to" ]; then
+                printf '%s.%s\n' "$year" "$minor"
+            fi
+        done
+        year=$((year + 1))
+    done
+}
+
+clickhouse_plan() {
+    # Before anything changes: which ClickHouse runs now, which the release
+    # wants, and the LTS versions in between. Refuses a downgrade.
+    CH_TO_IMAGE=$(sed -n 's/^[[:space:]]*image:[[:space:]]*["'\'']\{0,1\}\([^"'\''[:space:]]*clickhouse-server:[^"'\''[:space:]]*\).*/\1/p' \
+        "$SRC_DIR/docker-compose.yml" | head -n1)
+    CH_TO=$(ch_version "$CH_TO_IMAGE")
+    CH_CONTAINER=$(dc ps -a -q clickhouse 2>/dev/null | head -n1 || true)
+    [ -n "$CH_CONTAINER" ] && [ -n "$CH_TO" ] || return 0
+    CH_FROM_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$CH_CONTAINER" 2>/dev/null || true)
+    CH_FROM=$(docker exec "$CH_CONTAINER" clickhouse-client --query 'SELECT version()' 2>/dev/null \
+        | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' || true)
+    image_from=$(ch_version "$CH_FROM_IMAGE")
+    CH_REOPEN=0
+    if [ -z "$CH_FROM" ]; then
+        # Not running: the container's image, or the record of an earlier
+        # walk if that is not older (the steps run in throwaway containers).
+        # The record names the newest version started on the data; nothing
+        # confirms that it finished opening it, so it is started once more.
+        CH_FROM=$image_from
+        if [ -f "$INSTALL_DIR/$CH_MARKER" ]; then
+            marked=$(sed -n '1s/^\([0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*$/\1/p' "$INSTALL_DIR/$CH_MARKER")
+            [ -n "$marked" ] \
+                || die "$INSTALL_DIR/$CH_MARKER does not hold a ClickHouse version; nothing was changed"
+            if [ -z "$CH_FROM" ] || [ "$(ch_code "$marked")" -ge "$(ch_code "$CH_FROM")" ]; then
+                CH_FROM=$marked
+                CH_REOPEN=1
+            fi
+        fi
+    fi
+    [ -n "$CH_FROM" ] \
+        || die "cannot tell which ClickHouse version runs ($CH_FROM_IMAGE); nothing was changed"
+    if [ "$(ch_code "$CH_TO")" -lt "$(ch_code "$CH_FROM")" ]; then
+        die "this release runs ClickHouse $CH_TO, but the data was last opened by $CH_FROM. ClickHouse cannot go back to an older version; nothing was changed"
+    fi
+    if [ "$CH_FROM" = "$image_from" ]; then
+        CH_FROM_GOOD=$CH_FROM_IMAGE
+    else
+        CH_FROM_GOOD=$(ch_image_at "$CH_TO_IMAGE" "$CH_FROM")
+    fi
+    CH_STEPS=""
+    if [ "$CH_REOPEN" = 1 ] && [ "$(ch_code "$CH_FROM")" -lt "$(ch_code "$CH_TO")" ]; then
+        CH_STEPS=" $(ch_image_at "$CH_TO_IMAGE" "$CH_FROM")"
+    fi
+    for v in $(ch_lts_between "$CH_FROM" "$CH_TO"); do
+        CH_STEPS="$CH_STEPS $(ch_image_at "$CH_TO_IMAGE" "$v")"
+    done
+    CH_MOVE=0
+    if [ "$CH_FROM" != "$CH_TO" ] \
+        || { [ -n "$image_from" ] && [ "$(ch_code "$image_from")" -lt "$(ch_code "$CH_TO")" ]; }; then
+        CH_MOVE=1
+    fi
+    [ "$CH_MOVE" = 1 ] || return 0
+    info "ClickHouse $CH_FROM -> $CH_TO, starting each LTS release in between once:${CH_STEPS:- none}"
+    if [ -n "$OFFLINE_BUNDLE" ]; then
+        for image in $CH_STEPS; do
+            grep -q "^$image " "$SRC_DIR/images.txt" 2>/dev/null \
+                || docker image inspect "$image" >/dev/null 2>&1 \
+                || die "the bundle does not contain $image, needed to move ClickHouse from $CH_FROM to $CH_TO one LTS at a time; docker load it and retry — nothing was changed"
+        done
+    fi
+}
+
+clickhouse_pull() {
+    # Online: pull the in-between images before anything changes.
+    [ -n "$CH_STEPS" ] && [ -z "$OFFLINE_BUNDLE" ] || return 0
+    for image in $CH_STEPS; do
+        docker pull --quiet "$image" >/dev/null \
+            || die "could not pull $image, needed to move ClickHouse from $CH_FROM to $CH_TO one LTS at a time — nothing was changed"
+    done
+}
+
+clickhouse_start_once() {
+    # clickhouse_start_once IMAGE VERSION: start IMAGE on the data of the
+    # (stopped) ClickHouse container until it answers, then stop it again.
+    name="nodeglow-clickhouse-step-$2"
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    # No network: the step only needs `docker exec`, and the throwaway
+    # server must not serve the data to anything on a bridge.
+    docker run -d --name "$name" --network none --label "$CH_STEP_LABEL=$CH_CONTAINER" \
+        --volumes-from "$CH_CONTAINER" "$1" >/dev/null \
+        || return 1
+    i=0
+    while [ $i -lt "$CH_WAIT_TRIES" ]; do
+        got=$(docker exec "$name" clickhouse-client --query 'SELECT version()' 2>/dev/null || true)
+        case "$got" in
+            "$2".*) docker stop -t 120 "$name" >/dev/null && docker rm -f "$name" >/dev/null; return $? ;;
+        esac
+        case "$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null)" in
+            exited|dead) break ;;
+        esac
+        sleep 2
+        i=$((i + 1))
+    done
+    docker logs --tail 15 "$name" >&2 2>&1 || true
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    return 1
+}
+
+pin_clickhouse() {
+    # pin_clickhouse IMAGE: point the compose file's ClickHouse image at IMAGE;
+    # fails if the file does not name CH_TO_IMAGE on an image: line.
+    grep -q "^[[:space:]]*image:[[:space:]]*[\"']\{0,1\}$CH_TO_IMAGE" "$INSTALL_DIR/docker-compose.yml" \
+        || return 1
+    sed "s|^\([[:space:]]*image:[[:space:]]*[\"']\{0,1\}\)$CH_TO_IMAGE|\1$1|" \
+        "$INSTALL_DIR/docker-compose.yml" > "$WORK_DIR/compose.pinned" \
+        && cat "$WORK_DIR/compose.pinned" > "$INSTALL_DIR/docker-compose.yml"
+}
+
+clickhouse_remove_steps() {
+    # Step containers an interrupted run left on the data must not keep it open.
+    ids=$(docker ps -a -q --filter "label=$CH_STEP_LABEL=$CH_CONTAINER") \
+        || die "could not list earlier ClickHouse step containers"
+    for id in $ids; do
+        info "ClickHouse: removing step container $id of an interrupted run"
+        docker stop -t 120 "$id" >/dev/null 2>&1 || true
+        docker rm -f "$id" >/dev/null \
+            || die "could not remove ClickHouse step container $id, which may still use the data"
+    done
+}
+
+clickhouse_mark() {
+    # clickhouse_mark 25.8: record that 25.8 is started on the data (before
+    # it starts: a server may change the data before it answers)
+    printf '%s\n' "$1" > "$INSTALL_DIR/$CH_MARKER.tmp" \
+        && mv "$INSTALL_DIR/$CH_MARKER.tmp" "$INSTALL_DIR/$CH_MARKER"
+}
+
+clickhouse_hold() {
+    # clickhouse_hold IMAGE MESSAGE: after a failure in the walk, nothing
+    # older than IMAGE (the newest version started on the data) may run on it
+    # again, even if IMAGE is the one that failed. Pin it, start ClickHouse
+    # on it and stop with MESSAGE and the next step.
+    v=$(ch_version "$1")
+    # Someone else (a parallel `docker compose up -d`) recreated ClickHouse
+    # meanwhile, on the compose file's CH_TO: pinning lower would start an
+    # older version on data CH_TO may have opened.
+    if [ "$(dc ps -a -q clickhouse 2>/dev/null | head -n1 || true)" != "$CH_CONTAINER" ]; then
+        die "$2. The ClickHouse container was recreated meanwhile (or cannot be listed); docker-compose.yml stays at $CH_TO_IMAGE and nothing else was started. Check docker compose ps clickhouse and docker compose logs clickhouse. Report the logs"
+    fi
+    if [ "$1" != "$CH_TO_IMAGE" ] && ! pin_clickhouse "$1"; then
+        die "$2. ClickHouse $v is the newest version started on the data, but docker-compose.yml could not be changed: set its clickhouse image to $1 by hand, never older, then run: cd $INSTALL_DIR && docker compose up -d clickhouse. Report the logs"
+    fi
+    dc up -d --no-deps clickhouse >/dev/null 2>&1 \
+        || die "$2. docker-compose.yml pins $1, the newest version started on the data, but ClickHouse did not start on it: check cd $INSTALL_DIR && docker compose logs clickhouse. Report the logs"
+    die "$2. ClickHouse is starting on $1, the newest version started on the data, and docker-compose.yml pins it. Check docker compose logs clickhouse, fix the cause, then run install.sh again: it continues from $v and never starts an older version"
+}
+
+clickhouse_walk() {
+    # Move the data through every LTS release between CH_FROM and CH_TO.
+    # start_or_prepare then recreates ClickHouse on CH_TO.
+    [ "$CH_MOVE" = 1 ] || return 0
+    clickhouse_remove_steps
+    docker stop -t 120 "$CH_CONTAINER" >/dev/null || die "could not stop ClickHouse"
+    held=$CH_FROM_GOOD
+    for image in $CH_STEPS; do
+        v=$(ch_version "$image")
+        clickhouse_mark "$v" \
+            || clickhouse_hold "$held" "cannot record the ClickHouse progress in $INSTALL_DIR/$CH_MARKER"
+        held=$image
+        info "ClickHouse: starting $v once on the data"
+        clickhouse_start_once "$image" "$v" \
+            || clickhouse_hold "$held" "ClickHouse $v did not come up on the data (logs above)"
+        ok "ClickHouse $v opened the data"
+    done
+    clickhouse_mark "$CH_TO" \
+        || clickhouse_hold "$held" "cannot record the ClickHouse progress in $INSTALL_DIR/$CH_MARKER"
+}
+
+clickhouse_done() {
+    # Once the real container answers on CH_TO, its image says the rest and
+    # the progress record goes. Waits up to 15 minutes (ClickHouse may load
+    # its tables first); fails if it never answers on CH_TO.
+    [ "$CH_MOVE" = 1 ] || return 0
+    i=0
+    while [ $i -lt "$CH_WAIT_TRIES" ]; do
+        id=$(dc ps -q clickhouse 2>/dev/null | head -n1 || true)
+        if [ -n "$id" ]; then
+            case "$(docker exec "$id" clickhouse-client --query 'SELECT version()' 2>/dev/null || true)" in
+                "$CH_TO".*) rm -f "$INSTALL_DIR/$CH_MARKER"; return 0 ;;
+            esac
+        fi
+        sleep 2
+        i=$((i + 1))
+    done
+    return 1
+}
+
 # ── Steps ────────────────────────────────────────────────────────────────────
 
 parse_args() {
@@ -295,6 +551,11 @@ verify_sums_signature() {
     ok "SHA256SUMS signed by the Nodeglow release workflow"
 }
 
+# A 2.0.0 install.sh copies this file over itself while it runs and then
+# reads on at byte 23897, which must be the "}" closing is_deploy_dir
+# below: a lone "}" is a syntax error, so nothing else runs. Edits above
+# move it; test_install_self_update.py fails then. Adjust this padding:
+#----------------------------------------------------------------------------------------
 is_deploy_dir() {
     [ -f "$1/VERSION" ] && [ -f "$1/docker-compose.yml" ] && [ -f "$1/clickhouse/config.xml" ] \
         && [ -f "$1/clickhouse/init.sql" ]
@@ -421,6 +682,9 @@ install_files() {
     cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"
     cp "$SRC_DIR/clickhouse/config.xml" "$INSTALL_DIR/clickhouse/config.xml"
     cp "$SRC_DIR/clickhouse/init.sql" "$INSTALL_DIR/clickhouse/init.sql"
+    # ClickHouse 26.8 reads them as its own user, not as root: a umask of
+    # 027 on the host would leave them unreadable and the server down.
+    chmod 644 "$INSTALL_DIR/clickhouse/config.xml" "$INSTALL_DIR/clickhouse/init.sql"
     install_self
     printf '%s\n' "$VERSION" > "$INSTALL_DIR/VERSION"
 }
@@ -608,16 +872,44 @@ main() {
     else
         info "Installing $VERSION in $INSTALL_DIR"
     fi
+    if [ "$UPGRADE" = 1 ]; then
+        clickhouse_plan
+    fi
     confirm "Continue?"
 
     mkdir -p "$INSTALL_DIR"
     if [ "$UPGRADE" = 1 ]; then
+        clickhouse_pull
         backup_before_upgrade
     fi
     install_files
     write_env
     dc config --quiet || die "the compose file does not render with $INSTALL_DIR/.env"
     load_or_pull_images
+    start_or_prepare
+}
+
+start_or_prepare() {
+    # Also with --no-start: the compose file in place names the new
+    # ClickHouse, and the `docker compose up -d` printed below must not start
+    # it on data an LTS release in between has not opened yet.
+    if [ "$UPGRADE" = 1 ]; then
+        clickhouse_walk
+    fi
+    # ClickHouse alone first, until it answers on the new version: the full
+    # `up` also starts the new updater, whose start-up check must find
+    # ClickHouse on CH_TO, not still stopped on its old image.
+    if [ "$CH_MOVE" = 1 ]; then
+        dc up -d --no-deps clickhouse >/dev/null \
+            || die "could not start ClickHouse $CH_TO on the data; check: cd $INSTALL_DIR && docker compose logs clickhouse, then run: docker compose up -d"
+        clickhouse_done \
+            || die "ClickHouse $CH_TO was started on the data but does not answer; nothing else was started. Check: cd $INSTALL_DIR && docker compose logs clickhouse, then run: docker compose up -d"
+        if [ "$NO_START" = 1 ]; then
+            ok "ClickHouse moved to $CH_TO and running; nothing else was started"
+        else
+            ok "ClickHouse moved to $CH_TO"
+        fi
+    fi
     if [ "$NO_START" = 1 ]; then
         ok "prepared; start with: cd $INSTALL_DIR && docker compose up -d"
         return 0

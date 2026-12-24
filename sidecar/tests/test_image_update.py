@@ -5,6 +5,7 @@ injected, cosign's presence is a lambda.
 """
 import json
 import os
+import re
 import sys
 
 import pytest
@@ -12,7 +13,8 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import image_update as iu  # noqa: E402
-from orchestrator import CmdResult, Ctx, DumpResult, StepError, run_update  # noqa: E402
+from orchestrator import (  # noqa: E402
+    HEALTH_POLL, HEALTH_TIMEOUT, CmdResult, Ctx, DumpResult, StepError, run_update)
 
 REG = "ghcr.io/jubacch"
 DIGEST_B = "sha256:" + "b" * 64
@@ -40,8 +42,14 @@ def write_env(repo, version="1.0.0", extra=""):
         fh.write(f"POSTGRES_PASSWORD=x\nNODEGLOW_VERSION={version}\n{extra}")
 
 
-def compose_config(version, data="/opt/nodeglow/data", backend="nodeglow-backend"):
+CH_OLD = "clickhouse/clickhouse-server:24.8-alpine"
+CH_NEW = "clickhouse/clickhouse-server:26.8-alpine"
+
+
+def compose_config(version, data="/opt/nodeglow/data", clickhouse=CH_OLD,
+                   backend="nodeglow-backend"):
     return json.dumps({"services": {
+        "clickhouse": {"image": clickhouse},
         "nodeglow": {"image": f"{REG}/{backend}:{version}",
                      "volumes": [{"type": "bind", "source": data, "target": "/data"}]},
         "frontend": {"image": f"{REG}/nodeglow-frontend:{version}"},
@@ -68,13 +76,37 @@ def read(repo, rel):
         return fh.read()
 
 
+class Killed(BaseException):
+    """The process running the update dies (OOM kill, restart, lost SSH session)."""
+
+
 class Docker:
     """A fake docker/cosign CLI recording every call."""
 
     def __init__(self, target="1.1.0", cosign_rc=0, pull_digest_override=None,
                  running_data="/opt/nodeglow/data", deploy_files=None, migrate_rc=0,
-                 health=None):
+                 health=None, ch_running=None, ch_target=CH_OLD, ch_fail=(),
+                 ch_pull_fail=(), ch_kill_at=None, ch_recreated_at_stop=False):
         self.calls = []
+        # ClickHouse: the image the container runs (None: no container), the
+        # image the new compose file names, versions that fail to start on the
+        # data and images that cannot be pulled.
+        self.ch_running = ch_running
+        self.ch_target = ch_target
+        self.ch_fail = set(ch_fail)
+        self.ch_pull_fail = set(ch_pull_fail)
+        self.ch_steps = {}  # throwaway step container name -> image
+        self.ch_left = {}  # step containers that exist (not removed) -> label
+        self.ch_stopped = False
+        # The id of the real container. With ch_recreated_at_stop a parallel
+        # `docker compose up -d` replaces it just before the walk stops it: the
+        # stop fails and the new container already runs the compose image.
+        self.ch_id = "ch1"
+        self.ch_recreated_at_stop = ch_recreated_at_stop
+        # The updater (or host) is killed when this image is started as a
+        # step: no further command runs, not even the cleanup in `finally`.
+        self.ch_kill_at = ch_kill_at
+        self.killed = False
         # Health a container reports, by the version it was started at.
         self.health = health or {}
         self.running_version = "1.0.0"
@@ -103,8 +135,79 @@ class Docker:
             return iu.read_env_value(self.env_file, "NODEGLOW_BACKEND_IMAGE") or "nodeglow-backend"
         return "nodeglow-backend"
 
+    def _clickhouse(self, argv):
+        """Answers for the ClickHouse commands; None when argv is not one."""
+        if "compose" in argv and argv[-4:] == ["ps", "-a", "-q", "clickhouse"]:
+            return CmdResult(0, f"{self.ch_id}\n" if self.ch_running else "", "")
+        if "compose" in argv and argv[-2:] == ["-q", "clickhouse"]:
+            return CmdResult(0, f"{self.ch_id}\n" if self.ch_running else "", "")
+        if "compose" in argv and "up" in argv and argv[-1] == "clickhouse":
+            self.ch_running = self._compose_clickhouse_image() or self.ch_target
+            self.ch_stopped = False
+            return CmdResult(0, "", "")
+        if argv[:2] == ["docker", "pull"]:
+            if argv[2] in self.ch_pull_fail:
+                return CmdResult(1, "", "connection refused")
+            return CmdResult(0, "", "")
+        if argv[:2] == ["docker", "stop"]:
+            if argv[-1] == "ch1" and self.ch_recreated_at_stop:
+                self.ch_id = "ch2"
+                self.ch_running = self._compose_clickhouse_image() or self.ch_target
+                self.ch_stopped = False
+                return CmdResult(1, "", "Error response from daemon: No such container: ch1")
+            if argv[-1] == self.ch_id:
+                self.ch_stopped = True
+            return CmdResult(0, "", "")
+        if argv[:2] == ["docker", "run"] and "--volumes-from" in argv:
+            name = argv[argv.index("--name") + 1]
+            self.ch_steps[name] = argv[-1]
+            self.ch_left[name] = argv[argv.index("--label") + 1]
+            if argv[-1] == self.ch_kill_at:
+                self.killed = True
+                raise Killed(argv[-1])
+            return CmdResult(0, "step1", "")
+        if argv[:4] == ["docker", "ps", "-a", "-q"] and "--filter" in argv:
+            label = argv[argv.index("--filter") + 1].removeprefix("label=")
+            return CmdResult(0, "".join(f"{n}\n" for n, lab in sorted(self.ch_left.items())
+                                        if lab == label), "")
+        if argv[:3] == ["docker", "rm", "-f"] and argv[3] in self.ch_steps:
+            self.ch_left.pop(argv[3], None)
+            return CmdResult(0, "", "")
+        if argv[:2] == ["docker", "exec"] and "clickhouse-client" in argv:
+            name = argv[2]
+            image = (self.ch_running if name == self.ch_id and not self.ch_stopped
+                     else self.ch_steps.get(name))
+            if not image or image in self.ch_fail:
+                return CmdResult(1, "", "Connection refused")
+            tag = image.rsplit(":", 1)[1].split("-")[0]
+            return CmdResult(0, f"{tag}.2.1\n", "")
+        if argv[:4] == ["docker", "inspect", "-f", "{{.Config.Image}}"]:
+            return CmdResult(0, self.ch_running or "", "")
+        if argv[:4] == ["docker", "inspect", "-f", "{{.State.Status}}"]:
+            image = self.ch_steps.get(argv[-1])
+            return CmdResult(0, "exited" if image in self.ch_fail else "running", "")
+        if argv[:2] == ["docker", "logs"]:
+            return CmdResult(0, "", "Code: 999. DB::Exception: cannot load metadata")
+        return None
+
+    # Set by the tests that look at the compose file: a compose up of
+    # ClickHouse starts the image that file names.
+    compose_path = None
+
+    def _compose_clickhouse_image(self):
+        if not self.compose_path:
+            return None
+        with open(self.compose_path) as fh:
+            m = re.search(r"image:\s*(\S*clickhouse-server\S*)", fh.read())
+        return m[1] if m else None
+
     def __call__(self, argv, timeout=60, cwd=None):
+        if self.killed:
+            raise Killed(argv)
         self.calls.append(argv)
+        ch = self._clickhouse(argv)
+        if ch is not None:
+            return ch
         if "compose" in argv and "up" in argv:
             self.running_version = self._version_from(argv)
             self.running_backend = self._backend_from(argv)
@@ -112,6 +215,7 @@ class Docker:
             return CmdResult(0, self.health.get(self.running_version, "healthy"), "")
         if "config" in argv and "json" in argv:
             return CmdResult(0, compose_config(self._version_from(argv),
+                                               clickhouse=self.ch_target,
                                                backend=self._backend_from(argv)), "")
         if argv[:3] == ["docker", "inspect", "-f"] and argv[3] == "{{.State.Running}}":
             return CmdResult(0, "true", "")
@@ -545,6 +649,528 @@ def test_a_healthy_release_passes_the_health_step(tmp_path):
     state = run_update(ctx, steps=steps())
     assert state.status == "done", state.error
     assert "healthy" in state.by_name("health").detail
+
+
+# ── ClickHouse versions ──────────────────────────────────────────────────────
+
+CH = "clickhouse/clickhouse-server"
+
+
+def ch_compose(image):
+    return ("services:\n  clickhouse:\n"
+            f"    image: {image}\n    container_name: nodeglow-ch\n")
+
+
+def ch_ctx(tmp_path, docker, old_image=CH_OLD, new_image=CH_NEW):
+    """An installation whose compose file pins ``old_image``; the release pins ``new_image``."""
+    docker.deploy_files = {**NEW_DEPLOY, "docker-compose.yml": ch_compose(new_image)}
+    ctx = make_ctx(tmp_path, docker, sleep=lambda seconds: None)
+    with open(ctx.compose_file, "w") as fh:
+        fh.write(ch_compose(old_image))
+    docker.compose_path = ctx.compose_file
+    return ctx
+
+
+def test_clickhouse_versions_from_image_tags():
+    assert iu.clickhouse_image_version(CH_NEW) == (26, 8)
+    assert iu.clickhouse_image_version(f"{CH}:24.8") == (24, 8)
+    assert iu.clickhouse_image_version(f"{CH}:latest") is None
+    assert iu.clickhouse_image_at(CH_NEW, (25, 3)) == f"{CH}:25.3-alpine"
+    assert iu.clickhouse_image_at(f"{CH}:26.8.3.1-alpine", (25, 3)) == f"{CH}:25.3-alpine"
+    assert iu.clickhouse_image_at(f"{CH}:26.8.3.1", (25, 3)) == f"{CH}:25.3"
+    assert iu.clickhouse_lts_between((24, 8), (26, 8)) == [(25, 3), (25, 8), (26, 3)]
+    assert iu.clickhouse_lts_between((26, 3), (26, 8)) == []
+
+
+def test_clickhouse_is_moved_one_lts_at_a_time(tmp_path):
+    """24.8 data must be opened by 25.3, 25.8 and 26.3 before 26.8 starts on it."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "done", state.error
+    assert state.by_name("clickhouse").detail == "ClickHouse 24.8 → 25.3 → 25.8 → 26.3 → 26.8"
+    started = [c[-1] for c in docker.calls if c[:2] == ["docker", "run"] and "--volumes-from" in c]
+    assert started == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert all(c[c.index("--volumes-from") + 1] == "ch1"
+               for c in docker.calls if "--volumes-from" in c)
+    # every image is pulled before ClickHouse is stopped
+    pulls = [i for i, c in enumerate(docker.calls) if c[:2] == ["docker", "pull"]]
+    stop = docker.calls.index(["docker", "stop", "-t", "120", "ch1"])
+    assert len(pulls) == 4 and max(pulls) < stop
+    assert docker.ch_running == CH_NEW
+    # ClickHouse is on the new version before the Nodeglow containers restart
+    names = [s.name for s in state.steps]
+    assert names.index("clickhouse") < names.index("restart")
+
+
+def test_clickhouse_unchanged_is_left_alone(tmp_path):
+    docker = Docker(ch_running=CH_NEW, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker, old_image=CH_NEW)
+    state = run_update(ctx, steps=steps())
+    assert state.status == "done", state.error
+    assert state.by_name("clickhouse").detail == "ClickHouse 26.8 unchanged"
+    assert not any(c[:2] in (["docker", "pull"], ["docker", "stop"]) for c in docker.calls)
+
+
+def test_clickhouse_downgrade_is_refused_and_nothing_changes(tmp_path):
+    """A checkout on 26.8 moved to a release that still pins 24.8."""
+    docker = Docker(ch_running=CH_NEW, ch_target=CH_OLD)
+    ctx = ch_ctx(tmp_path, docker, old_image=CH_NEW, new_image=CH_OLD)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert state.by_name("clickhouse").status == "failed"
+    assert "cannot go back to an older version" in state.error
+    assert "last opened by 26.8" in state.error
+    # migrate ran before this step: the error must not claim nothing changed
+    assert "nothing was changed" not in state.error
+    assert "the database stays at the new schema" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert not any(c[:2] == ["docker", "stop"] for c in docker.calls)
+    assert not any("compose" in c and "up" in c for c in docker.calls)
+
+
+def test_clickhouse_image_that_cannot_be_pulled_stops_before_anything_stops(tmp_path):
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, ch_pull_fail={f"{CH}:25.8-alpine"})
+    ctx = ch_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert f"could not pull {CH}:25.8-alpine" in state.error
+    assert "docker load" in state.error
+    assert not any(c[:2] == ["docker", "stop"] for c in docker.calls)
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+    assert docker.ch_running == CH_OLD
+
+
+def test_failed_clickhouse_step_holds_the_version_it_started(tmp_path):
+    """25.8 crashes after it was started: it may have changed the data already.
+
+    Nothing older than 25.8 may run on the data again, not even 25.3, which
+    opened it fine.
+    """
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, ch_fail={f"{CH}:25.8-alpine"})
+    ctx = ch_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert state.by_name("clickhouse").status == "failed"
+    assert "ClickHouse 25.8 did not come up on the data" in state.error
+    assert "cannot load metadata" in state.error
+    assert f"ClickHouse is starting on {CH}:25.8-alpine" in state.error
+    assert "the previous release files are back" in state.error
+    # previous release files are back, with ClickHouse pinned to the version started
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.8-alpine")
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert docker.ch_running == f"{CH}:25.8-alpine"
+    # the record names it, so the next run starts 25.8 again, not 26.3
+    assert read(ctx.repo_path, iu.CLICKHOUSE_MARKER) == "25.8\n"
+    # the throwaway step containers are removed
+    assert ["docker", "rm", "-f", "nodeglow-clickhouse-step-25.8"] in docker.calls
+    assert state.by_name("restart").status == "pending"
+
+
+def slow_target(docker, polls):
+    """The real container on the target answers only after ``polls`` attempts."""
+    plain = docker._clickhouse
+    asked = []
+
+    def slow(argv):
+        if argv[:2] == ["docker", "exec"] and argv[2] == docker.ch_id \
+                and docker.ch_running == CH_NEW and not docker.ch_stopped:
+            asked.append(argv)
+            if len(asked) <= polls:
+                return CmdResult(1, "", "Connection refused")
+        return plain(argv)
+
+    docker._clickhouse = slow
+
+
+def test_target_slower_than_the_health_timeout_is_waited_for(tmp_path):
+    """26.8 loads its tables for longer than HEALTH_TIMEOUT: still a success."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+    slow_target(docker, polls=HEALTH_TIMEOUT // HEALTH_POLL + 10)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "done", state.error
+    assert docker.ch_running == CH_NEW
+    assert not os.path.exists(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER))
+
+
+def test_target_that_never_answers_stays_on_the_target(tmp_path):
+    """26.8 was started on the data: no step version may start on it again."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+    slow_target(docker, polls=10**6)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "ClickHouse 26.8 does not answer after" in state.error
+    assert f"ClickHouse is starting on {CH_NEW}" in state.error
+    # previous release files back, but pinned to 26.8
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert docker.ch_running == CH_NEW
+    assert step_starts(docker) == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert read(ctx.repo_path, iu.CLICKHOUSE_MARKER) == "26.8\n"
+
+
+def test_failed_step_never_pins_below_a_clickhouse_started_meanwhile(tmp_path):
+    """While 25.8 fails, a parallel `docker compose up -d` starts 26.8 on the data."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, ch_fail={f"{CH}:25.8-alpine"})
+    ctx = ch_ctx(tmp_path, docker)
+    plain = docker._clickhouse
+
+    def parallel_up(argv):
+        if argv[:2] == ["docker", "run"] and argv[-1] == f"{CH}:25.8-alpine":
+            docker.ch_id, docker.ch_running, docker.ch_stopped = "ch2", CH_NEW, False
+        return plain(argv)
+
+    docker._clickhouse = parallel_up
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "recreated meanwhile" in state.error
+    # previous release files back, ClickHouse pinned to what compose started
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert docker.ch_running == CH_NEW
+    assert not any("compose" in c and "up" in c and c[-1] == "clickhouse" for c in docker.calls)
+
+
+def test_rollback_after_clickhouse_upgrade_keeps_clickhouse_on_the_new_version(tmp_path):
+    """The new Nodeglow does not come up; the data is on 26.8 already."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, health={"1.1.0": "unhealthy"})
+    ctx = ch_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert state.by_name("clickhouse").status == "ok"
+    assert "Rolled back to 1.0.0" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert docker.ch_running == CH_NEW
+
+
+def test_rollback_warns_in_the_error_when_clickhouse_cannot_be_pinned(tmp_path):
+    """The previous compose file names ClickHouse in a form the pin cannot rewrite."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, health={"1.1.0": "unhealthy"})
+    ctx = ch_ctx(tmp_path, docker, old_image="${CH_IMAGE:-" + CH_OLD + "}")
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "Rolled back to 1.0.0" in state.error
+    assert f"set the clickhouse image in docker-compose.yml to {CH_NEW} by hand" in state.error
+
+
+# ── ClickHouse catch-up after an update by an older updater ──────────────────
+
+def old_updater_steps():
+    """The steps of an updater without the clickhouse step (2.0.0)."""
+    return [(name, fn) for name, fn in steps() if name != "clickhouse"]
+
+
+def updated_by_old_updater(tmp_path, **docker_args):
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, **docker_args)
+    ctx = ch_ctx(tmp_path, docker)
+    state = run_update(ctx, steps=old_updater_steps())
+    assert state.status == "done", state.error
+    # The situation the catch-up is for: new compose file, old ClickHouse.
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert docker.ch_running == CH_OLD
+    docker.calls.clear()
+    # The new updater starts the catch-up with a context of its own.
+    ctx.plan = {}
+    return docker, ctx
+
+
+def test_catch_up_walks_clickhouse_after_an_update_by_the_old_updater(tmp_path):
+    docker, ctx = updated_by_old_updater(tmp_path)
+    assert iu.clickhouse_behind(ctx)
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "done", state.error
+    assert state.by_name("clickhouse").detail == "ClickHouse 24.8 → 25.3 → 25.8 → 26.3 → 26.8"
+    started = [c[-1] for c in docker.calls if c[:2] == ["docker", "run"] and "--volumes-from" in c]
+    assert started == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert docker.ch_running == CH_NEW
+    # A later `docker compose up -d` starts what the data was moved to.
+    assert docker._compose_clickhouse_image() == CH_NEW
+    assert not iu.clickhouse_behind(ctx)
+    # Only ClickHouse was touched.
+    ups = [c for c in docker.calls if "compose" in c and "up" in c]
+    assert ups and all(c[-1] == "clickhouse" for c in ups)
+
+
+def test_catch_up_is_not_needed_when_versions_match(tmp_path):
+    docker = Docker(ch_running=CH_NEW, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker, old_image=CH_NEW)
+    assert not iu.clickhouse_behind(ctx)
+    docker = Docker(ch_running=None, ch_target=CH_NEW)
+    assert not iu.clickhouse_behind(ch_ctx(tmp_path, docker, old_image=CH_NEW))
+
+
+def test_catch_up_pull_failure_pins_the_running_clickhouse(tmp_path):
+    docker, ctx = updated_by_old_updater(tmp_path, ch_pull_fail={f"{CH}:25.8-alpine"})
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert f"could not pull {CH}:25.8-alpine" in state.error
+    assert f"ClickHouse stays on {CH_OLD}, pinned in docker-compose.yml" in state.error
+    assert f"set it back to {CH_NEW}" in state.error
+    assert not any(c[:2] == ["docker", "stop"] for c in docker.calls)
+    # `docker compose up -d` now keeps 24.8 instead of jumping to 26.8.
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+    assert docker.ch_running == CH_OLD
+    # The Nodeglow release files of the finished update stay.
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.1.0"
+
+
+def test_catch_up_failed_step_holds_the_version_it_started(tmp_path):
+    docker, ctx = updated_by_old_updater(tmp_path, ch_fail={f"{CH}:25.8-alpine"})
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert "ClickHouse 25.8 did not come up on the data" in state.error
+    assert f"ClickHouse is starting on {CH}:25.8-alpine" in state.error
+    assert "previous release files" not in state.error
+    assert f"set the image back to {CH_NEW} and run `docker compose up -d updater`" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.8-alpine")
+    assert docker.ch_running == f"{CH}:25.8-alpine"
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.1.0"
+
+
+def test_catch_up_never_pins_below_a_clickhouse_that_compose_started_meanwhile(tmp_path):
+    """install.sh's `docker compose up -d` recreates ClickHouse on 26.8 while the catch-up runs.
+
+    The catch-up saw the old, stopped container (24.8, record 26.3) and wants
+    to walk; by the time it stops that container compose has replaced it and
+    26.8 runs on the data. Pinning 26.3 now would start 26.3 on 26.8 data at
+    the next `docker compose up -d`.
+    """
+    docker, ctx = updated_by_old_updater(tmp_path, ch_recreated_at_stop=True)
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("26.3\n")
+    docker.ch_stopped = True
+    assert iu.clickhouse_behind(ctx)
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert "could not stop ClickHouse" in state.error
+    assert "recreated meanwhile" in state.error
+    assert f"docker-compose.yml stays at {CH_NEW}" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert docker.ch_running == CH_NEW
+    assert step_starts(docker) == []
+
+
+def test_catch_up_never_pins_below_a_clickhouse_that_replaced_it_when_its_own_up_failed(tmp_path):
+    """The catch-up's `compose up` conflicts with a parallel one, which wins.
+
+    The container that now exists runs 26.8 but is still loading its tables
+    and does not answer yet. The catch-up had started 26.8 itself (its own
+    `up`), so it stays on 26.8: pinning 26.3 would start 26.3 on data 26.8
+    may have opened.
+    """
+    docker, ctx = updated_by_old_updater(tmp_path, ch_fail={CH_NEW})
+    plain = docker._clickhouse
+    ups = []
+
+    def conflicting(argv):
+        if "compose" in argv and "up" in argv and argv[-1] == "clickhouse" and not ups:
+            ups.append(argv)
+            docker.ch_id, docker.ch_running, docker.ch_stopped = "ch2", CH_NEW, False
+            return CmdResult(1, "", "Conflict. The container name is already in use")
+        return plain(argv)
+
+    docker._clickhouse = conflicting
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert "docker compose up clickhouse failed" in state.error
+    assert f"ClickHouse is starting on {CH_NEW}" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert docker.ch_running == CH_NEW
+
+
+def test_catch_up_does_not_pin_down_when_the_containers_cannot_be_listed(tmp_path):
+    docker, ctx = updated_by_old_updater(tmp_path, ch_pull_fail={f"{CH}:25.8-alpine"})
+    plain = docker._clickhouse
+    listed = []
+
+    def flaky(argv):
+        if "compose" in argv and argv[-4:] == ["ps", "-a", "-q", "clickhouse"]:
+            listed.append(argv)
+            if len(listed) > 1:  # the snapshot works, the re-read before the pin does not
+                return CmdResult(1, "", "Cannot connect to the Docker daemon")
+        return plain(argv)
+
+    docker._clickhouse = flaky
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert f"docker-compose.yml stays at {CH_NEW}" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+
+
+def test_clickhouse_step_containers_have_no_network(tmp_path):
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+    assert run_update(ctx, steps=steps()).status == "done"
+    runs = [c for c in docker.calls if c[:2] == ["docker", "run"] and "--volumes-from" in c]
+    assert runs and all(c[c.index("--network") + 1] == "none" for c in runs)
+
+
+# ── ClickHouse walk interrupted (updater killed, host restarted) ─────────────
+
+def killed_during_walk(tmp_path, kill_at, **docker_args):
+    """An update run dies while ``kill_at`` runs as a step; the new updater starts."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, ch_kill_at=kill_at, **docker_args)
+    ctx = ch_ctx(tmp_path, docker)
+    with pytest.raises(Killed):
+        run_update(ctx, steps=steps())
+    # The real container is stopped and still has the old image; the step
+    # container that was running when the process died is still there.
+    assert docker.ch_stopped and docker.ch_running == CH_OLD
+    assert f"nodeglow-clickhouse-step-{iu._fmt(iu.clickhouse_image_version(kill_at))}" \
+        in docker.ch_left
+    docker.killed = False
+    docker.ch_kill_at = None
+    docker.calls.clear()
+    ctx.plan = {}
+    return docker, ctx
+
+
+def step_starts(docker):
+    return [c[-1] for c in docker.calls if c[:2] == ["docker", "run"] and "--volumes-from" in c]
+
+
+def test_interrupted_walk_starts_the_recorded_version_once_more(tmp_path):
+    """25.3 and 25.8 opened the data, the process died while 26.3 ran.
+
+    26.3 was recorded before it started; nothing confirms that it finished
+    opening the data, so the next run starts 26.3 again before 26.8.
+    """
+    docker, ctx = killed_during_walk(tmp_path, f"{CH}:26.3-alpine")
+    assert read(ctx.repo_path, iu.CLICKHOUSE_MARKER) == "26.3\n"
+    assert iu.clickhouse_behind(ctx)
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "done", state.error
+    assert state.by_name("clickhouse").detail == "ClickHouse 26.3 → 26.8"
+    assert step_starts(docker) == [f"{CH}:26.3-alpine"]
+    # The leftover step container is gone before anything else starts on the data.
+    rm = docker.calls.index(["docker", "rm", "-f", "nodeglow-clickhouse-step-26.3"])
+    first_run = next(i for i, c in enumerate(docker.calls) if c[:2] == ["docker", "run"])
+    assert rm < first_run
+    assert not docker.ch_left
+    assert docker.ch_running == CH_NEW
+    assert not os.path.exists(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER))
+    assert not iu.clickhouse_behind(ctx)
+
+
+def test_interrupted_walk_never_goes_back_when_the_resumed_step_fails(tmp_path):
+    """26.3 was started on the data before: the failure leaves it there, not on 25.8 or 24.8."""
+    docker, ctx = killed_during_walk(tmp_path, f"{CH}:26.3-alpine")
+    docker.ch_fail = {f"{CH}:26.3-alpine"}
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert "ClickHouse 26.3 did not come up on the data" in state.error
+    assert f"ClickHouse is starting on {CH}:26.3-alpine" in state.error
+    started = step_starts(docker)
+    assert started == [f"{CH}:26.3-alpine"]
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:26.3-alpine")
+    assert docker.ch_running == f"{CH}:26.3-alpine"
+    assert not {CH_OLD, f"{CH}:25.8-alpine"} & {c[-1] for c in docker.calls if c[:2] == ["docker", "run"]}
+
+
+def test_interrupted_walk_refused_pull_pins_the_recorded_version(tmp_path):
+    docker, ctx = killed_during_walk(tmp_path, f"{CH}:26.3-alpine")
+    docker.ch_pull_fail = {f"{CH}:26.3-alpine"}
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert f"ClickHouse stays on {CH}:26.3-alpine, pinned in docker-compose.yml" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:26.3-alpine")
+
+
+def test_interrupted_walk_with_every_step_done_starts_the_target(tmp_path):
+    """Killed after 26.8 was recorded: only the final start is left."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+    with open(ctx.compose_file, "w") as fh:
+        fh.write(ch_compose(CH_NEW))
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("26.8\n")
+    docker.ch_stopped = True
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "done", state.error
+    assert "started on the data an interrupted run moved there" in state.by_name("clickhouse").detail
+    assert step_starts(docker) == []
+    assert docker.ch_running == CH_NEW and not docker.ch_stopped
+
+
+def test_update_run_resumes_from_the_recorded_version_too(tmp_path):
+    """A new update (not the catch-up) after an interrupted walk continues from 25.8."""
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("25.8\n")
+    docker.ch_stopped = True
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "done", state.error
+    assert step_starts(docker) == [f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+
+
+def test_unreadable_progress_record_refuses_rather_than_guessing(tmp_path):
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker)
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("garbage")
+    docker.ch_stopped = True
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "does not hold a ClickHouse version" in state.error
+    assert step_starts(docker) == []
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+    assert not any(c[:2] == ["docker", "stop"] for c in docker.calls)
+
+
+def test_running_server_wins_over_the_progress_record(tmp_path):
+    """ClickHouse answers: its version is what opened the data last."""
+    docker = Docker(ch_running=f"{CH}:26.3-alpine", ch_target=CH_NEW)
+    ctx = ch_ctx(tmp_path, docker, old_image=f"{CH}:26.3-alpine")
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("25.8\n")
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "done", state.error
+    assert state.by_name("clickhouse").detail == "ClickHouse 26.3 → 26.8"
 
 
 # ── One backend image (2.0.0 had nodeglow-backend and -community) ────────────

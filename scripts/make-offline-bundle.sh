@@ -11,7 +11,8 @@
 #
 # The offline bundle contains everything an installation without network
 # access needs: `docker save` of all images (Nodeglow's and the pinned
-# Postgres/ClickHouse), the release compose file, the ClickHouse config,
+# Postgres/ClickHouse, plus the ClickHouse LTS images an upgrade from 24.8
+# passes through), the release compose file, the ClickHouse config,
 # install.sh, a SHA256SUMS of its contents and VERIFY.md. Install with
 #   sh install.sh --offline nodeglow-1.2.0-offline-amd64.tar.gz
 #
@@ -43,7 +44,7 @@ info() { printf '==> %s\n' "$*"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 usage() {
-    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 sha256_line() {
@@ -122,6 +123,29 @@ images=$(cd "$stage" && NODEGLOW_VERSION="$VERSION" NODEGLOW_REGISTRY="$REGISTRY
     NODEGLOW_BACKEND_IMAGE="$BACKEND_IMAGE" POSTGRES_PASSWORD=bundle UPDATE_SIDECAR_TOKEN=bundle \
     docker compose -f docker-compose.yml config --images | sort -u)
 [ -n "$images" ] || die "docker compose config --images returned nothing"
+
+# An air-gapped installation on an older ClickHouse cannot pull the LTS
+# releases its data has to pass through (install.sh starts each once), so the
+# bundle carries every LTS from the oldest one a release shipped (24.8) up to
+# the compose file's version. The version arithmetic is install.sh's own.
+CLICKHOUSE_OLDEST_LTS=24.8
+installer_fn() {
+    # installer_fn FUNCTION ARGS...: run a function of install.sh in a subshell
+    # shellcheck source=/dev/null
+    ( export NODEGLOW_INSTALL_SOURCED=1; . "$SCRIPT_DIR/install.sh"; "$@" )
+}
+clickhouse_bundle_images() {
+    # clickhouse_bundle_images IMAGE → the LTS images between 24.8 and IMAGE
+    ch_ver=$(installer_fn ch_version "$1")
+    [ -n "$ch_ver" ] || die "cannot tell the ClickHouse version of $1"
+    for v in $(installer_fn ch_lts_between "$CLICKHOUSE_OLDEST_LTS" "$ch_ver"); do
+        installer_fn ch_image_at "$1" "$v"
+    done
+}
+ch_image=$(printf '%s\n' "$images" | grep '/clickhouse-server:' | head -n1)
+[ -n "$ch_image" ] || die "the compose file names no ClickHouse image"
+images="$images
+$(clickhouse_bundle_images "$ch_image")"
 
 info "Pulling images for $PLATFORM"
 for image in $images; do

@@ -328,7 +328,35 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   must not jump in one step**: set the image to 25.3, start, then 25.8,
   26.3 and 26.8, one start each, and only then pull this change. Each step
   takes a few seconds; syslog messages arriving during a restart are lost.
-  `docker-compose.release.yml` and the CI stay on 24.8 for now.
+- Release installations run ClickHouse 26.8 LTS as well
+  (`docker-compose.release.yml`), and the CI tests against 26.8. The
+  updater moves an installation on 24.8 there by itself: a new step
+  `clickhouse` pulls the images first, then starts 25.3, 25.8 and 26.3 once
+  each on the data before 26.8 runs. `install.sh` does the same, and offline
+  bundles carry the images it needs. A release whose ClickHouse is older than
+  the data (for example a checkout on 26.8 moved to an older release) is
+  refused before anything changes. Once a version has been started on the
+  data, nothing older starts on it again: if a step or the new version fails,
+  the previous release files come back, but ClickHouse stays on the newest
+  version started, pinned in the restored compose file, and the error says
+  what to check. That version is recorded in `.clickhouse-data-version` in the
+  installation directory before it starts, so a move that is interrupted or
+  fails (updater restarted, host rebooted, SSH session lost) starts it once
+  more on the next attempt, removes step containers left behind, and goes on
+  from there.
+  An update from 2.0.0 runs 2.0.0's updater, which has no such step: it
+  installs the 26.8 compose file but leaves ClickHouse on 24.8. The new
+  updater notices this when it starts and moves ClickHouse up as an update
+  run of its own, visible on the update page. If that run cannot finish, it
+  pins the compose file to the version the data is on, so a later
+  `docker compose up -d` cannot make the jump. If the ClickHouse container
+  was recreated in the meantime (a parallel `docker compose up -d`), the
+  compose file names the new version and nothing else is started. The
+  updater waits up to 15 minutes for ClickHouse to answer on the new version,
+  as `install.sh` does. After a move, `install.sh` starts ClickHouse alone
+  and waits until it answers on the new version before it starts the rest of
+  the stack (with `--no-start` it stops there). The servers started for the
+  steps in between run without a network.
 - Updates wait until the new version runs and reports healthy (new step
   `health`). A release that does not come up is rolled back: the updater
   restores the previous compose file and `.env` and starts the previous

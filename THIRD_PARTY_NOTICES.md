@@ -169,7 +169,9 @@ with those package licenses as well.
 The compose files pull `postgres:16-alpine` (PostgreSQL License) and
 `clickhouse/clickhouse-server` (Apache-2.0) from their publishers. The
 offline bundle (`scripts/make-offline-bundle.sh`) contains saved copies of
-both, so whoever hands out a bundle redistributes them under those licenses.
+both, plus the ClickHouse LTS images an upgrade from 24.8 passes through
+(25.3, 25.8 and 26.3, Apache-2.0), so whoever hands out a bundle
+redistributes them under those licenses.
 
 ## AGPL §13
 

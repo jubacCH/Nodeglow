@@ -313,8 +313,28 @@ runs, observable step by step:
 | `stage` | Copies the release's compose file and ClickHouse config out of the new (verified) updater image | Old containers keep serving |
 | `install` | Puts them in place and sets `NODEGLOW_VERSION` in `.env`; previous files kept as `*.bak-<run>` | Files restored |
 | `migrate` | Applies migrations with the new backend image | Files restored, old containers keep serving |
+| `clickhouse` | If the release moves ClickHouse to a newer version: pulls the images, then starts every LTS release in between once on the data (24.8 → 25.3 → 25.8 → 26.3 → 26.8) and ClickHouse on the new version. Refuses a release whose ClickHouse is older than the data | Files restored; ClickHouse stays on the newest version started on the data (even if that one failed), and the restored compose file pins it |
 | `restart` | Recreates backend and frontend | Shown as failed; the backup is listed |
 | `handoff` | A short-lived helper recreates the updater itself on the new version | Reported; run `docker compose up -d updater` |
+
+An updater older than the `clickhouse` step (2.0.0) installs a compose file
+with a newer ClickHouse but leaves the running one alone. The new updater
+checks this once when it starts and, if ClickHouse runs an older version than
+the compose file names, runs the `clickhouse` step as an update run of its own
+(shown on the update page). If it cannot finish, the compose file is pinned to
+the version the data is on, so `docker compose up -d` cannot start the new
+version on it; the error says how to retry.
+
+Once a ClickHouse version has been started on the data, the updater and
+`install.sh` never start an older one on it again: a server may change the
+data before it answers. If a step or the new version fails, ClickHouse is
+left running (or restarting) on the newest version started, the compose file
+pins it, and the error says to check `docker compose logs clickhouse`, fix
+the cause and try again. If the ClickHouse container was recreated in the
+meantime (for example by a `docker compose up -d` running in parallel), the
+compose file names the new version, nothing else is started and the error
+says so. The updater waits up to 15 minutes for each server to answer. The servers started for the steps in
+between have no network; they are only reached with `docker exec`.
 
 `NODEGLOW_VERIFY_SIGNATURES=0` disables the signature check (for images you
 re-built yourself); without it a missing or invalid signature always stops the
@@ -335,6 +355,26 @@ first, keeps `.env` (only `NODEGLOW_VERSION` changes), replaces the compose file
 and ClickHouse config (old copies kept as `*.bak-<time>`), loads or pulls the
 images and recreates the containers. The backend applies migrations on start
 and refuses to start if they fail.
+
+If the release runs a newer ClickHouse, `install.sh` moves the data one LTS
+release at a time, as the `clickhouse` step of the updater does: ClickHouse
+does not support a jump over several releases and cannot go back to an older
+one. From 24.8 to 26.8 that is three short extra starts (25.3, 25.8, 26.3);
+syslog messages arriving while ClickHouse is stopped are lost. Offline bundles
+carry these images. A release whose ClickHouse is older than the data is
+refused before anything changes. `install.sh` then starts ClickHouse alone and
+waits until it answers on the new version before it starts the rest; if it
+never answers, it stops there with a message and starts nothing else. With
+`--no-start` the move happens too, and ClickHouse is left running on the new
+version; nothing else is started.
+
+While the data is moved, `.clickhouse-data-version` in the installation
+directory records the newest version started on it, written before that
+version starts. If the move is interrupted (lost SSH session, host restart)
+or fails, run `install.sh` again: it removes step containers left behind,
+starts the recorded version once more, since nothing confirms that it
+finished, and goes on from there, never with an older one. The updater reads and writes the same file.
+The file is removed when ClickHouse runs on the new version.
 
 **If `install.sh` in the installation directory is still the one from
 2.0.0:** that copy overwrites itself while it runs. Updates through the UI do
