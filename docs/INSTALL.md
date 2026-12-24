@@ -365,17 +365,77 @@ sudo sh install.sh --version 1.2.0 --no-start     # the version the dump came fr
 cd /opt/nodeglow
 cp /safe/place/.env .env                          # your saved .env (SECRET_KEY!)
 cp -a /safe/place/data/. data/                    # if you saved data/
-docker compose up -d db
-gunzip -c backup.dump.gz | docker compose exec -T db \
-  pg_restore -U nodeglow -d nodeglow --clean --if-exists
+docker compose up -d --wait db
+```
+
+Then restore the dump. Paste the block as a whole: each step runs only if the
+one before it succeeded, and `restore-ok` comes last.
+
+<!-- restore-block: tested by backend/tests/restore_fresh_host.sh -->
+```sh
+gunzip -t backup.dump.gz \
+  && docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore \
+  && docker compose exec -T db createdb -U nodeglow nodeglow_restore \
+  && gunzip -c backup.dump.gz | docker compose exec -T db \
+       pg_restore -U nodeglow -d nodeglow_restore --no-privileges --exit-on-error \
+  && docker compose exec -T db psql -U nodeglow -d postgres -1 -v ON_ERROR_STOP=1 \
+       -c 'ALTER DATABASE nodeglow RENAME TO nodeglow_before_restore' \
+       -c 'ALTER DATABASE nodeglow_restore RENAME TO nodeglow' \
+  && echo restore-ok
+```
+
+Only after `restore-ok`, drop the empty database that the `db` container
+created on its first start, and start everything:
+
+```sh
+docker compose exec -T db dropdb -U nodeglow nodeglow_before_restore
 docker compose up -d
 ```
 
-If you are restoring into an installation that already ran, stop the app first
-(`docker compose stop nodeglow frontend`) and restore as above. The backend
-applies outstanding migrations on start, so a dump from an older version is
-fine. Check afterwards that the backend log line
-`Encryption key fingerprint: …` matches the fingerprint you escrowed.
+Without `restore-ok` nothing was swapped: fix the cause (a wrong path, a
+damaged file, a full disk) and run the restore block again. A `pg_restore`
+that stopped part-way leaves a half-filled `nodeglow_restore` behind, which the
+block drops on its next run. If you do not run it again, or the disk is full,
+remove it yourself:
+
+<!-- restore-cleanup: tested by backend/tests/restore_fresh_host.sh -->
+```sh
+docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore
+```
+
+If you are restoring into an installation that already ran, follow
+[OPERATIONS.md → Restoring](OPERATIONS.md#restoring). It runs the same block,
+but stops everything that uses the database first (`nodeglow`, `frontend` and
+`updater`, which runs the scheduled backups), and keeps
+`nodeglow_before_restore`, which then holds the data from before the restore,
+until the restored installation looks right. Until the swap the current
+database is not touched, so a wrong path or a truncated dump leaves the data as
+it was. Do not restore over the existing tables (`pg_restore --clean`) instead:
+that only drops what is in the dump, so tables and foreign keys that a newer
+version added stay and the restore fails half-way, leaving current and restored
+rows mixed. Into the empty database a dump from an older version is fine: the
+backend applies outstanding migrations on start.
+
+`--no-privileges` leaves out the dump's grants to the app user
+`nodeglow_app`: on a fresh host that user does not exist until the backend
+first starts, and the backend grants it everything it needs on every start.
+A successful restore:
+
+- The restore block prints nothing but the two lines `ALTER DATABASE` of the
+  swap and `restore-ok` (the first `dropdb` may say that `nodeglow_restore`
+  does not exist, which is fine).
+- After `docker compose up -d`, `docker compose logs nodeglow` shows
+  `row-level security enabled and forced on N tenant tables; app role
+  nodeglow_app` (or `prepared, switched off` with `NODEGLOW_RLS=off`) and
+  `Encryption key fingerprint: …`, which must match the fingerprint you
+  escrowed. A different fingerprint means a different `SECRET_KEY`: stop and
+  put the right `.env` in place.
+
+Restored without `--no-privileges` and `--exit-on-error`, `pg_restore`
+reports one error per grant, `role "nodeglow_app" does not exist`, and exits
+with 1. Those errors are harmless — the data is restored and the next start
+adds the grants — but any other error is not. Do not use `SKIP_MIGRATIONS=1`
+for the first start after a restore; that start is what re-applies the grants.
 
 ---
 
