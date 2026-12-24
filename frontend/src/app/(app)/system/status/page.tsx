@@ -22,6 +22,7 @@ import { schedulerRow, type SchedulerState } from '@/lib/schedulerState';
 import { HEALTH_LABEL, STATE_TEXT, type HealthState } from '@/lib/status';
 import type { UpdateRunState } from '@/lib/updateSteps';
 import { cn } from '@/lib/utils';
+import { useIsOperator } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 
 /* ---------- Types ---------- */
@@ -275,15 +276,18 @@ export default function SystemStatusPage() {
   const [updating, setUpdating] = useState(false);
   const [runActive, setRunActive] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  // Updates are the operator's (the backend refuses everyone else).
+  const isOperator = useIsOperator();
 
   // A run started in another tab (or before a reload) keeps rendering here.
   useEffect(() => {
+    if (!isOperator) return;
     let cancelled = false;
     get<UpdateRunState>('/api/update/status')
       .then((s) => { if (!cancelled && s?.status === 'running') setRunActive(true); })
       .catch(() => { /* sidecar unavailable — nothing to resume */ });
     return () => { cancelled = true; };
-  }, []);
+  }, [isOperator]);
 
   const query = useQuery({
     queryKey: ['system-status'],
@@ -470,7 +474,7 @@ export default function SystemStatusPage() {
               </div>
 
               {/* Software updates */}
-              <Card as="section" aria-labelledby="h-updates">
+              {isOperator && <Card as="section" aria-labelledby="h-updates">
                 <CardHeader
                   title="Software updates"
                   titleId="h-updates"
@@ -519,7 +523,7 @@ export default function SystemStatusPage() {
                   <p className="text-ui text-fg-2">Not checked yet in this session. “Check now” compares with the release channel.</p>
                 )}
                 <UpdateProgress active={runActive} onFinished={handleRunFinished} />
-              </Card>
+              </Card>}
 
               {/* Operations + Database */}
               <div className="grid gap-4 md:grid-cols-2">

@@ -91,8 +91,8 @@ legacy prod naming is config, not code.
 
 ### Backend (`routers/update.py`)
 
-- `GET /api/update/status` → proxies sidecar `/status` (admin not required for
-  reading; same auth model as `/check`).
+- `GET /api/update/status` → proxies sidecar `/status` (admin only, like
+  `/check`: the run details name host paths and containers).
 - `GET /api/update/backups` → proxies sidecar `/backups` (admin only).
 - `POST /api/update/apply` unchanged (admin only), response now just confirms the
   run started.

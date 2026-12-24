@@ -100,3 +100,18 @@ async def test_apply_requires_admin():
     async with make_client(fake_user=Viewer()) as (client, _sf):
         resp = await client.post("/api/update/apply")
     assert resp.status_code == 403
+
+
+@pytest.mark.parametrize("path", ["/api/update/check", "/api/update/status"])
+async def test_check_and_status_require_admin(path):
+    """Update check result and run details (host paths, container names)
+    belong to the operator, like /apply and /backups; the sidecar is not asked."""
+    from tests.test_routers.conftest import make_client
+    sidecar = AsyncMock(return_value=(200, RUN_STATE))
+    async with make_client(fake_user=Viewer()) as (client, _sf):
+        with patch("routers.update._sidecar_get", sidecar), \
+             patch("routers.update.httpx.AsyncClient") as http:
+            resp = await client.get(path)
+    assert resp.status_code == 403
+    sidecar.assert_not_called()
+    http.assert_not_called()
