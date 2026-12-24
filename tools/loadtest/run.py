@@ -43,6 +43,24 @@ def metrics():
     return m
 
 
+LABEL = re.compile(r'(\w+)="((?:[^"\\]|\\.)*)"')
+
+
+def series(m, name, **want):
+    """Samples of metric `name` whose labels include `want`, as (labels, key) pairs.
+
+    Labels are parsed, so this does not depend on the order prometheus_client writes them in."""
+    out = []
+    for k in m:
+        n, _, rest = k.partition("{")
+        if n != name:
+            continue
+        labels = dict(LABEL.findall(rest))
+        if all(labels.get(a) == b for a, b in want.items()):
+            out.append((labels, k))
+    return out
+
+
 def stats_sampler(stop, samples):
     while not stop.is_set():
         out = sh("docker stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}' s1-be s1-ch s1-db")
@@ -100,12 +118,11 @@ def step(label, hosts, agents, rate, secs=STEP):
         "label": label, "hosts": hosts, "agents": agents, "syslog_rate": rate, "secs": round(dur),
         "ping_rounds": runs, "ping_rounds_expected": round(dur / 60, 1),
         "ping_round_mean_s": round(d('nodeglow_scheduler_job_duration_seconds_sum{job="ping_checks"}') / runs, 2) if runs else None,
-        "ping_job_status": {k: d(k) for k in m1 if k.startswith('nodeglow_scheduler_job_runs_total{job="ping_checks"')},
+        "ping_job_status": {l.get("status"): d(k) for l, k in series(m1, "nodeglow_scheduler_job_runs_total", job="ping_checks")},
         "checks_ok": d('nodeglow_ping_checks_total{result="success"}'),
         "checks_fail": d('nodeglow_ping_checks_total{result="failure"}'),
         "ping_rows_ch": int(ch(f"SELECT count() FROM ping_checks WHERE timestamp >= '{ch_t0}'") or 0),
         "agent_rows_ch": int(ch(f"SELECT count() FROM agent_metrics WHERE timestamp >= '{ch_t0}'") or 0),
-        "syslog_counted": sum(d(k) for k in m1 if k.startswith("nodeglow_syslog_messages_total{")),
         "syslog_dropped": {k: d(k) for k in m1 if k.startswith("nodeglow_syslog_messages_dropped_total")},
         "syslog_stored": int(ch(f"SELECT count() FROM syslog_messages WHERE message LIKE 'lt-{run}-%'") or 0) if rate else 0,
         "gen": gen, "pages": pages,
@@ -113,7 +130,8 @@ def step(label, hosts, agents, rate, secs=STEP):
                     "mem_max_mib": round(max(mm for _, mm in s))} for n, s in samples.items()},
     }
     # every other job: any non-success status in this window
-    r["job_failures"] = {k: d(k) for k in m1 if k.startswith("nodeglow_scheduler_job_runs_total") and 'status="success"' not in k and d(k)}
+    r["job_failures"] = {f'{l.get("job")}/{l.get("status")}': d(k) for l, k in series(m1, "nodeglow_scheduler_job_runs_total")
+                         if l.get("status") != "success" and d(k)}
     print(json.dumps(r), flush=True)
     OUT.write(json.dumps(r) + "\n"); OUT.flush()
 
@@ -143,8 +161,12 @@ if __name__ == "__main__":
     if plan in ("all", "down", "rest"):
         tip = open(f"{D}/tip").read().strip()
         down = tip.rsplit(".", 1)[0] + ".250"
+        # Select by the number in the name (lt-host-NNNN), not by id: every 4th host, which includes the
+        # every-20th hosts seed_hosts.sh already points at the down address, so exactly 25 % are down.
+        num = "substring(name from 9)::int"
         sh("docker exec s1-db psql -q -U nodeglow -d nodeglow -c "
-           f"\"UPDATE ping_hosts SET hostname='{down}' WHERE name LIKE 'lt-host-%' AND id % 5 = 1\"")
+           f"\"UPDATE ping_hosts SET hostname='{down}' WHERE name LIKE 'lt-host-%' AND {num} % 4 = 0\"")
         step("500 hosts, 25% down", 500, 100, 0, 180)
+        # Back to the seeded state: only the every-20th hosts stay down.
         sh(f"docker exec s1-db psql -q -U nodeglow -d nodeglow -c "
-           f"\"UPDATE ping_hosts SET hostname='{tip}' WHERE name LIKE 'lt-host-%' AND id % 20 <> 0\"")
+           f"\"UPDATE ping_hosts SET hostname='{tip}' WHERE name LIKE 'lt-host-%' AND {num} % 4 = 0 AND {num} % 20 <> 0\"")

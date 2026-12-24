@@ -28,7 +28,8 @@ docker build -t s1-nodeglow-backend:lt --build-arg APP_VERSION=$(head -n1 VERSIO
 # 2. Stack, first-run setup, login cookie, 100 hosts and 20 agents
 tools/loadtest/setup.sh
 # 3. Steps of 180 s: 100/250/500 hosts, then syslog 50/200/1000/2000 msg/s,
-#    recovery, and 25 % of the hosts down. One JSON line per step goes to
+#    recovery, and 25 % of the hosts down (every 4th by
+#    name number; the every-20th seeded down hosts are among them). One JSON line per step goes to
 #    $LT_DIR/results.jsonl (default /tmp/nodeglow-loadtest).
 python3 tools/loadtest/run.py 180 all
 # 4. Remove everything
@@ -38,7 +39,8 @@ tools/loadtest/teardown.sh
 Per step `run.py` records ping rounds (expected vs. run) and their mean
 duration, check results counted by the backend and rows stored in ClickHouse,
 agent reports sent/failed with latency and stored metric rows, syslog sent /
-counted / dropped (by reason) / stored, response times of the API calls behind
+dropped (by reason) / stored (the backend's `nodeglow_syslog_messages_total`
+counter is not incremented yet, so it is not used), response times of the API calls behind
 the overview, hosts, agents, logs and incidents pages, and CPU and memory of
 backend, ClickHouse and PostgreSQL from `docker stats`.
 
