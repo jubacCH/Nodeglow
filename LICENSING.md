@@ -18,10 +18,10 @@ of Nodeglow.
 
 Up to and including 2.0.0 these features needed a license key, and the code
 on `main` still contains that check: without a key, high availability, the
-AI features and a second tenant stay inactive, as they did in 2.0.0. The
-check is a leftover of the earlier model, not a license term, and it is
-being removed (issue #151). This file will say so once that change is
-merged.
+AI features, single sign-on and a second tenant stay inactive, as they did in
+2.0.0. The check is a leftover of the earlier model, not a license term,
+and it is being removed (issue #151). This file will say so once that change
+is merged.
 
 ## What the AGPL means for you
 
