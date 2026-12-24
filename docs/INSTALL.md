@@ -110,6 +110,10 @@ reaches port 8000 can claim the instance.
 
 The wizard asks for the **setup token**, so that only the person installing can create the admin account: `install.sh` prints it (it is `NODEGLOW_SETUP_TOKEN` in `.env`). Started without the installer, the backend logs it at start (`docker compose logs nodeglow | grep 'Setup token'`).
 
+> **Not in 2.0.0.** The setup token comes with the next release. 2.0.0 prints
+> no token and its wizard asks for none: whoever reaches port 8000 first can
+> create the admin account, so finish the wizard right after the install.
+
 Then:
 
 - **Back up `.env`** off the host. `SECRET_KEY` decrypts every stored
@@ -193,7 +197,7 @@ matching database dump).
 
 ### From the UI (online installs)
 
-**Administration → System status → Software updates** lists newer releases
+**Administration** (gear icon at the bottom of the side rail) **→ System status → Software updates** lists newer releases
 (stable only, unless `NODEGLOW_UPDATE_CHANNEL=prerelease`). **Update now**
 runs, observable step by step:
 

@@ -343,6 +343,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   now recreates the database (`dropdb --force`, `createdb`) and restores into
   the empty one. A CI job runs the documented commands against a fresh cluster,
   an existing database and with a dump one migration older than the database.
+- The website's "Installation guide" link points to the docs of the latest
+  release instead of `main`, and the README, INSTALL.md and OPERATIONS.md
+  mark what 2.0.0 does not have yet (setup token, `host_down` incident for a
+  single host, external monitor, PagerDuty, Opsgenie and Jira Service
+  Management), so a new installation matches the docs it is installed with.
 - Proxmox backups no longer read as overdue when the API token is read-only
   (`PVEAuditor`). Proxmox hides backup files from such a token without an
   error. Nodeglow now also reads the results from the vzdump task logs, which
