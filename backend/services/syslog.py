@@ -838,10 +838,20 @@ _STRING_COLUMNS = ("source_ip", "hostname", "app_name", "message", "template_has
                    "geo_country", "geo_city")
 
 
+def _utf8_safe(text: str) -> str:
+    """``text`` with every code point UTF-8 cannot encode (a lone surrogate)
+    replaced by "?", so the insert can encode it."""
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-8", errors="replace").decode("utf-8")
+
+
 def _coerce_row_types(row: dict) -> None:
     """Fit a row to the column types of ``syslog_messages``, in place:
-    numbers in their range, strings as strings, a value that fits neither
-    replaced by the column's default."""
+    numbers in their range, strings as UTF-8-safe strings, a value that fits
+    neither replaced by the column's default."""
     row["severity"] = clean_severity(row.get("severity"))
     row["facility"] = clean_facility(row.get("facility"))
     row["noise_score"] = _small_int(row.get("noise_score"), 0, 100, 50)
@@ -853,13 +863,15 @@ def _coerce_row_types(row: dict) -> None:
             row[key] = ""
         elif not isinstance(value, str):
             row[key] = str(value) if isinstance(value, (int, float)) else ""
+        else:
+            row[key] = _utf8_safe(value)
     now = datetime.utcnow()
     for key in ("timestamp", "received_at"):
         if not isinstance(row.get(key), datetime):
             row[key] = now
     fields = row.get("extracted_fields")
     row["extracted_fields"] = (
-        {str(k): str(v) for k, v in fields.items() if v is not None}
+        {_utf8_safe(str(k)): _utf8_safe(str(v)) for k, v in fields.items() if v is not None}
         if isinstance(fields, dict) else {}
     )
 

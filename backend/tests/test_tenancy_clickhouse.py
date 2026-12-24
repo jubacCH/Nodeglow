@@ -677,3 +677,39 @@ def test_syslog_rows_fit_the_column_types_whoever_made_them():
         ("", "", "", "", "5")
     assert isinstance(b["timestamp"], datetime) and isinstance(b["received_at"], datetime)
     assert (b["tags"], b["extracted_fields"]) == ("1,2", {"n": "1"})
+
+
+async def test_a_string_utf8_cannot_encode_does_not_fail_the_batch(monkeypatch):
+    """A str can hold code points UTF-8 cannot encode (a lone surrogate from a
+    JSON body). Such a value is stored replaced, and the rest of the batch with
+    it, instead of failing the insert on every retry."""
+    from services import syslog
+
+    written = []
+
+    async def encoding_insert(rows):
+        # Like the ClickHouse client: every string is encoded as UTF-8.
+        for row in rows:
+            for value in row.values():
+                items = value.items() if isinstance(value, dict) else [(value, None)]
+                for k, v in items:
+                    for part in (k, v):
+                        if isinstance(part, str):
+                            part.encode("utf-8")
+        written.extend(rows)
+
+    monkeypatch.setattr(ch, "insert_batch", encoding_insert)
+    monkeypatch.setattr(syslog, "_buffer", [])
+    lone = "\ud800"
+    batch = [
+        {syslog.TENANT_KEY: A, "message": "before"},
+        {syslog.TENANT_KEY: A, "message": f"bad{lone}", "hostname": lone, "app_name": lone,
+         "tags": [lone], "extracted_fields": {f"k{lone}": f"v{lone}", "n": 7}},
+        {syslog.TENANT_KEY: B, "message": "after"},
+    ]
+    await syslog._write_batch(batch)
+    assert syslog._buffer == []
+    assert [r["message"] for r in written] == ["before", "bad?", "after"]
+    bad = written[1]
+    assert (bad["hostname"], bad["app_name"], bad["tags"]) == ("?", "?", "?")
+    assert bad["extracted_fields"] == {"k?": "v?", "n": "7"}
