@@ -249,7 +249,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   every 2.x release also publishes `nodeglow-backend-community` as a signed
   alias of the same image; it is dropped in 3.0.0. `--edition` of
   `install.sh` and `scripts/make-offline-bundle.sh` is ignored with a
-  warning. See [docs/INSTALL.md](docs/INSTALL.md#backend-image).
+  warning. Installations that pull from their own mirror and ran the
+  community image need both names in the mirror until they are switched. See
+  [docs/INSTALL.md](docs/INSTALL.md#backend-image).
 - A log volume anomaly is shown, not sent. The `log_anomaly` incident opens
   with severity `info` (no status colour, no glow) and notifies no channel:
   not when it opens, not when it times out, not when it is resolved by hand.

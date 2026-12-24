@@ -56,6 +56,14 @@ and `nodeglow-backend-community`, picked with `NODEGLOW_BACKEND_IMAGE` in
   `nodeglow-backend-community` as an alias: the same manifest list (same
   digest, same signature identity), not a separate build. The alias will be
   dropped in 3.0.0; update to any 2.x release before that.
+- If you pull from your own mirror (`NODEGLOW_REGISTRY`, `--registry`) and
+  ran `nodeglow-backend-community`, mirror both `nodeglow-backend` and
+  `nodeglow-backend-community` for every 2.x release until the installation
+  has been switched (its `.env` no longer has `NODEGLOW_BACKEND_IMAGE`). The
+  first update, done by the 2.0.0 updater, asks the mirror for the old name;
+  every later one asks for the new name. If a name is missing, the update
+  stops with a signature or "manifest unknown" error before the installation
+  is changed, and the running version stays as it is.
 - `--edition` of `install.sh` and `scripts/make-offline-bundle.sh` is accepted
   and ignored, with a warning.
 
@@ -272,7 +280,9 @@ signatures (`cosign copy ghcr.io/jubacch/nodeglow-backend:1.2.0
 registry.example/nodeglow/nodeglow-backend:1.2.0`, same for the others) and
 install with `--registry registry.example/nodeglow`. Signatures copied with
 `cosign copy` still verify, because they are bound to the image digest, not
-the registry.
+the registry. During 2.x, also mirror `nodeglow-backend-community` while any
+installation that used it is not switched yet (see
+[Backend image](#backend-image)).
 
 ---
 
