@@ -329,6 +329,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   customer's router).
 
 ### Fixed
+- `install.sh` no longer ends with "syntax error: unterminated quoted string"
+  and exit status 2 after a successful upgrade run from the installation
+  directory (`cd /opt/nodeglow && sudo sh install.sh`). It replaced its own
+  running copy in place; it now writes the new copy next to it and renames it.
+  The closing hint names the right place for updates in the UI.
 - Proxmox backups no longer read as overdue when the API token is read-only
   (`PVEAuditor`). Proxmox hides backup files from such a token without an
   error. Nodeglow now also reads the results from the vzdump task logs, which
