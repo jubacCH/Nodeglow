@@ -628,7 +628,9 @@ def test_lost_ssh_session_while_pulling_pins_the_running_version(tmp_path):
     script = (host.prelude() + 'set_traps\n'
               'clickhouse_plan\nclickhouse_pull\nclickhouse_arm\n'
               'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
-              'load_or_pull_images() { echo PULLING; /bin/sleep 30; }\n'
+              # The foreground child prints PULLING itself, so it exists when
+              # the hangup comes (a SIGHUP before the fork would wait out the sleep).
+              "load_or_pull_images() { /bin/sh -c 'echo PULLING; exec /bin/sleep 30'; }\n"
               'load_or_pull_images\necho NOT_REACHED\n')
     proc = subprocess.Popen(["/bin/dash", "-c", script], env=host.env(), text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -882,6 +884,51 @@ def test_rerun_after_2_0_0_install_sh_walks_guarded_data_from_24_8(tmp_path):
     assert d["started"] == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
     assert d["running"] == CH_NEW and not d["guarded"]
     assert host.compose_file() == compose(CH_NEW)
+
+
+@pytest.mark.parametrize("record,started", [
+    ("25.3", ["25.3", "25.8", "26.3"]),
+    ("25.8", ["25.8", "26.3"]),
+    ("26.3", ["26.3"]),
+])
+def test_guarded_26_8_after_an_interrupted_walk_resumes_from_the_record(tmp_path, record,
+                                                                         started):
+    """A walk died; then `docker compose up -d` recreated ClickHouse on 26.8.
+
+    The guard keeps 26.8 off the data. The record must not be outvoted by the
+    container's image: the walk goes on from it and starts it once more.
+    """
+    host = Host(tmp_path, running=CH_NEW, guarded=True)
+    (host.install / ".clickhouse-data-version").write_text(record + "\n")
+    r = host.upgrade()
+    assert r.returncode == 0, r.stderr
+    assert f"moving it from {record}" in r.stdout
+    d = host.docker
+    assert d["started"] == [f"{CH}:{v}-alpine" for v in started]
+    assert d["running"] == CH_NEW and not d["guarded"]
+    assert host.compose_file() == compose(CH_NEW)
+    assert not (host.install / ".clickhouse-data-version").exists()
+
+
+def test_recreated_meanwhile_during_a_step_is_walked_on_the_next_run(tmp_path):
+    """While 25.8 fails, a parallel `docker compose up -d` recreates ClickHouse
+    on 26.8, which the guard keeps off the data. The next install.sh moves the
+    data on instead of waiting for a 26.8 that never starts."""
+    host = Host(tmp_path, fail={f"{CH}:25.8-alpine"}, recreate_at=f"{CH}:25.8-alpine")
+    r = host.upgrade()
+    assert r.returncode != 0
+    assert "recreated meanwhile" in r.stderr
+    assert host.compose_file() == compose(CH_NEW)
+    assert (host.install / ".clickhouse-data-version").read_text() == "25.8\n"
+
+    state = host.docker
+    state.update(guarded=True, fail=[], started=[], recreate_at=None)
+    host.state.write_text(json.dumps(state))
+    r = host.upgrade()
+    assert r.returncode == 0, r.stderr
+    d = host.docker
+    assert d["started"] == [f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert d["running"] == CH_NEW and not d["guarded"]
 
 
 def test_guarded_data_and_a_failed_pull_change_nothing(tmp_path):

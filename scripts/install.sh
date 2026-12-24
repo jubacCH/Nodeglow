@@ -384,21 +384,31 @@ clickhouse_plan() {
         # The record names the newest version started on the data; nothing
         # confirms that it finished opening it, so it is started once more.
         CH_FROM=$image_from
+        marked=""
         if [ -f "$INSTALL_DIR/$CH_MARKER" ]; then
             marked=$(sed -n '1s/^\([0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*$/\1/p' "$INSTALL_DIR/$CH_MARKER")
             [ -n "$marked" ] \
                 || die "$INSTALL_DIR/$CH_MARKER does not hold a ClickHouse version; nothing was changed"
-            if [ -z "$CH_FROM" ] || [ "$(ch_code "$marked")" -ge "$(ch_code "$CH_FROM")" ]; then
+        fi
+        if [ -n "$CH_FROM" ] && [ "$(ch_code "$CH_FROM")" -ge 2603 ] \
+            && { [ -z "$marked" ] || [ "$(ch_code "$marked")" -le 2603 ]; } \
+            && clickhouse_data_before_26_3; then
+            # The guard of the compose file keeps this ClickHouse off data
+            # that no 26.3 or newer has opened: an older install.sh or a
+            # plain `docker compose up -d` recreated the container without
+            # the walk, or while a walk was interrupted. The record, if any,
+            # names the newest version started on the data and is started
+            # once more; without one it is 2.0.0's 24.8.
+            if [ -n "$marked" ]; then
                 CH_FROM=$marked
                 CH_REOPEN=1
+            else
+                CH_FROM=$CH_GUARDED_FROM
             fi
-        elif [ -n "$CH_FROM" ] && [ "$(ch_code "$CH_FROM")" -ge 2603 ] && clickhouse_data_before_26_3; then
-            # The guard of the compose file keeps this ClickHouse off data
-            # that no 26.3 or newer has opened: 2.0.0's 24.8 data, after an
-            # older install.sh or a plain `docker compose up -d` recreated
-            # the container without the walk.
-            info "ClickHouse $CH_FROM has not opened the data, which no 26.3 or newer has opened either; moving it from $CH_GUARDED_FROM"
-            CH_FROM=$CH_GUARDED_FROM
+            info "ClickHouse $image_from has not opened the data, which no 26.3 or newer has opened either; moving it from $CH_FROM"
+        elif [ -n "$marked" ] && { [ -z "$CH_FROM" ] || [ "$(ch_code "$marked")" -ge "$(ch_code "$CH_FROM")" ]; }; then
+            CH_FROM=$marked
+            CH_REOPEN=1
         fi
     fi
     [ -n "$CH_FROM" ] \

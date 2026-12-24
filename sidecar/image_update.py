@@ -1057,7 +1057,9 @@ def _clickhouse_state(ctx: Ctx):
     ``current`` is the newest version that may have opened the data: the
     running server if it answers, otherwise the newer of the container's image
     and the progress record of an interrupted or failed walk (the container
-    keeps its old image while the steps run in throwaway containers).
+    keeps its old image while the steps run in throwaway containers). A 26.3
+    or newer image whose data no 26.3 has opened (the guard of the compose
+    file keeps it off) does not count: then the record, or 24.8 without one.
     """
     container = _clickhouse_container(ctx)
     if not container:
@@ -1071,14 +1073,18 @@ def _clickhouse_state(ctx: Ctx):
         image_version = clickhouse_image_version(old_image)
         known = [v for v in (image_version, marked) if v]
         current = max(known) if known else None
-        if marked is None and image_version is not None and image_version >= (26, 3) \
+        if image_version is not None and image_version >= (26, 3) \
+                and (marked is None or marked <= (26, 3)) \
                 and _clickhouse_data_before_26_3(ctx, container, old_image):
-            # A ClickHouse 26.8 container that the guard of the compose file
-            # keeps from opening 2.0.0's data: an older install.sh or a plain
-            # `docker compose up -d` recreated it without the walk.
+            # A ClickHouse 26.3 or newer container that the guard of the
+            # compose file keeps from data no 26.3 has opened: an older
+            # install.sh or a plain `docker compose up -d` recreated it
+            # without the walk, or while a walk was interrupted. The record,
+            # if any, names the newest version started on the data (the walk
+            # reopens it once); without one it is 2.0.0's 24.8.
+            current = marked if marked is not None else CLICKHOUSE_GUARDED_FROM
             ctx.log(f"ClickHouse {_fmt(image_version)} has not opened the data, which no 26.3 "
-                    f"or newer has opened either; moving it from {_fmt(CLICKHOUSE_GUARDED_FROM)}")
-            current = CLICKHOUSE_GUARDED_FROM
+                    f"or newer has opened either; moving it from {_fmt(current)}")
     return container, old_image, current, target_image, target
 
 

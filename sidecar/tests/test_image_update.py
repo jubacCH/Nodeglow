@@ -1475,13 +1475,106 @@ def test_a_stopped_26_8_on_its_own_data_is_not_walked(tmp_path):
     assert any("--entrypoint" in c for c in docker.calls)
 
 
-def test_a_recorded_walk_is_not_overridden_by_the_data_probe(tmp_path):
+def named_starts(docker):
+    return [c[-1] for c in docker.calls if c[:2] == ["docker", "run"] and "--name" in c]
+
+
+def test_guarded_26_8_after_an_interrupted_walk_resumes_from_the_record(tmp_path):
+    """A walk died at 25.8; then `docker compose up -d` recreated ClickHouse on 26.8.
+
+    The guard keeps 26.8 off the data, so nothing answers. The record must
+    not be outvoted by the container's image: the walk goes on from 25.8.
+    """
     docker, ctx = guarded_by_compose(tmp_path)
     with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
         fh.write("25.8\n")
+    assert iu._clickhouse_state(ctx)[2] == (25, 8)
+    assert iu.clickhouse_behind(ctx)
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "done", state.error
+    assert state.by_name("clickhouse").detail == "ClickHouse 25.8 → 26.3 → 26.8"
+    # 25.8 is started once more: nothing confirmed that it opened the data.
+    assert named_starts(docker) == [f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert docker.ch_running == CH_NEW and not docker.ch_guarded
+    assert not os.path.exists(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER))
+    assert not iu.clickhouse_behind(ctx)
+
+
+def test_guarded_26_8_with_a_record_is_walked_by_an_update_run(tmp_path):
+    docker, ctx = guarded_by_compose(tmp_path)
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("25.3\n")
+
+    detail = iu.step_clickhouse(ctx)
+
+    assert detail == "ClickHouse 25.3 → 25.8 → 26.3 → 26.8"
+    assert named_starts(docker) == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine",
+                                    f"{CH}:26.3-alpine"]
+    assert docker.ch_running == CH_NEW and not docker.ch_guarded
+
+
+def test_guarded_26_8_with_record_26_3_reopens_26_3(tmp_path):
+    """26.3 was recorded, but the data shows it never opened it (died at once)."""
+    docker, ctx = guarded_by_compose(tmp_path)
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("26.3\n")
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "done", state.error
+    assert named_starts(docker) == [f"{CH}:26.3-alpine"]
+    assert docker.ch_running == CH_NEW and not docker.ch_guarded
+
+
+def test_a_record_after_26_3_is_not_probed(tmp_path):
+    docker, ctx = guarded_by_compose(tmp_path)
+    docker.ch_guarded = False
+    docker.ch_stopped = True
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("26.8\n")
 
     assert iu._clickhouse_state(ctx)[2] == (26, 8)
     assert not any("--entrypoint" in c for c in docker.calls)
+
+
+def test_recreated_meanwhile_during_a_step_is_walked_on_the_next_run(tmp_path):
+    """While 25.8 runs, a parallel `docker compose up -d` recreates ClickHouse on 26.8.
+
+    The guard keeps that 26.8 off the data. The failed run leaves the target
+    in the compose file and the record at 25.8; the next catch-up must move
+    the data on instead of reporting that ClickHouse is up to date.
+    """
+    docker = Docker(ch_running=CH_OLD, ch_target=CH_NEW, ch_fail={f"{CH}:25.8-alpine"})
+    ctx = ch_ctx(tmp_path, docker)
+    plain = docker._clickhouse
+
+    def parallel_up(argv):
+        if argv[:2] == ["docker", "run"] and argv[-1] == f"{CH}:25.8-alpine" \
+                and docker.ch_id == "ch1":
+            docker.ch_id, docker.ch_running, docker.ch_stopped = "ch2", CH_NEW, False
+            docker.ch_guarded = True
+        return plain(argv)
+
+    docker._clickhouse = parallel_up
+    state = run_update(ctx, steps=steps())
+    assert state.status == "failed"
+    assert "recreated meanwhile" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert read(ctx.repo_path, iu.CLICKHOUSE_MARKER) == "25.8\n"
+    assert docker.ch_guarded
+
+    # The cause is fixed (25.8 starts now); the updater restarts.
+    docker.ch_fail = set()
+    docker.calls.clear()
+    assert iu.clickhouse_behind(ctx)
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "done", state.error
+    assert state.by_name("clickhouse").detail == "ClickHouse 25.8 → 26.3 → 26.8"
+    assert named_starts(docker) == [f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert docker.ch_running == CH_NEW and not docker.ch_guarded
 
 
 def test_an_unreadable_data_directory_refuses_instead_of_guessing(tmp_path):
