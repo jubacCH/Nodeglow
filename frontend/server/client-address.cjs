@@ -28,8 +28,11 @@ const http = require('node:http');
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- a CommonJS preload (node --require)
 const net = require('node:net');
 
+// Loopback, the private ranges and shared address space (100.64.0.0/10, used
+// by carrier-grade NAT and by Tailscale/Headscale): none is routable on the
+// internet, so a peer from one of them is a hop the operator runs or chose.
 const DEFAULT_TRUSTED_PROXIES =
-  '127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7';
+  '127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7';
 
 /**
  * Plain address: strip brackets and the IPv4-mapped IPv6 prefix. A zone ID

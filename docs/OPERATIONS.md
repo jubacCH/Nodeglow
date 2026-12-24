@@ -85,9 +85,10 @@ backend: it starts with the address that connected to it, and as long as that
 address is a trusted proxy, it takes the next address to the left in the
 `X-Forwarded-For` header that proxy sent. The trusted proxies are set with
 `TRUSTED_PROXIES` in `.env` (addresses or CIDR ranges, comma-separated). By
-default that is loopback and the private ranges (`127.0.0.0/8`, `10.0.0.0/8`,
-`172.16.0.0/12`, `192.168.0.0/16`, `::1`, `fc00::/7`), so a reverse proxy on
-the LAN or on the Docker host passes the real client on without configuration
+default that is loopback, the private ranges and the shared address space of
+carrier-grade NAT and Tailscale/Headscale (`127.0.0.0/8`, `10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `::1`, `fc00::/7`), so a
+reverse proxy on the LAN, on the Docker host or on a tailnet passes the real client on without configuration
 in Nodeglow, and an IPv4 client reaching Nodeglow from a public address cannot
 choose its address (for IPv6 clients see the list below). The proxy itself
 has to set or append `X-Forwarded-For`. Caddy, Traefik and Nginx Proxy Manager
@@ -119,8 +120,12 @@ What the default does not cover:
   would then share the gateway's address and one sign-in limit. To check your
   installation, sign in over IPv6 and look at the audit log: an address like
   `172.18.0.1` there means the connection came through the gateway.
-- A proxy with a public address that is not on the list is taken as the client
-  itself: add it to `TRUSTED_PROXIES`.
+- A proxy whose address is outside these ranges (a public address such as a
+  CDN edge, or a link-local address) is taken as the client itself: all its
+  clients then share one sign-in limit, a few wrong passwords from anyone lock
+  everybody out for a while, and the audit log shows only the proxy. Add the
+  proxy to `TRUSTED_PROXIES`. If you set `TRUSTED_PROXIES`, it replaces the
+  default list, so include every proxy in front of Nodeglow.
 
 ### Hardening checklist
 

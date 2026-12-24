@@ -390,10 +390,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - The sign-in limits and the audit log no longer believe an
   `X-Forwarded-For` header that a client sent itself: the frontend now works
   out the client address and passes only that on. It believes the header only
-  from trusted proxies, by default loopback and the private ranges, so a
-  reverse proxy on the LAN keeps working unchanged. Set `TRUSTED_PROXIES` in
+  from trusted proxies, by default loopback, the private ranges and
+  `100.64.0.0/10` (CGNAT, Tailscale/Headscale), so a reverse proxy on the LAN
+  or on a tailnet keeps working unchanged. Set `TRUSTED_PROXIES` in
   `.env` to the proxy's address to close the gap for LAN clients that connect
-  directly. A proxy with a public address (e.g. a CDN edge) must be added to
+  directly. A proxy outside these ranges (e.g. a CDN edge) must be added to
   `TRUSTED_PROXIES`, or all its clients share one sign-in throttle. With
   rootless Docker or Docker Desktop, and for IPv6 clients that Docker's
   `docker-proxy` carries into an IPv4-only network (the default), clients can

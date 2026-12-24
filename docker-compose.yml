@@ -205,7 +205,7 @@ services:
     environment:
       HOSTNAME: "0.0.0.0"
       # Reverse proxies whose X-Forwarded-For the frontend believes; empty means
-      # loopback and the private ranges (docs/OPERATIONS.md "Client addresses").
+      # loopback, private ranges and 100.64.0.0/10 (docs/OPERATIONS.md "Client addresses").
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
     depends_on:
       - nodeglow

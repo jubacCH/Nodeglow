@@ -70,6 +70,14 @@ describe('client address for the backend', () => {
     expect(clientAddress(request('192.168.1.10', '6.6.6.6, 203.0.113.50'), defaults)).toBe('203.0.113.50');
   });
 
+  it('trusts a proxy on a Tailscale or CGNAT address (100.64.0.0/10) by default', () => {
+    expect(clientAddress(request('100.101.102.103', '203.0.113.50'), defaults)).toBe('203.0.113.50');
+    expect(clientAddress(request('100.64.0.1', '203.0.113.50'), defaults)).toBe('203.0.113.50');
+    // Just outside the range: a public peer, taken as the client itself.
+    expect(clientAddress(request('100.128.0.1', '1.2.3.4'), defaults)).toBe('100.128.0.1');
+    expect(clientAddress(request('100.63.255.255', '1.2.3.4'), defaults)).toBe('100.63.255.255');
+  });
+
   it('walks a chain of trusted proxies and stops at the first untrusted address', () => {
     expect(clientAddress(request('10.0.0.2', '203.0.113.50, 10.0.0.9'), defaults)).toBe('203.0.113.50');
     // Duplicate headers arrive as an array.
@@ -94,6 +102,11 @@ describe('client address for the backend', () => {
     expect(clientAddress(request('fd00::5', '2001:db8::7'), defaults)).toBe('2001:db8::7');
     expect(clientAddress(request('2001:db8::1', '1.2.3.4'), defaults)).toBe('2001:db8::1');
     expect(clientAddress(request('::ffff:192.168.1.10', '[2001:db8::7]'), defaults)).toBe('2001:db8::7');
+    // Hex IPv4-mapped form stays as it is, but BlockList matches it against
+    // the IPv4 ranges all the same: trusted inside them, untrusted outside.
+    expect(normalize('::ffff:c0a8:10a')).toBe('::ffff:c0a8:10a');
+    expect(clientAddress(request('::ffff:c0a8:10a', '203.0.113.50'), defaults)).toBe('203.0.113.50');
+    expect(clientAddress(request('::ffff:cb00:7101', '1.2.3.4'), defaults)).toBe('::ffff:cb00:7101');
   });
 
   it('refuses IPv6 zone IDs from a hop, so the forwarded value stays short', () => {
