@@ -10,6 +10,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- A warning when notification channels are set up but **Send notifications**
+  is off, so alerts go nowhere: on the Overview under "Needs a look" (admins),
+  in the Delivery section of Settings → Notifications, and in the result of
+  **Send test**, which ignores the switch. The switch keeps its default (#146).
 - Metric rollups. Ping, agent and bandwidth metrics are kept at 5-minute
   (90 days), hourly (400 days) and daily (5 years) resolution in nine new
   ClickHouse tables, filled by materialized views and a one-time backfill of
