@@ -834,11 +834,13 @@ look (`null` on an instance that is not the scheduler leader).
 
 ### Host down, and when you hear about it
 
-> **Not in 2.0.0.** 2.0.0 opens no incident for a single host that is down;
-> it sends a "Host offline: …" notification and the incident list stays
-> empty. It opens incidents only for an offline host with syslog errors,
-> for hosts behind a failed parent (`upstream_failure`) and for several hosts
-> down in one subnet (`multi_host_down`).
+> **Not in 2.0.0.** 2.0.0 opens no `host_down` incident for a plain single
+> host that is down; it sends a "Host offline: …" notification. Incidents
+> open only when the offline host also has syslog errors
+> (`host_down_syslog`) or a failing integration on it (`integration_host`),
+> for hosts behind a failed parent (`upstream_failure`), and for three or
+> more hosts down at once, in one subnet or across subnets
+> (`multi_host_down`).
 
 A host that fails its checks opens a `host_down` incident, whether the core,
 a probe or an agent watches it. It opens after the offline grace period
