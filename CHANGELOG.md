@@ -382,6 +382,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Technitium DNS: a wrong or expired API token and a token whose user lacks a
+  permission showed only the raw API answer of whichever call failed first.
+  They now say what is wrong and where to fix it (create a new token, or the
+  Technitium permission sections the user may not view). "Domains on list"
+  now also counts the zones blocked by hand, not only those from block lists.
+  Tested against Technitium DNS Server 15.6.2, standalone and as a two-node
+  cluster.
 - Pi-hole: a Pi-hole 6 without a password could not
   be collected at all, the "Blocking disabled" incident never opened (the
   blocking state was not read), and clients and the last gravity update were
