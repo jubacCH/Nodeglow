@@ -1,4 +1,4 @@
-"""Tests for the enterprise scheduler leader lock (in-memory backend, fake clock)."""
+"""Tests for the HA scheduler leader lock (in-memory backend, fake clock)."""
 import pytest
 
 from features.ha import leader_lock

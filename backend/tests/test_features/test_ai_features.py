@@ -1,4 +1,4 @@
-"""Enterprise AI features: Glow, postmortems, daily summary — opt-in and wiring."""
+"""AI features: Glow, postmortems, daily summary — opt-in and wiring."""
 from contextlib import asynccontextmanager
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
@@ -27,10 +27,10 @@ def _factory(db):
 # ── Registration ──────────────────────────────────────────────────────────────
 
 
-async def test_features_endpoint_reports_enterprise():
+async def test_features_endpoint_reports_every_feature():
     async with make_client() as (client, _sf):
         data = (await client.get("/api/v2/features")).json()
-    assert data["edition"] == "enterprise"
+    assert data["edition"] == "enterprise"  # unchanged for clients of 2.0
     for flag in ("ha_scheduler", "ai_assistant", "ai_postmortem", "ai_daily_summary"):
         assert data["features"][flag] is True, flag
 

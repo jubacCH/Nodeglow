@@ -28,7 +28,7 @@ _FORM_RETENTION_KEYS = ("ping_retention_days", "proxmox_retention_days",
 
 async def _retention_caps(db: AsyncSession) -> dict[str, int | None]:
     """The cap of every retention key the form writes: the installation's
-    (``<key>_max``) and the tenant's plan (ee), whichever is lower. Raises
+    (``<key>_max``) and the tenant's plan, whichever is lower. Raises
     ``tenant_jobs.RetentionPolicyError`` when the plan cannot be read —
     the form then saves nothing rather than a value above the plan."""
     from services import tenant_jobs
@@ -132,7 +132,7 @@ async def settings_json(request: Request, db: AsyncSession = Depends(get_db)):
         result[key] = await get_setting(db, key, ldap_defaults.get(key, ""))
     result["ldap_has_bind_pw"] = bool(await get_setting(db, "ldap_bind_password", ""))
     # The highest value the form may offer per retention key (installation
-    # cap and, ee, the tenant's plan tier); absent = no cap.
+    # cap and the tenant's plan tier); absent = no cap.
     from services import tenant_jobs
     from services.settings_registry import RETENTION_KEYS
     caps = {}

@@ -267,6 +267,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   warning. Installations that pull from their own mirror and ran the
   community image need both names in the mirror until they are switched. See
   [docs/INSTALL.md](docs/INSTALL.md#backend-image).
+- No more edition wording. The About panel shows the license (AGPL-3.0-only)
+  instead of "Edition: Enterprise/Community", and the notes for a feature the
+  backend does not report no longer mention Nodeglow Enterprise. The
+  `edition` field of `GET /api/v2/features` is deprecated: it stays
+  `"enterprise"` for clients of 2.0 (#162).
 - No license keys any more. HA scheduler leader election, Glow, AI
   postmortems, the AI daily summary, multi-tenancy and single sign-on work
   without a key and stay off until they are configured (AI: opt-in and a

@@ -1,8 +1,8 @@
 """AI settings — opt-in, provider, redaction, test connection, daily summary, usage.
 
-These are the core AI building blocks every edition has. The features built on
-them (Glow chat, postmortems, the daily summary job and its test send) live in
-the enterprise package; the daily-summary *settings* are stored here so the
+These are the AI building blocks of the core. The features built on them
+(Glow chat, postmortems, the daily summary job and its test send) live in
+``features/ai``; the daily-summary *settings* are stored here so the
 settings tab keeps one save path.
 """
 from dataclasses import replace

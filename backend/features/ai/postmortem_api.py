@@ -1,4 +1,4 @@
-"""POST /api/v1/incidents/{id}/postmortem — (re)generate an AI postmortem (enterprise)."""
+"""POST /api/v1/incidents/{id}/postmortem — (re)generate an AI postmortem."""
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException

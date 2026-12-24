@@ -1,4 +1,4 @@
-"""Single sign-on (ee), the test sign-in: three columns on ``sso_flows``.
+"""Single sign-on, the test sign-in: three columns on ``sso_flows``.
 
 * ``redirect_uri`` — sent with the authorization request; the token
   request must repeat it exactly.

@@ -277,7 +277,7 @@ hash and then requires a signature according to its **trust mode**:
 - The mode is latched in `update-trust.json` next to `config.json`: a server
   that once said "multi-tenant" or "probe" cannot relax it later. Deleting the
   file (as root on the agent host) resets it.
-- Multi-tenant mode means: the enterprise tenancy plugin is installed (feature
+- Multi-tenant mode means: the tenancy package is registered (feature
   `multi_tenancy`). Its installers no longer hand out the server-held key, and
   `GET /api/agent/update-public-key` answers 404.
 - **Transition.** Agents from before release signing (no release key compiled
@@ -547,7 +547,7 @@ and a `pg_dump` contains the wrapped keys.
   `upgrade` moves remaining old-format values, `rotate --tenant N` gives a
   tenant a new data key and re-encrypts its secrets (the old key stays
   readable as "retired").
-- Purging a deleted tenant (ee, after its 30 days) destroys its data keys
+- Purging a deleted tenant (after its 30 days) destroys its data keys
   first, before any row is deleted: its credentials are then unreadable in the database, replicas and every dump or export taken
   afterwards, even with `SECRET_KEY` (crypto-shred). A dump or JSON export
   taken **before** the deletion contains the wrapped keys along with the
@@ -1007,7 +1007,7 @@ request, so an error a user reports can be found with
 
 ## Former license keys
 
-Up to 2.0 the enterprise features (HA scheduler, Glow, AI postmortems, the AI
+Up to 2.0 these features (HA scheduler, Glow, AI postmortems, the AI
 daily summary, multi-tenancy, single sign-on) needed a license key. Since 2.1
 no key is needed and there is no license check: each feature is usable by
 everybody and stays off until it is configured (AI: the opt-in and a

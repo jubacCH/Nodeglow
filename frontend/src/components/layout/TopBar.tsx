@@ -107,7 +107,7 @@ function GlowToggle() {
   const { data: ai } = useAiStatus(!!user && installed);
   const isOpen = useGlowStore((s) => s.isOpen);
   const toggle = useGlowStore((s) => s.toggle);
-  // Glow is an enterprise feature: no button at all where it is not installed.
+  // No Glow button at all where the server does not offer it.
   if (!installed || !ai?.available) return null;
   return (
     <Tooltip content="Glow assistant" side="bottom">

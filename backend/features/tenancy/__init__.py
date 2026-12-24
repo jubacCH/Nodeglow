@@ -1,4 +1,4 @@
-"""Multi-tenancy (enterprise, phase 9): more than one tenant on one installation.
+"""Multi-tenancy (phase 9): more than one tenant on one installation.
 
 The isolation itself — tenant context, session filter, RLS, ClickHouse
 predicates — is core (AGPL). This package adds what is only valuable once

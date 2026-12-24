@@ -1,4 +1,4 @@
-"""Core rules for single sign-on users (schema 052; the sign-in itself is ee).
+"""Core rules for single sign-on users (schema 052; the sign-in itself is in features/sso).
 
 * Usernames ending in "#<digits>" are reserved for single sign-on users
   ("jdoe@acme.ch#7"): local accounts and directory logins of that shape are

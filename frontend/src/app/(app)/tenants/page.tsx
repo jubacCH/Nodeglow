@@ -32,7 +32,7 @@ function ErrorNote({ children }: { children: string }) {
 }
 
 /**
- * Tenants (installation operators, ee multi-tenancy). Lists every tenant with
+ * Tenants (installation operators, multi-tenancy). Lists every tenant with
  * its status, plan and member count; creates, suspends, resumes and
  * schedules the deletion of tenants (30 days suspended, then purged), and
  * assigns retention plans. Operators see no tenant data here — that needs

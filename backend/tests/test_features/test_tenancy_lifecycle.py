@@ -1,6 +1,6 @@
-"""Tenant lifecycle (multi-tenancy phase 9, ee): create, suspend, resume,
+"""Tenant lifecycle (multi-tenancy phase 9): create, suspend, resume,
 schedule deletion, plans — through the HTTP API with real
-auth and the ee tenancy backend.
+auth and the tenancy backend.
 
 Runs on SQLite here and, in the PostgreSQL router mode
 (``ROUTER_TESTS_ON_PG``), as ``nodeglow_app`` with RLS on.
@@ -65,7 +65,7 @@ async def test_operator_lists_tenants_with_their_count(env):
 async def test_tenant_admin_who_is_no_operator_is_refused(env):
     uid = await env.user("admin-only", {1: "admin"}, is_operator=False)
     env.login_as(await env.session(uid, 1))
-    # In the core rule the admin of tenant 1 is the operator; ee keeps that
+    # In the core rule the admin of tenant 1 is the operator; multi-tenancy keeps that
     # (the flag mirrors it), so take a tenant-2 admin instead.
     await env.tenant(2, "Beta")
     uid = await env.user("beta-admin", {2: "admin"})

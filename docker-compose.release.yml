@@ -118,7 +118,7 @@ services:
       # separately — no database dump contains it (docs/INSTALL.md).
       SECRET_KEY: ${SECRET_KEY:-}
       NODEGLOW_ALLOW_SHARED_ENROLLMENT: ${NODEGLOW_ALLOW_SHARED_ENROLLMENT:-}
-      # "1" allows a second tenant without row-level security (ee); see
+      # "1" allows a second tenant without row-level security; see
       # docs/OPERATIONS.md, "Tenants".
       NODEGLOW_TENANTS_WITHOUT_RLS: ${NODEGLOW_TENANTS_WITHOUT_RLS:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}

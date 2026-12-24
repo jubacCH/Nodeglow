@@ -1,4 +1,4 @@
-"""High availability: scheduler leader election (enterprise)."""
+"""High availability: scheduler leader election."""
 from extensions import Registry
 
 

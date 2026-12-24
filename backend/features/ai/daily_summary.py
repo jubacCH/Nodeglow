@@ -1,4 +1,4 @@
-"""AI daily summary (enterprise).
+"""AI daily summary.
 
 Collects the last 24 hours, asks the configured AI provider for a short
 briefing and sends it to the selected notification channels. Scheduled daily

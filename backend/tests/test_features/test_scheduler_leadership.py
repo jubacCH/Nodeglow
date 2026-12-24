@@ -1,4 +1,4 @@
-"""Tests for the enterprise scheduler coordinator (leader election)."""
+"""Tests for the HA scheduler coordinator (leader election)."""
 import asyncio
 
 import pytest

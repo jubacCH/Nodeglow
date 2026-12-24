@@ -1,7 +1,8 @@
-"""Single sign-on per tenant (ee): identity providers, identities, flows.
+"""Single sign-on per tenant: identity providers, identities, flows.
 
 See ``docs/specs/2026-11-14-sso-per-tenant-design.md``. Schema only; the
-enterprise package reads and writes it, and nothing signs anybody in yet.
+SSO package (then in ``ee/``, now ``features/sso``) reads and writes it, and
+nothing signs anybody in yet.
 
 * ``identity_providers``, ``user_identities``, ``sso_flows`` (tenant-owned):
   the ``tenant_isolation`` policy and RLS like every tenant table.

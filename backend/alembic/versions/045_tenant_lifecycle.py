@@ -1,4 +1,4 @@
-"""Multi-tenancy, phase 9 (ee): tenant lifecycle and support access.
+"""Multi-tenancy, phase 9: tenant lifecycle and support access.
 
 * ``tenants`` gains the lifecycle columns: ``suspended_at``,
   ``delete_after`` (a scheduled deletion is purged after it, owner decision
@@ -11,7 +11,7 @@
   ``NODEGLOW_RLS=on``); ``migrate.py`` re-applies the whole setup from the
   live classification on every start anyway.
 
-The core only stores these; the ee package reads and writes them. Nothing
+The core only stores these; the feature package reads and writes them. Nothing
 changes for an existing install.
 
 Revision ID: 045

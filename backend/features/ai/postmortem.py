@@ -1,4 +1,4 @@
-"""AI postmortem drafts for resolved incidents (enterprise).
+"""AI postmortem drafts for resolved incidents.
 
 Runs from the core's incident-resolved hook (manual resolve and correlation
 auto-resolve) and from POST /api/v1/incidents/{id}/postmortem.

@@ -20,7 +20,7 @@ export function useNavBadges(): Record<NavBadge, number | null> {
   };
 }
 
-/** Who is looking: operator flag and installed features (operator-only, ee items). */
+/** Who is looking: operator flag and installed features (operator-only items). */
 export function useNavAudience(): NavAudience {
   const isOperator = useIsOperator();
   const { data: features } = useFeatures(isOperator);
