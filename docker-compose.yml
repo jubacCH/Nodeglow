@@ -66,7 +66,7 @@ services:
         v=$$(clickhouse-server --version 2>/dev/null | sed -n 's/.* version \([0-9][0-9]*\)\.\([0-9][0-9]*\)\..*/\1 \2/p')
         set -- $$v
         if [ -d "$$d/metadata" ] && [ ! -e "$$d/access/masking_policies.list" ] && [ "$$(( $${1:-0} * 100 + $${2:-0} ))" -ge 2608 ]; then
-          echo "nodeglow: not starting. ClickHouse $$1.$$2 cannot open this data directly: it was last opened by a version older than 26.3. Run the current install.sh (docs/INSTALL.md, Upgrading) or restart the updater (docker compose up -d --no-deps --force-recreate updater); both move the data one LTS release at a time." >&2
+          echo "nodeglow: not starting. ClickHouse $$1.$$2 cannot open this data directly: it was last opened by a version older than 26.3. Release installation: run the current install.sh (docs/INSTALL.md, Upgrading) or restart the updater (docker compose up -d --no-deps --force-recreate updater); both move the data one LTS release at a time. Git checkout: set the clickhouse image to 25.3, 25.8 and 26.3 in turn, with one docker compose up -d --no-deps clickhouse each, then back to 26.8 (docs/OPERATIONS.md, Updating)." >&2
           trap 'exit 1' TERM INT
           sleep 60 & wait
           exit 1

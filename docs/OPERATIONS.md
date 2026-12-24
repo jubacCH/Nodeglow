@@ -154,6 +154,29 @@ previous version does not come up either, the message says so, and the
 pre-update dump from the `backup` step is the recovery path
 ([Restoring](#restoring)).
 
+### ClickHouse 26.8 on a git checkout
+
+`docker-compose.yml` names ClickHouse 26.8, which cannot open data that only
+24.8 to 25.8 have opened. The compose file refuses that start, the stack stays
+down, and `docker compose logs clickhouse` shows `nodeglow: not starting.
+ClickHouse 26.8 cannot open this data directly` once a minute. Nothing is
+lost. In git mode neither `install.sh` nor the updater moves the data, so do it
+by hand in the checkout:
+
+1. Set the `image:` of the `clickhouse` service in `docker-compose.yml` to
+   `clickhouse/clickhouse-server:25.3-alpine` and run
+   `docker compose up -d --no-deps clickhouse`. Wait until
+   `docker compose exec clickhouse clickhouse-client -q 'SELECT version()'`
+   answers.
+2. Do the same with `25.8-alpine`, then with `26.3-alpine`.
+3. Put the file back (`git checkout -- docker-compose.yml`, so the updater's
+   clean-tree preflight passes) and run `docker compose up -d`.
+
+Start with the version after the one the checkout ran before: a checkout that
+never changed the image is on 24.8 and starts with 25.3. Never start a version
+older than one the data has seen. Syslog messages arriving during these
+restarts are lost.
+
 ### Common preflight failures
 
 **`Working tree is dirty: ...`** — a file was changed or added inside the

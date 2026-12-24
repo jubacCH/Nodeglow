@@ -75,6 +75,10 @@ def test_26_8_refuses_data_that_no_26_3_has_opened(tmp_path):
     assert "STARTED" not in r.stdout
     assert "nodeglow: not starting. ClickHouse 26.8 cannot open this data directly" in r.stderr
     assert "install.sh" in r.stderr and "--force-recreate updater" in r.stderr
+    # A git checkout has neither install.sh nor an image-mode updater.
+    assert "Git checkout: set the clickhouse image to 25.3, 25.8 and 26.3 in turn" in r.stderr
+    assert "docker compose up -d --no-deps clickhouse" in r.stderr
+    assert "docs/OPERATIONS.md, Updating" in r.stderr
 
 
 @pytest.mark.parametrize("server,data", [
