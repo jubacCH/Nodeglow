@@ -3,7 +3,7 @@
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs';
@@ -18,7 +18,12 @@ import { Checkbox, Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { EmptyState } from '@/components/ui/EmptyState';
 import { QueryState, formatAsOf } from '@/components/ui/QueryState';
 import { TableContainer, Table, THead, TBody, Tr, Th, Td } from '@/components/ui/Table';
-import { useIntegrations } from '@/hooks/queries/useIntegrations';
+import {
+  integrationDisplayName,
+  useIntegrationFields,
+  useIntegrations,
+  type ConfigField,
+} from '@/hooks/queries/useIntegrations';
 import { get, post, del, api, apiErrorBody, apiErrorMessage } from '@/lib/api';
 import { timeAgo } from '@/lib/utils';
 import { useToastStore } from '@/stores/toast';
@@ -26,16 +31,6 @@ import { useConfirm } from '@/hooks/useConfirm';
 import { useIsAdmin } from '@/stores/auth';
 import { integrationHealth } from '../_components/health';
 import { editChanges, endpointChanged as endpointsDiffer, type FormValues } from '@/lib/integrationEdit';
-
-interface ConfigField {
-  key: string;
-  label: string;
-  field_type: string;
-  placeholder: string;
-  required: boolean;
-  default: string | number | boolean;
-  options: { value: string; label: string }[] | null;
-}
 
 /** Stored settings of one instance, without secrets (admin only). */
 interface InstanceConfigResponse {
@@ -46,13 +41,6 @@ interface InstanceConfigResponse {
   secrets_set: string[];
 }
 
-interface FieldsResponse {
-  type: string;
-  display_name: string;
-  description: string;
-  fields: ConfigField[];
-}
-
 /** Fields that point the integration at a server. */
 function isEndpointField(f: ConfigField): boolean {
   return f.field_type === 'url' || /^(host|hostname|url|base_url|api_url|endpoint|server|address)$/.test(f.key);
@@ -60,10 +48,6 @@ function isEndpointField(f: ConfigField): boolean {
 
 function isSecretField(f: ConfigField): boolean {
   return f.field_type === 'password';
-}
-
-function titleCase(s: string) {
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 export default function IntegrationListPage() {
@@ -89,13 +73,10 @@ export default function IntegrationListPage() {
   const [formError, setFormError] = useState('');
   const [missingFields, setMissingFields] = useState<string[]>([]);
 
-  const { data: fieldsData, isLoading: fieldsLoading } = useQuery({
-    queryKey: ['integration-fields', type],
-    queryFn: () => get<FieldsResponse>(`/api/integration/${type}/fields`),
-    enabled: showAdd || editId !== null,
-  });
-
-  const displayName = fieldsData?.display_name ?? titleCase(type);
+  // Loaded with the page, not only for the dialog: the heading needs the
+  // display name ("NetBox"), which the slug ("netbox") cannot give.
+  const { data: fieldsData, isLoading: fieldsLoading } = useIntegrationFields(type);
+  const displayName = integrationDisplayName(type, fieldsData);
   useEffect(() => { document.title = `${displayName} | Nodeglow`; }, [displayName]);
 
   function clearFormErrors() {
