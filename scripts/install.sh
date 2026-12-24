@@ -73,6 +73,7 @@ EOF
 have() { command -v "$1" >/dev/null 2>&1; }
 
 cleanup() {
+    clickhouse_keep_running
     if [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ]; then
         rm -rf "$WORK_DIR"
     fi
@@ -214,6 +215,7 @@ CH_STEPS=""           # images to start once in between, oldest first
 CH_FROM_GOOD=""       # image of CH_FROM: where ClickHouse stays if nothing was started
 CH_REOPEN=0           # 1: CH_FROM comes from the record and is started once more
 CH_MOVE=0             # 1: ClickHouse must be moved (data or stopped container behind)
+CH_UNSTARTED=0        # 1: the new compose file is in place, but no version was started yet
 # Progress of a walk, next to the compose file (the updater uses the same
 # file): the newest version started on the data, written before each start.
 # Removed when ClickHouse answers on the new version.
@@ -340,6 +342,12 @@ clickhouse_pull() {
     done
 }
 
+clickhouse_arm() {
+    # Before the new compose file lands: until the walk starts a version on
+    # the data, any exit pins the compose file back (clickhouse_keep_running).
+    if [ "$CH_MOVE" = 1 ]; then CH_UNSTARTED=1; fi
+}
+
 clickhouse_start_once() {
     # clickhouse_start_once IMAGE VERSION: start IMAGE on the data of the
     # (stopped) ClickHouse container until it answers, then stop it again.
@@ -354,7 +362,12 @@ clickhouse_start_once() {
     while [ $i -lt "$CH_WAIT_TRIES" ]; do
         got=$(docker exec "$name" clickhouse-client --query 'SELECT version()' 2>/dev/null || true)
         case "$got" in
-            "$2".*) docker stop -t 120 "$name" >/dev/null && docker rm -f "$name" >/dev/null; return $? ;;
+            "$2".*)
+                # Remove it even if the stop fails: it must not keep the data open.
+                stopped=0
+                docker stop -t 120 "$name" >/dev/null || stopped=1
+                docker rm -f "$name" >/dev/null || return 1
+                return $stopped ;;
         esac
         case "$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null)" in
             exited|dead) break ;;
@@ -416,12 +429,34 @@ clickhouse_hold() {
     die "$2. ClickHouse is starting on $1, the newest version started on the data, and docker-compose.yml pins it. Check docker compose logs clickhouse, fix the cause, then run install.sh again: it continues from $v and never starts an older version"
 }
 
+clickhouse_keep_running() {
+    # On exit: if the new compose file is in place but no version was started
+    # on the data yet (a failed pull, stop or step clean-up), the compose file
+    # must not name CH_TO: the next `docker compose up -d` would start it on
+    # data the LTS releases in between have not opened. Pin it to the version
+    # the data is on; running install.sh again continues the move.
+    [ "$CH_UNSTARTED" = 1 ] || return 0
+    CH_UNSTARTED=0
+    [ "$CH_FROM_GOOD" != "$CH_TO_IMAGE" ] || return 0
+    # Stopped before the new compose file landed: nothing to undo.
+    grep -q "^[[:space:]]*image:[[:space:]]*[\"']\{0,1\}$CH_TO_IMAGE" "$INSTALL_DIR/docker-compose.yml" 2>/dev/null \
+        || return 0
+    if pin_clickhouse "$CH_FROM_GOOD"; then
+        printf '%s\n' "ClickHouse stays on $CH_FROM_GOOD, the version the data is on: docker-compose.yml pins it. Fix the cause above, then run install.sh again to continue the move to $CH_TO." >&2
+    else
+        printf '%s\n' "warning: docker-compose.yml names ClickHouse $CH_TO_IMAGE, but the data is still on $CH_FROM. Set its clickhouse image to $CH_FROM_GOOD by hand before any docker compose up, then run install.sh again." >&2
+    fi
+}
+
 clickhouse_walk() {
     # Move the data through every LTS release between CH_FROM and CH_TO.
     # start_or_prepare then recreates ClickHouse on CH_TO.
     [ "$CH_MOVE" = 1 ] || return 0
     clickhouse_remove_steps
     docker stop -t 120 "$CH_CONTAINER" >/dev/null || die "could not stop ClickHouse"
+    # From here on a version gets started on the data: clickhouse_hold
+    # decides where ClickHouse stays after a failure.
+    CH_UNSTARTED=0
     held=$CH_FROM_GOOD
     for image in $CH_STEPS; do
         v=$(ch_version "$image")
@@ -881,6 +916,7 @@ main() {
     if [ "$UPGRADE" = 1 ]; then
         clickhouse_pull
         backup_before_upgrade
+        clickhouse_arm
     fi
     install_files
     write_env

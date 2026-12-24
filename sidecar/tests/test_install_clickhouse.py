@@ -73,13 +73,17 @@ elif argv[0] == "pull":
 elif argv[0] == "image" and argv[1] == "inspect":
     rc = 0 if argv[-1] in st["loaded"] else 1
 elif argv[0] == "stop":
-    if argv[-1] == "ch1":
+    if argv[-1] in st["stop_fail"]:
+        rc, err = 1, "Error response from daemon: cannot stop container"
+    elif argv[-1] == "ch1":
         st["stopped"] = True
 elif argv[0] == "start":
     st["stopped"] = False
 elif argv[0] == "ps" and "--filter" in argv:
     label = argv[argv.index("--filter") + 1].removeprefix("label=")
     out = "".join(f"{n}\n" for n, lab in sorted(st["left"].items()) if lab == label)
+elif argv[0] == "rm" and argv[-1] in st["rm_fail"]:
+    rc, err = 1, "Error response from daemon: cannot remove container"
 elif argv[0] == "rm" and argv[-1] in st["left"]:
     del st["left"][argv[-1]]
 elif argv[0] == "run":
@@ -116,7 +120,8 @@ def compose(image):
 
 class Host:
     def __init__(self, tmp_path, running=CH_OLD, release=CH_NEW, fail=(), pull_fail=(),
-                 loaded=(), bundle_images=None, kill_at=None, slow_start=0, recreate_at=None):
+                 loaded=(), bundle_images=None, kill_at=None, slow_start=0, recreate_at=None,
+                 stop_fail=(), rm_fail=()):
         self.tmp = tmp_path
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
@@ -129,7 +134,8 @@ class Host:
             "pull_fail": list(pull_fail), "loaded": list(loaded),
             "steps": {}, "left": {}, "started": [], "calls": [], "kill_at": kill_at,
             "id": "ch1", "slow_start": slow_start, "silent": 0, "recreate_at": recreate_at,
-            "install": str(tmp_path / "install")}))
+            "install": str(tmp_path / "install"),
+            "stop_fail": list(stop_fail), "rm_fail": list(rm_fail)}))
         self.src = tmp_path / "src"
         self.src.mkdir()
         (self.src / "docker-compose.yml").write_text(compose(release))
@@ -148,6 +154,7 @@ class Host:
         prelude = textwrap.dedent(f"""\
             . "{INSTALL_SH}"
             SRC_DIR="{self.src}"; INSTALL_DIR="{self.install}"; WORK_DIR="{self.work}"
+            mkdir -p "$WORK_DIR"  # cleanup removes it on exit, as in the real run
             OFFLINE_BUNDLE="{'bundle.tar.gz' if offline else ''}"; UPGRADE=1; NO_START={no_start}
             sleep() {{ :; }}
             """)
@@ -156,7 +163,8 @@ class Host:
 
     def upgrade(self, **kw):
         """What main() does for an upgrade around the ClickHouse functions."""
-        return self.run('clickhouse_plan\nclickhouse_pull\n'
+        return self.run('trap cleanup EXIT\n'
+                        'clickhouse_plan\nclickhouse_pull\nclickhouse_arm\n'
                         'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
                         # like the real one, `docker compose up -d` starts ClickHouse
                         'start_stack() { echo STACK_STARTED; dc up -d --no-deps clickhouse; }\n'
@@ -456,3 +464,76 @@ def test_moving_upgrade_does_not_start_the_stack_when_clickhouse_never_answers(t
     assert "does not answer" in r.stderr
     assert "STACK_STARTED" not in r.stdout
     assert (host.install / ".clickhouse-data-version").read_text() == "26.8\n"
+
+
+def test_stop_failure_pins_the_running_version(tmp_path):
+    """Nothing was started yet: the compose file goes back to the version that runs,
+    so the next `docker compose up -d` does not jump straight to 26.8."""
+    host = Host(tmp_path, stop_fail={"ch1"})
+    r = host.upgrade()
+    assert r.returncode != 0
+    assert "could not stop ClickHouse" in r.stderr
+    assert f"ClickHouse stays on {CH_OLD}" in r.stderr
+    assert "run install.sh again" in r.stderr
+    assert host.compose_file() == compose(CH_OLD)
+    d = host.docker
+    assert d["started"] == [] and d["running"] == CH_OLD and not d["stopped"]
+    assert not (host.install / ".clickhouse-data-version").exists()
+    assert "STACK_STARTED" not in r.stdout
+
+
+def test_rerun_after_a_stop_failure_continues_the_move(tmp_path):
+    host = Host(tmp_path, stop_fail={"ch1"})
+    host.upgrade()
+    st = host.docker
+    st["stop_fail"] = []
+    host.state.write_text(json.dumps(st))
+
+    r = host.upgrade()
+
+    assert r.returncode == 0, r.stderr
+    assert host.docker["started"] == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert host.docker["running"] == CH_NEW
+    assert host.compose_file() == compose(CH_NEW)
+
+
+def test_step_cleanup_failure_pins_the_running_version(tmp_path):
+    host = Host(tmp_path, rm_fail={"old-step"})
+    st = host.docker
+    st["left"] = {"old-step": "org.nodeglow.clickhouse-step-of=ch1"}
+    host.state.write_text(json.dumps(st))
+    r = host.upgrade()
+    assert r.returncode != 0
+    assert "could not remove ClickHouse step container old-step" in r.stderr
+    assert host.compose_file() == compose(CH_OLD)
+    assert host.docker["started"] == [] and host.docker["running"] == CH_OLD
+
+
+def test_failure_before_the_walk_pins_the_running_version(tmp_path):
+    """E.g. `docker compose pull` fails after the new files are in place."""
+    host = Host(tmp_path)
+    r = host.run('trap cleanup EXIT\nclickhouse_plan\nclickhouse_pull\nclickhouse_arm\n'
+                 'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
+                 'die "pulling images failed"\n')
+    assert r.returncode != 0
+    assert host.compose_file() == compose(CH_OLD)
+    assert f"ClickHouse stays on {CH_OLD}" in r.stderr
+
+
+def test_interrupt_before_the_new_compose_file_leaves_the_old_one(tmp_path):
+    host = Host(tmp_path)
+    r = host.run('trap cleanup EXIT\nclickhouse_plan\nclickhouse_pull\nclickhouse_arm\n'
+                 'die "backup failed"\n')
+    assert r.returncode != 0
+    assert host.compose_file() == compose(CH_OLD)
+    assert "ClickHouse stays on" not in r.stderr
+
+
+def test_step_whose_stop_fails_is_still_removed(tmp_path):
+    host = Host(tmp_path, stop_fail={"nodeglow-clickhouse-step-25.3"})
+    r = host.upgrade(no_start=1)
+    assert r.returncode != 0
+    assert ["rm", "-f", "nodeglow-clickhouse-step-25.3"] in host.docker["calls"]
+    assert "nodeglow-clickhouse-step-25.3" not in host.docker["left"]
+    # 25.3 was started: ClickHouse is held there, never back on 24.8.
+    assert host.compose_file() == compose(f"{CH}:25.3-alpine")
