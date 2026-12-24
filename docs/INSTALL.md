@@ -321,7 +321,9 @@ An updater older than the `clickhouse` step (2.0.0) installs a compose file
 with a newer ClickHouse but leaves the running one alone. The new updater
 checks this once when it starts and, if ClickHouse runs an older version than
 the compose file names, runs the `clickhouse` step as an update run of its own
-(shown on the update page). If it cannot finish, the compose file is pinned to
+(shown on the update page). If a scheduled backup or another run holds the
+stack at that moment, it checks again every minute, for up to six hours. If it
+cannot finish, the compose file is pinned to
 the version the data is on, so `docker compose up -d` cannot start the new
 version on it; the error says how to retry.
 
@@ -384,6 +386,14 @@ and the updater refuse before anything changes and ask you to start
 ClickHouse on the old version first:
 `docker compose up -d --no-deps clickhouse`, then run the upgrade again. A
 fresh, empty volume starts on the new version directly.
+
+**There is no way back to an older ClickHouse.** After an upgrade that moved
+ClickHouse (for example from 2.0.0's 24.8 to 26.8), the older version cannot
+open the data any more: it exits on start and the stack stays down. Do not
+restore an old `docker-compose.yml.bak-<time>` as it is, and do not run an
+older `install.sh` (for example 2.0.0's) on the installation. To go back to
+an older Nodeglow, keep the ClickHouse image the data is on, see
+[Upgrade policy](OPERATIONS.md#upgrade-policy).
 
 **If `install.sh` in the installation directory is still the one from
 2.0.0:** that copy overwrites itself while it runs. Updates through the UI do

@@ -371,6 +371,15 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   `docker compose down`), `install.sh` and the updater no longer start the
   new version on it: if the version would change, they refuse before
   anything changes and say to start ClickHouse on the old version first.
+  **There is no way back to 2.0.0's ClickHouse 24.8** once 26.8 has run on
+  the data: 24.8 exits on start and the stack stays down. That includes
+  restoring the `*.bak-<run>` compose file the updater keeps without changing
+  its ClickHouse image, and running 2.0.0's `install.sh` again. To go back to an older Nodeglow, keep the
+  ClickHouse image the data is on, see
+  [Upgrade policy](docs/OPERATIONS.md#upgrade-policy).
+  The catch-up at updater start no longer gives up when a scheduled backup
+  is running at that moment: it checks again every minute, for up to six
+  hours, until it can start or an update run has moved ClickHouse itself.
 - Updates wait until the new version runs and reports healthy (new step
   `health`). A release that does not come up is rolled back: the updater
   restores the previous compose file and `.env` and starts the previous

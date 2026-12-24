@@ -250,6 +250,20 @@ running new code against an old schema is what it exists to prevent.
   the previous commit (`git checkout <old sha>` + rebuild) — or, for a release
   install, the previous `NODEGLOW_VERSION` (the updater keeps the old `.env`
   and compose file as `*.bak-<run>`) — not a downgrade migration.
+- **ClickHouse never goes back.** ClickHouse cannot open data that a newer
+  version has written: an older server exits during start-up and restarts in
+  a loop, and `nodeglow` waits for it, so the whole stack stays down. The
+  `pre-update-*` dump covers PostgreSQL only and does not help. When you go
+  back, keep the ClickHouse image the data is on. For a release install,
+  restore the `*.bak-<run>` `.env` and compose file, then set the `image:` of
+  the `clickhouse` service in the restored compose file to the one
+  `docker compose ps clickhouse` shows before you start it. For a git
+  install, do the same in `docker-compose.yml` after `git checkout <old sha>`.
+  This applies in particular to going back to 2.0.0 (ClickHouse 24.8) after
+  an update to a release with ClickHouse 26.8; 2.0.0 runs on 26.8. Do not run
+  2.0.0's `install.sh` again for that: it puts the 24.8 compose file in place
+  and starts it. Never remove the ClickHouse volume to get it running: that
+  loses all of its data.
 - **Update regularly rather than in big jumps.** Every migration runs on every
   deploy path, so skipping releases works, but a small step is easier to
   diagnose if something fails.
