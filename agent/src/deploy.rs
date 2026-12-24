@@ -356,9 +356,32 @@ pub fn fingerprint(key: &PublicKey) -> String {
     key.fingerprint(HashAlg::Sha256).to_string()
 }
 
+/// russh's default key exchanges plus the NIST curves, which OpenSSH also
+/// offers and which FIPS-style sshd configs and appliances may require.
+const KEX_ORDER: &[russh::kex::Name] = &[
+    russh::kex::MLKEM768X25519_SHA256,
+    russh::kex::CURVE25519,
+    russh::kex::CURVE25519_PRE_RFC_8731,
+    russh::kex::ECDH_SHA2_NISTP256,
+    russh::kex::ECDH_SHA2_NISTP384,
+    russh::kex::ECDH_SHA2_NISTP521,
+    russh::kex::DH_GEX_SHA256,
+    russh::kex::DH_G18_SHA512,
+    russh::kex::DH_G17_SHA512,
+    russh::kex::DH_G16_SHA512,
+    russh::kex::DH_G15_SHA512,
+    russh::kex::DH_G14_SHA256,
+    russh::kex::EXTENSION_SUPPORT_AS_CLIENT,
+    russh::kex::EXTENSION_OPENSSH_STRICT_KEX_AS_CLIENT,
+];
+
 fn ssh_config() -> Arc<client::Config> {
     Arc::new(client::Config {
         inactivity_timeout: Some(COMMAND_TIMEOUT),
+        preferred: russh::Preferred {
+            kex: std::borrow::Cow::Borrowed(KEX_ORDER),
+            ..Default::default()
+        },
         ..Default::default()
     })
 }
@@ -935,7 +958,8 @@ mod tests {
 #[cfg(test)]
 mod ssh_tests {
     use super::*;
-    use russh::server::{self, Auth, ChannelOpenHandle, Msg, Server as _};
+    use russh::keys::{Algorithm, EcdsaCurve, PrivateKey};
+    use russh::server::{self, Auth, ChannelOpenHandle, Msg, Server as _, VerifiedPublicKey};
     use russh::{Channel, ChannelId};
     use std::collections::HashMap;
     use std::sync::Mutex as StdMutex;
@@ -951,6 +975,8 @@ mod ssh_tests {
     struct TestServer {
         seen: Arc<StdMutex<Seen>>,
         current: Arc<StdMutex<HashMap<ChannelId, (String, Vec<u8>)>>>,
+        /// The public key a `publickey` login is accepted for.
+        login_key: Option<PublicKey>,
     }
 
     impl server::Server for TestServer {
@@ -966,6 +992,14 @@ mod ssh_tests {
         async fn auth_password(&mut self, _user: &str, password: &str) -> Result<Auth, Self::Error> {
             self.seen.lock().unwrap().auth_attempts += 1;
             Ok(if password == "pw" { Auth::Accept } else { Auth::reject() })
+        }
+
+        async fn auth_publickey(&mut self, _user: &str, key: VerifiedPublicKey<'_>)
+            -> Result<Auth, Self::Error>
+        {
+            self.seen.lock().unwrap().auth_attempts += 1;
+            let ok = self.login_key.as_ref().is_some_and(|k| k.key_data() == key.public_key.key_data());
+            Ok(if ok { Auth::Accept } else { Auth::reject() })
         }
 
         async fn auth_none(&mut self, _user: &str) -> Result<Auth, Self::Error> {
@@ -1013,17 +1047,27 @@ mod ssh_tests {
         russh::keys::PrivateKey::from(russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&[seed; 32]))
     }
 
+    fn ecdsa_key(curve: EcdsaCurve) -> PrivateKey {
+        PrivateKey::random(&mut rand::rng(), Algorithm::Ecdsa { curve }).unwrap()
+    }
+
     async fn start() -> (u16, Arc<StdMutex<Seen>>, String) {
-        let key = host_key(7);
+        start_with(host_key(7), russh::Preferred::default(), None).await
+    }
+
+    async fn start_with(key: PrivateKey, preferred: russh::Preferred, login_key: Option<PublicKey>)
+        -> (u16, Arc<StdMutex<Seen>>, String)
+    {
         let fp = fingerprint(key.public_key());
         let config = Arc::new(server::Config {
             keys: vec![key],
+            preferred,
             auth_rejection_time: Duration::from_millis(1),
             auth_rejection_time_initial: Some(Duration::from_millis(0)),
             ..Default::default()
         });
         let seen = Arc::new(StdMutex::new(Seen::default()));
-        let mut srv = TestServer { seen: seen.clone(), current: Default::default() };
+        let mut srv = TestServer { seen: seen.clone(), current: Default::default(), login_key };
         let socket = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = socket.local_addr().unwrap().port();
         tokio::spawn(async move {
@@ -1088,5 +1132,77 @@ mod ssh_tests {
         s.must(&Procedure::lxc(s.sudo, 105).arch(), b"", "arch").await.unwrap();
         s.close().await;
         assert_eq!(seen.lock().unwrap().commands, vec!["sudo -n pct exec 105 -- sh -c 'uname -m'"]);
+    }
+
+    /// Writes `key` as an OpenSSH key file protected by `passphrase`.
+    fn encrypted_key_file(key: &PrivateKey, passphrase: &str) -> PathBuf {
+        let enc = key.encrypt(&mut rand::rng(), passphrase).unwrap();
+        let dir = std::env::temp_dir().join(format!("ng-ssh-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("id_ecdsa");
+        std::fs::write(&path, enc.to_openssh(russh::keys::ssh_key::LineEnding::LF).unwrap().as_bytes())
+            .unwrap();
+        path
+    }
+
+    fn key_login(path: PathBuf, passphrase: &str) -> Credential {
+        Credential { password: None, private_key_file: Some(path), passphrase: Some(passphrase.into()),
+                     ..root() }
+    }
+
+    async fn runs_uname(s: Session) {
+        assert_eq!(s.must(&Procedure::host(s.sudo).arch(), b"", "arch").await.unwrap().trim(), "x86_64");
+        s.close().await;
+    }
+
+    #[tokio::test]
+    async fn ecdsa_host_key_and_passphrase_protected_ecdsa_login() {
+        let login = ecdsa_key(EcdsaCurve::NistP384);
+        let (port, _seen, fp) = start_with(ecdsa_key(EcdsaCurve::NistP256), russh::Preferred::default(),
+                                           Some(login.public_key().clone())).await;
+        let key = fetch_host_key("127.0.0.1", port).await.unwrap();
+        assert_eq!(key["key_type"], json!("ecdsa-sha2-nistp256"));
+        let path = encrypted_key_file(&login, "correct horse");
+        let s = connect("127.0.0.1", port, &key_login(path.clone(), "correct horse"), &fp).await.unwrap();
+        runs_uname(s).await;
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_wrong_passphrase_is_reported_before_login() {
+        let login = ecdsa_key(EcdsaCurve::NistP256);
+        let (port, seen, fp) = start_with(host_key(7), russh::Preferred::default(),
+                                          Some(login.public_key().clone())).await;
+        let path = encrypted_key_file(&login, "right");
+        let err = connect("127.0.0.1", port, &key_login(path.clone(), "wrong"), &fp).await.err()
+            .expect("refused");
+        assert!(format!("{err:#}").contains("Cannot read the private key"), "{err:#}");
+        assert_eq!(seen.lock().unwrap().auth_attempts, 0);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Hardened sshd configs often allow only AES and NIST curves.
+    #[tokio::test]
+    async fn servers_limited_to_aes_and_nist_curves_are_reachable() {
+        use std::borrow::Cow;
+        let limits: [(&'static [russh::kex::Name], &'static [russh::cipher::Name]); 4] = [
+            (&[russh::kex::ECDH_SHA2_NISTP256], &[russh::cipher::AES_256_GCM]),
+            (&[russh::kex::ECDH_SHA2_NISTP384], &[russh::cipher::AES_256_CTR]),
+            (&[russh::kex::ECDH_SHA2_NISTP521], &[russh::cipher::AES_128_CTR]),
+            (&[russh::kex::DH_G16_SHA512], &[russh::cipher::AES_128_CTR]),
+        ];
+        for (kex, cipher) in limits {
+            let preferred = russh::Preferred {
+                kex: Cow::Borrowed(kex),
+                cipher: Cow::Borrowed(cipher),
+                mac: Cow::Borrowed(&[russh::mac::HMAC_SHA256]),
+                ..Default::default()
+            };
+            let (port, _seen, fp) = start_with(ecdsa_key(EcdsaCurve::NistP256), preferred, None).await;
+            let s = connect("127.0.0.1", port, &root(), &fp).await
+                .unwrap_or_else(|e| panic!("{} / {}: {e:#}", kex[0].as_ref(), cipher[0].as_ref()));
+            runs_uname(s).await;
+        }
     }
 }

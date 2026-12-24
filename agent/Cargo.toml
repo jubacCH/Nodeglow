@@ -26,9 +26,26 @@ anyhow = "1"
 ed25519-dalek = "3"
 # SSH client for deploying agents from a probe (part C). ring, not aws-lc-rs:
 # no extra C toolchain for the static musl build; ring is already in via rustls.
-# No "rsa": the rsa crate has an unfixed timing advisory (RUSTSEC-2023-0071);
+# No "key-rsa": the rsa crate has an unfixed timing advisory (RUSTSEC-2023-0071);
 # deploy logins and host keys use ed25519 or ecdsa.
-russh = { version = "=0.65.1", default-features = false, features = ["ring"] }
+# Since 0.66 the algorithms are opt-in features. The list keeps what 0.65 had
+# without default features (ECDSA keys, passphrase-protected key files, DH,
+# ML-KEM, AES) and adds the NIST curve key exchange that hardened sshd configs
+# often restrict themselves to (see ssh_config in src/deploy.rs).
+russh = { version = "=0.66.2", default-features = false, features = [
+    "ring",
+    "key-ecdsa",
+    "key-encryption",
+    "kex-ecdh",
+    "kex-dh",
+    "kex-mlkem",
+    "cipher-aes-gcm",
+    "cipher-aes-ctr",
+] }
+
+[dev-dependencies]
+# Random ECDSA keys for the in-process SSH server tests; russh already pulls it in.
+rand = { version = "0.10", features = ["thread_rng"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 sysinfo = "0.32"
