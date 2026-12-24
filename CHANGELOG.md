@@ -329,6 +329,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   customer's router).
 
 ### Fixed
+- Agent logs keep the time they were logged. The server parsed an agent
+  log entry's timestamp in one format the agent never sends (journal and
+  syslog file send `+00:00` with a fraction, the Windows event log seven
+  fraction digits and `Z`) and stored the receive time for every entry. A
+  timestamp more than 5 minutes ahead or older than 7 days, or one that
+  cannot be parsed, still falls back to the receive time.
 - System status → Operations showed "Notification channels: None configured"
   when the generic webhook was the only channel, although alerts were
   delivered through it. The webhook is now listed like the other channels.

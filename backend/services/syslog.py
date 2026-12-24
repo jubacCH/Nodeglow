@@ -1042,20 +1042,23 @@ def _listener_accepts() -> bool:
 # device's address travels per entry. Nothing here guesses a tenant.
 
 RELAY_MAX_ENTRIES = 500          # per request, like the agent's own logs
-_RELAY_MAX_FUTURE = 300          # seconds a probe's clock may run ahead
-_RELAY_MAX_AGE = 7 * 24 * 3600   # older receive times are clamped to "now"
+_RELAY_MAX_FUTURE = 300          # seconds an agent's or probe's clock may run ahead
+_RELAY_MAX_AGE = 7 * 24 * 3600   # older agent/probe times are clamped to "now"
 
 
-def _relay_received_at(value, now: datetime) -> datetime:
-    """The probe's receive time, as naive UTC; ``now`` when absent or absurd."""
+def agent_time(value, now: datetime) -> datetime:
+    """A timestamp an agent or probe sent (ISO 8601: ``Z``, an offset or
+    none, any fraction), as naive UTC; ``now`` when absent, unparsable or
+    absurd — more than ``_RELAY_MAX_FUTURE`` ahead or ``_RELAY_MAX_AGE``
+    behind, so a wrong agent clock cannot place a line outside retention."""
     if not isinstance(value, str) or not value:
         return now
     try:
         ts = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        if ts.tzinfo is not None:
+            ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
+    except (ValueError, OverflowError):
         return now
-    if ts.tzinfo is not None:
-        ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
     delta = (ts - now).total_seconds()
     if delta > _RELAY_MAX_FUTURE or -delta > _RELAY_MAX_AGE:
         return now
@@ -1085,7 +1088,7 @@ def parse_relayed_entry(
     parsed = parse_syslog(raw, source_ip)
     if not parsed:
         return None, "relay_empty"
-    parsed["received_at"] = _relay_received_at(entry.get("received_at"), now)
+    parsed["received_at"] = agent_time(entry.get("received_at"), now)
     parsed["host_id"] = _resolve_host_id(
         source_ip, parsed.get("hostname"), tenant_id, site_id, rdns=False,
     )
