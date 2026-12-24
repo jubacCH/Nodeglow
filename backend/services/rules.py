@@ -5,7 +5,6 @@ Supports dot-notation field paths into JSON snapshot data and multiple operators
 """
 import json
 import logging
-import re
 from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
@@ -13,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.alert_rule import AlertRule
 from models.integration import IntegrationConfig, Snapshot
+from utils import user_regex
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +31,10 @@ OPERATORS = {
     "ne":           ("not equals",       lambda v, t: str(v).lower() != str(t).lower()),
     "contains":     ("contains",         lambda v, t: str(t).lower() in str(v).lower()),
     "not_contains": ("not contains",     lambda v, t: str(t).lower() not in str(v).lower()),
-    "regex":        ("matches regex",    lambda v, t: bool(re.search(str(t), str(v)))),
-    "not_regex":    ("not matches regex",lambda v, t: not bool(re.search(str(t), str(v)))),
+    # RE2 (utils.user_regex), not re: a rule's pattern must not be able to
+    # stall the process. An unusable pattern matches neither way.
+    "regex":        ("matches regex",    lambda v, t: user_regex.search(str(t), str(v)) is True),
+    "not_regex":    ("not matches regex",lambda v, t: user_regex.search(str(t), str(v)) is False),
     "is_true":      ("is true",          lambda v, _: _truthy(v)),
     "is_false":     ("is false",         lambda v, _: not _truthy(v)),
 }

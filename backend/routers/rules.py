@@ -11,6 +11,7 @@ from models.base import get_db
 from routers.api_v1 import require_api_key, require_editor
 from services import rules as rules_svc
 from services.audit import log_action
+from utils import user_regex
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -18,6 +19,16 @@ router = APIRouter()
 # Every route here needs an identity. The /api/v1/* ones are let through the
 # HTTP middleware only with an X-API-Key header or a session, and this router
 # must check either itself — require_api_key does both. Mutations need editor.
+
+
+def _pattern_refused(operator: str, threshold) -> JSONResponse | None:
+    """400 for a regex rule whose pattern cannot be used (utils.user_regex)."""
+    if operator not in ("regex", "not_regex"):
+        return None
+    if err := user_regex.problem(str(threshold or "")):
+        return JSONResponse({"error": f"Regular expression: {err}", "code": "invalid_regex"},
+                            status_code=400)
+    return None
 
 
 # ── Page ─────────────────────────────────────────────────────────────────────
@@ -92,6 +103,9 @@ async def add_rule(
         source_id = await _source_id(db, str(form.get("source_type", "")), form.get("source_id"))
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
+    if refused := _pattern_refused(str(form.get("operator", "gt")),
+                                   str(form.get("threshold", "")) or None):
+        return refused
 
     rule = AlertRule(
         name=str(form.get("name", "")).strip() or "Unnamed Rule",
@@ -162,6 +176,9 @@ async def edit_rule(
         source_id = await _source_id(db, source_type, form.get("source_id"))
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
+    if refused := _pattern_refused(str(form.get("operator", "")) or rule.operator,
+                                   str(form.get("threshold", "")) or None):
+        return refused
     rule.name = str(form.get("name", "")).strip() or rule.name
     rule.source_type = source_type
     rule.source_id = source_id
@@ -208,6 +225,8 @@ async def test_rule(request: Request, db: AsyncSession = Depends(get_db)):
 
     if not source_type or not field_path:
         return JSONResponse({"error": "source_type and field_path required"}, status_code=400)
+    if refused := _pattern_refused(operator, threshold):
+        return refused
 
     # Build a temporary rule-like object to reuse existing logic
     class _FakeRule:

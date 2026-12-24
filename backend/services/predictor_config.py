@@ -7,12 +7,11 @@ Single source of truth for the three user-tunable knobs:
 """
 import json
 import logging
-import re
-from typing import Pattern
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_setting, set_setting
+from utils import user_regex
 
 log = logging.getLogger(__name__)
 
@@ -74,8 +73,9 @@ async def get_min_occurrences(db: AsyncSession) -> int:
     return val
 
 
-async def get_blacklist_regexes(db: AsyncSession) -> list[Pattern[str]]:
-    """Return compiled, case-insensitive regexes for the active blacklist.
+async def get_blacklist_regexes(db: AsyncSession) -> list:
+    """Return compiled, case-insensitive regexes for the active blacklist
+    (RE2, see utils.user_regex: the templates come from syslog senders).
 
     Empty/missing setting → defaults.  Malformed JSON → defaults.
     Individually invalid regexes are skipped with a warning.
@@ -94,11 +94,11 @@ async def get_blacklist_regexes(db: AsyncSession) -> list[Pattern[str]]:
     else:
         patterns = DEFAULT_BLACKLIST_PATTERNS
 
-    compiled: list[Pattern[str]] = []
+    compiled: list = []
     for p in patterns:
         try:
-            compiled.append(re.compile(p, re.IGNORECASE))
-        except re.error as exc:
+            compiled.append(user_regex.compile_pattern(p, ignore_case=True))
+        except user_regex.PatternError as exc:
             log.warning("predictor blacklist regex %r invalid: %s — skipped", p, exc)
     return compiled
 
@@ -108,14 +108,14 @@ async def add_to_blacklist(db: AsyncSession, pattern: str) -> None:
 
     Idempotent: a pattern already present is not duplicated. The pattern is
     validated to compile as a regex before being stored; invalid patterns raise
-    ``re.error``. Callers feeding literal template text should pre-escape it with
-    ``re.escape``. When the setting is empty/missing, the persisted defaults are
+    ``user_regex.PatternError``. Callers feeding literal template text should
+    pre-escape it with ``re.escape``. When the setting is empty/missing, the persisted defaults are
     used as the starting list so existing suppression is preserved.
     """
     if not pattern:
         return
-    # Validate the pattern compiles; let re.error propagate to the caller.
-    re.compile(pattern, re.IGNORECASE)
+    # Validate the pattern compiles; let PatternError propagate to the caller.
+    user_regex.compile_pattern(pattern, ignore_case=True)
 
     raw = await get_setting(db, "predictor_template_blacklist", "")
     patterns: list[str]
@@ -137,7 +137,7 @@ async def add_to_blacklist(db: AsyncSession, pattern: str) -> None:
     await set_setting(db, "predictor_template_blacklist", json.dumps(patterns))
 
 
-def is_template_blacklisted(template_text: str, regexes: list[Pattern[str]]) -> bool:
+def is_template_blacklisted(template_text: str, regexes: list) -> bool:
     """Cheap synchronous check used after ``get_blacklist_regexes`` has run."""
     if not template_text:
         return False
