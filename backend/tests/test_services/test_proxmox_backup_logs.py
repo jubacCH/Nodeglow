@@ -37,8 +37,8 @@ def _empty_cache():
     proxmox._backup_log_cache.clear()
 
 
-def _api(monkeypatch, *, privileges=(), files=(), log=LOG, tasks_fail=False):
-    api = ProxmoxAPI("https://pve.example.com:8006", "t", "s")
+def _api(monkeypatch, *, privileges=(), files=(), log=LOG, tasks_fail=False, token="t"):
+    api = ProxmoxAPI("https://pve.example.com:8006", token, "s")
     calls = []
 
     async def get(path):
@@ -79,11 +79,45 @@ def test_a_cut_off_log_does_not_report_an_interrupted_backup():
 
 
 async def test_a_finished_log_is_read_once_and_single_guest_tasks_not_at_all(monkeypatch):
+    from services.tenancy import tenant_scope
+
     api, calls = _api(monkeypatch)
-    first = await api.fetch_backup_runs(NODE)
-    assert first == await api.fetch_backup_runs(NODE)
+    with tenant_scope(1):  # integrations are collected in their tenant's scope
+        first = await api.fetch_backup_runs(NODE)
+        assert first == await api.fetch_backup_runs(NODE)
     assert {r["vmid"]: r["status"] for r in first} == {101: "ok", 105: "failed", 107: "failed"}
     assert len([c for c in calls if "/log" in c]) == 1
+
+
+async def test_without_a_tenant_a_log_is_read_but_not_cached(monkeypatch):
+    api, calls = _api(monkeypatch)
+    await api.fetch_backup_runs(NODE)
+    await api.fetch_backup_runs(NODE)
+    assert len([c for c in calls if "/log" in c]) == 2
+    assert not proxmox._backup_log_cache
+
+
+async def test_a_cached_log_is_not_shared_between_tenants_or_tokens(monkeypatch):
+    """Two tenants (or two tokens) pointing at the same Proxmox each read the
+    log with their own token: what one token may read says nothing about
+    another."""
+    from services.tenancy import tenant_scope
+
+    def log_reads(calls):
+        return len([c for c in calls if "/log" in c])
+
+    with tenant_scope(1):
+        api, calls = _api(monkeypatch)
+        await api.fetch_backup_runs(NODE)
+        await api.fetch_backup_runs(NODE)
+        assert log_reads(calls) == 1
+        other_token, calls = _api(monkeypatch, token="other")
+        await other_token.fetch_backup_runs(NODE)
+        assert log_reads(calls) == 1
+    with tenant_scope(2):
+        api, calls = _api(monkeypatch)
+        await api.fetch_backup_runs(NODE)
+        assert log_reads(calls) == 1
 
 
 async def test_hidden_backup_files_are_named_and_an_empty_storage_is_not(monkeypatch):
