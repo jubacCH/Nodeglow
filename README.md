@@ -125,7 +125,7 @@ for longer but has not been through that test yet. Details are in the
 | **Gitea** | Repos, users, organisations, open issues per repo, version | Gitea 1.25.3 (2026-12-24) |
 | **phpIPAM** | Subnets with usage and phpIPAM thresholds, addresses (Offline ones as inactive); import into Hosts through the API only, no button yet ([#194](https://github.com/jubacCH/Nodeglow/issues/194)) | phpIPAM 1.9.5 (2026-12-24) |
 | **Speedtest** | Download, upload, latency — Ookla CLI if bundled (`BUNDLE_OOKLA=1`, own builds only), otherwise `speedtest-cli` | Not yet tested here |
-| **UPS / NUT** | Battery charge, on-line / on-battery, runtime | Not yet tested here |
+| **UPS / NUT** | Battery charge, runtime, load, voltages, on battery, low battery, battery to replace, overload, forced shutdown | Network UPS Tools 2.8.2 (2026-12-24) |
 | **Redfish / iDRAC** | Server temperatures, fans, power, system info | Not yet tested here |
 | **Swisscom Internet-Box** | WAN status, connected devices, device info | Not yet tested here |
 | **Cloudflare** | Zones, DNS records, analytics, security events | Not yet tested here |

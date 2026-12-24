@@ -1,0 +1,18 @@
+{
+  "status": "OB LB DISCHRG",
+  "status_flags": ["OB", "LB", "DISCHRG"],
+  "status_label": "On Battery + Low Battery + Discharging",
+  "on_battery": true,
+  "battery_pct": 12.0,
+  "runtime_s": 3540,
+  "load_pct": 23.0,
+  "input_voltage": 231.0,
+  "output_voltage": 230.0,
+  "battery_voltage": 27.3,
+  "temp": 29.5,
+  "power_w": null,
+  "manufacturer": "APC",
+  "model": "Smart-UPS 1500",
+  "serial": "AS1234567890",
+  "firmware": "UPS 09.3 / ID = 18"
+}
