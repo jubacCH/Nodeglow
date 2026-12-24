@@ -345,7 +345,8 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   runs only after every earlier step succeeded, even when the block is pasted
   as a whole. The previous database stays as `nodeglow_before_restore` until
   the operator drops it in a separate step. A wrong path, a damaged gzip file
-  or a truncated dump leaves the current data in place. The `updater`
+  or a truncated dump leaves the current data in place; the docs say how to
+  remove the half-filled `nodeglow_restore` such a restore leaves. The `updater`
   service, which runs the scheduled backups, is now stopped during a restore
   as well. A CI job takes the restore blocks from INSTALL.md and
   OPERATIONS.md and runs them unchanged against a fresh cluster, an existing

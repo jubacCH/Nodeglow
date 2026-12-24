@@ -21,7 +21,8 @@
 #   4b. a missing file, a truncated gzip file, dumps cut short and a damaged
 #      gzip trailer must stop the block before the swap, leaving that database
 #      as it was (the block writes into nodeglow_restore and renames it only
-#      after every earlier step succeeded);
+#      after every earlier step succeeded), and the documented cleanup must
+#      remove the partial nodeglow_restore;
 #   5. a dump one migration older than the running database (going back to a
 #      pre-update backup) restored over it: only the swap and restore-ok
 #      printed, and after the next start the schema is at head again and
@@ -115,16 +116,22 @@ documented_dump() {
 # `docker compose exec -T db` becomes `docker exec -i "$CONTAINER"`, the
 # stop/start lines become no-ops (there is no app to stop here).
 # shellcheck disable=SC2016 # $CONTAINER is expanded by the block, not here
+# $3: the marker (default restore-block).
 extract_block() {
-    awk 'state == 0 && /<!-- restore-block:/ { state = 1; next }
+    awk -v marker="<!-- ${3:-restore-block}:" \
+        'state == 0 && index($0, marker) == 1 { state = 1; next }
          state == 1 && /^```/ { state = 2; next }
          state == 2 && /^```/ { exit }
          state == 2 { print }' "$1" |
         sed -E -e 's/docker compose exec -T db/docker exec -i "$CONTAINER"/g' \
             -e 's/^docker compose (stop|start) .*$/:/' >"$2"
+    ! grep -q 'docker compose' "$2" || fail "${3:-restore-block} in $1 has a command this test does not map"
+    if [ -n "${3:-}" ]; then
+        grep -q 'dropdb.* nodeglow_restore$' "$2" || fail "no $3 dropping nodeglow_restore found in $1"
+        return
+    fi
     grep -q 'pg_restore' "$2" || fail "no restore block found in $1"
     grep -q 'echo restore-ok' "$2" || fail "restore block in $1 does not print restore-ok"
-    ! grep -q 'docker compose' "$2" || fail "restore block in $1 has a command this test does not map"
     ! grep -q 'dropdb.* nodeglow_before_restore' "$2" \
         || fail "restore block in $1 drops nodeglow_before_restore; that must be a separate step after restore-ok"
 }
@@ -132,6 +139,8 @@ extract_block() {
 REPO="$(cd .. && pwd)"
 extract_block "$REPO/docs/OPERATIONS.md" "$WORK/operations-block.sh"
 extract_block "$REPO/docs/INSTALL.md" "$WORK/install-block.sh"
+extract_block "$REPO/docs/OPERATIONS.md" "$WORK/operations-cleanup.sh" restore-cleanup
+extract_block "$REPO/docs/INSTALL.md" "$WORK/install-cleanup.sh" restore-cleanup
 
 # $1: container, $2: the dump (default the last documented_dump; a path that
 # does not exist leaves backup.dump.gz missing), $3: the block (default
@@ -162,7 +171,8 @@ restore_cleanly() {
 }
 
 # A bad dump must stop the block before the swap and leave the current
-# database alone.
+# database alone. The documented cleanup then removes whatever pg_restore
+# left in nodeglow_restore. $4: "partial" if pg_restore must have left one.
 restore_fails_keeping_data() {
     documented_restore "$1" "$2" >"$WORK/restore.log" 2>&1 || true
     ! grep -q restore-ok "$WORK/restore.log" || { cat "$WORK/restore.log" >&2; fail "restore-ok printed for $3"; }
@@ -172,6 +182,16 @@ restore_fails_keeping_data() {
     [ "$hosts" = "restore-probe" ] || fail "hosts after a failed restore from $3: '$hosts'"
     [ "$(psql_owner "$1" "SELECT version_num FROM alembic_version")" = "$head" ] \
         || fail "schema changed by a failed restore from $3"
+    if [ "${4:-}" = partial ]; then
+        [ "$(psql_owner "$1" "SELECT count(*) FROM pg_database WHERE datname = 'nodeglow_restore'")" = "1" ] \
+            || fail "no partial nodeglow_restore after $3; the cleanup check would prove nothing"
+    fi
+    for cleanup in "$WORK/operations-cleanup.sh" "$WORK/install-cleanup.sh"; do
+        (cd "$WORK/run" && CONTAINER="$1" "$SHELL_UNDER_TEST" "$cleanup") >"$WORK/cleanup.log" 2>&1 \
+            || { cat "$WORK/cleanup.log" >&2; fail "documented cleanup ($cleanup) failed after $3"; }
+        [ "$(psql_owner "$1" "SELECT count(*) FROM pg_database WHERE datname = 'nodeglow_restore'")" = "0" ] \
+            || fail "nodeglow_restore still there after the documented cleanup ($3)"
+    done
 }
 
 check_restored() {
@@ -219,11 +239,11 @@ size="$(wc -c <"$WORK/backup.dump.gz")"
 head -c "$((size / 2))" "$WORK/backup.dump.gz" >"$WORK/cut.dump.gz"
 restore_fails_keeping_data "$B" "$WORK/cut.dump.gz" "a truncated gzip file"
 gunzip -c "$WORK/backup.dump.gz" | head -c 300 | gzip >"$WORK/short.dump.gz"
-restore_fails_keeping_data "$B" "$WORK/short.dump.gz" "a dump cut after 300 bytes"
+restore_fails_keeping_data "$B" "$WORK/short.dump.gz" "a dump cut after 300 bytes" partial
 gunzip -c "$WORK/backup.dump.gz" >"$WORK/plain.dump"
 plain_size="$(wc -c <"$WORK/plain.dump")"
 head -c "$((plain_size - 2000))" "$WORK/plain.dump" | gzip >"$WORK/tail.dump.gz"
-restore_fails_keeping_data "$B" "$WORK/tail.dump.gz" "a dump missing its last 2000 bytes"
+restore_fails_keeping_data "$B" "$WORK/tail.dump.gz" "a dump missing its last 2000 bytes" partial
 # Intact data with a damaged gzip trailer (CRC and length): pg_restore alone
 # would accept it, gunzip -t does not.
 head -c "$((size - 8))" "$WORK/backup.dump.gz" >"$WORK/trailer.dump.gz"

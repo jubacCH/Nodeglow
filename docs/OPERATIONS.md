@@ -390,7 +390,20 @@ docker compose start nodeglow frontend updater
 The current database stays untouched until the swap. If the backup path is
 wrong, or the file is truncated or corrupt, `gunzip -t` or `pg_restore` fails,
 nothing after it runs, `restore-ok` is not printed and `nodeglow` still holds
-the current data: fix the cause and run the block again. The swap runs in one
+the current data: fix the cause and run the block again.
+
+A `pg_restore` that stopped part-way (a truncated dump, a full disk) leaves a
+half-filled `nodeglow_restore` behind. The block drops it on its next run, but
+if you do not run it again soon, or the disk is full, remove it now. Until
+then it takes up the space it was given, and on a full disk the restarted
+installation cannot write:
+
+<!-- restore-cleanup: tested by backend/tests/restore_fresh_host.sh -->
+```bash
+docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore
+```
+
+The swap runs in one
 transaction, so it either renames both databases or neither; it fails with
 `database "nodeglow" is being accessed by other users` while anything still
 connects to it. The `db` health check connects for a moment every few seconds,
@@ -409,7 +422,8 @@ Until then it holds the data from before the restore. To go back, stop the
 services again and rename the databases the other way round. The restore needs
 free disk space for a second copy of the PostgreSQL database until
 `nodeglow_before_restore` is dropped (ClickHouse is not part of it); if the
-disk fills up, `pg_restore` fails before the swap and the current data stays.
+disk fills up, `pg_restore` fails before the swap and the current data stays,
+but remove the partial `nodeglow_restore` (above) to free the space again.
 
 Do not restore over the existing tables with `pg_restore --clean` instead.
 It drops only the objects that are in the dump: tables and foreign keys that a

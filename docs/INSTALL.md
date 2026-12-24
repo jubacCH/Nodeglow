@@ -393,7 +393,15 @@ docker compose up -d
 ```
 
 Without `restore-ok` nothing was swapped: fix the cause (a wrong path, a
-damaged file) and run the restore block again.
+damaged file, a full disk) and run the restore block again. A `pg_restore`
+that stopped part-way leaves a half-filled `nodeglow_restore` behind, which the
+block drops on its next run. If you do not run it again, or the disk is full,
+remove it yourself:
+
+<!-- restore-cleanup: tested by backend/tests/restore_fresh_host.sh -->
+```sh
+docker compose exec -T db dropdb -U nodeglow --if-exists nodeglow_restore
+```
 
 If you are restoring into an installation that already ran, follow
 [OPERATIONS.md → Restoring](OPERATIONS.md#restoring). It runs the same block,
