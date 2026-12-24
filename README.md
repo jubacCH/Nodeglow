@@ -7,8 +7,8 @@ broken right now, and what changed since I last looked".
 
 Nodeglow runs as a small Docker Compose stack (PostgreSQL, ClickHouse, a
 FastAPI backend, a Next.js UI and an update sidecar) on a single Linux host.
-It is free and open source under the [AGPL-3.0](LICENSE): one edition, no
-license keys, no paid features.
+It is free and open source: all of it is licensed under the
+[AGPL-3.0](LICENSE).
 
 ![Overview during an outage: health ring, incidents, topology with the affected branch glowing](docs/screenshots/overview-dark.png)
 
@@ -92,17 +92,9 @@ license keys, no paid features.
 - **AI (opt-in)** — off until an admin enables it; Anthropic, Azure OpenAI or
   any OpenAI-compatible endpoint including local models (Ollama, vLLM, LM
   Studio); personal data and secrets are redacted before anything is sent.
-  On top of it: Glow (an assistant chat), postmortem drafts for resolved
-  incidents and a daily summary.
-- **High availability (optional)** — run several backend processes against
-  one Redis (`REDIS_URL`); they elect a leader through a Redis lease and only
-  the leader runs scheduled jobs.
-- **Multi-tenancy (optional)** — several customers (tenants) on one
-  installation whose data is kept apart, also by PostgreSQL row-level
-  security; per-tenant retention plans, suspend, resume and delete (purged
-  after 30 days), and support access for operators.
-  Per-tenant single sign-on (OIDC) can be configured and checked already;
-  signing in through it is not released yet.
+  The AI features themselves (Glow, postmortem drafts, the daily summary)
+  still stay inactive without a license key in the current code; see
+  [LICENSING.md](LICENSING.md#the-license-check-in-the-code).
 - **UI** — keyboard-driven (command palette, `g …` shortcuts), light, dark or
   system theme, works on phones; fonts are self-hosted, nothing is loaded from
   third-party CDNs.

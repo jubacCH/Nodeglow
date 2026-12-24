@@ -10,10 +10,18 @@ configuration, scripts and documentation — is licensed under the
 | Everything in this repository, unless a file says otherwise | `AGPL-3.0-only` | [`LICENSE`](LICENSE) |
 | Third-party components | Their respective licenses | [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) |
 
-There is one edition. There are no license keys, no paid features and no
-features held back: high availability, the AI features, single sign-on and
-multi-tenancy are part of Nodeglow like everything else. They are optional
-and off (or inactive) until an administrator sets them up.
+There is one edition and nothing to buy. High availability, the AI
+features, single sign-on and multi-tenancy are licensed exactly like the rest
+of Nodeglow.
+
+## The license check in the code
+
+Up to and including 2.0.0 these features needed a license key, and the code
+on `main` still contains that check: without a key, high availability, the
+AI features and a second tenant stay inactive, as they did in 2.0.0. The
+check is a leftover of the earlier model, not a license term, and it is
+being removed (issue #151). This file will say so once that change is
+merged.
 
 ## What the AGPL means for you
 

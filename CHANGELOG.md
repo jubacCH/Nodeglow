@@ -343,8 +343,8 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   features (high availability, the AI features, multi-tenancy, single
   sign-on), is licensed under the AGPL-3.0-only; the draft Nodeglow
   Enterprise License no longer applies to any part of it. There is one
-  edition, no paid features and nothing to buy. For operators nothing
-  changes except that every feature is available.
+  edition and nothing to buy. The license check that still gates these
+  features in the code is removed in a separate change.
 - Contributions need a DCO sign-off (`git commit -s`) instead of the
   contributor license agreement, which is gone. A CI check ("DCO") verifies
   the sign-off on every commit of a pull request; bot commits are exempt.
