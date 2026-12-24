@@ -39,6 +39,9 @@ describe('host state', () => {
     const t = new Date(Date.now() - 12 * 60_000).toISOString();
     expect(observedText('unknown', t)).toMatch(/^No data since .* \(12m ago\)$/);
     expect(observedText('unknown', null)).toBe('Never observed');
+    // ClickHouse unreachable (#203): the time is unknown, not "never".
+    expect(observedText('unknown', null, true)).toBe('Last data unknown');
+    expect(observedText('unknown', t, true)).toMatch(/^No data since /);
     expect(observedText('up', t)).toBe('Observed 12m ago');
     expect(reasonText('unknown', null)).toMatch(/Not observed/);
     expect(reasonText('down', 'Not responding')).toBe('Not responding');

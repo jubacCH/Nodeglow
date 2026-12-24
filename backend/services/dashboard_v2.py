@@ -30,6 +30,7 @@ from sqlalchemy import func, select
 
 from services import host_state as hs
 from services import incident_view as iv
+from services import live_metrics
 from services import maintenance as maint_svc
 from services import probes as probe_svc
 from services.tenancy import session_tenant_id
@@ -113,13 +114,14 @@ async def load_base(db, now: datetime | None = None, *, with_topology: bool = Tr
     from models.agent import Agent
     from models.incident import Incident
     from models.ping import PingHost
-    from services import clickhouse_client as ch
     from services.topology import cached_topology
 
     now = now or datetime.utcnow()
     all_hosts = (await db.execute(select(PingHost))).scalars().all()
     hosts = [h for h in all_hosts if h.enabled]
-    latest = await ch.get_latest_ping_per_host([h.id for h in hosts]) if hosts else {}
+    # Optional: without ClickHouse the hosts are "unknown" and the summary
+    # says so (metrics_unavailable), instead of the page failing (#203).
+    latest = await live_metrics.latest_pings([h.id for h in hosts])
     windows = await maint_svc.load_windows(db)
     open_incidents = (await db.execute(
         select(Incident).where(Incident.status.in_(iv.OPEN_STATUSES))
@@ -234,6 +236,9 @@ async def summary_from(db, base: Base, integrations: dict | None = None) -> dict
             "stale_unused": sum(1 for p in probes if p["stale"] and not p["host_count"]),
         },
         "integrations": {k: integrations[k] for k in ("total", "ok", "error", "no_data")},
+        # The newest check results could not be read: every host state is
+        # "unknown" for that reason, and the UI shows one banner.
+        "metrics_unavailable": live_metrics.is_unavailable(base.latest),
         "definitions": {
             "incidents.open": "status open or acknowledged",
             "hosts.by_state": "services.host_state — enabled hosts only",
@@ -790,7 +795,7 @@ async def section_syslog(db, base: Base) -> dict:
     where, params = ch.received_since_clause(since)
 
     async def _buckets():
-        return await ch.query(
+        return await live_metrics.require("dashboard syslog", ch.query,
             f"""
             SELECT toStartOfFifteenMinutes(received_at) AS bucket,
                    count() AS cnt,
@@ -808,7 +813,8 @@ async def section_syslog(db, base: Base) -> dict:
     total = sum(b["count"] for b in buckets)
     errors = sum(b["errors"] for b in buckets)
     recent_where, recent_params = ch.received_since_clause(base.now - timedelta(minutes=15), "recent")
-    current = int(await ch.query_scalar(
+    current = int(await live_metrics.require(
+        "dashboard syslog", ch.query_scalar,
         f"SELECT count() FROM syslog_messages WHERE {ch.TENANT_FILTER} AND {recent_where}",
         recent_params) or 0)
 
@@ -865,7 +871,7 @@ async def section_availability(db, base: Base) -> dict:
     if not host_ids:
         return out
     async def _scan():
-        return await ch.query(
+        return await live_metrics.require("availability", ch.query,
             """
             SELECT count() AS total, countIf(success = 1) AS ok, uniqExact(host_id) AS hosts
             FROM ping_checks
@@ -931,7 +937,11 @@ async def build_dashboard(db, *, user_id: int | None, is_admin: bool,
         try:
             out[name] = await coro_fn()
         except Exception as exc:  # noqa: BLE001 — one failing card must not fail the page
-            log.exception("dashboard section %s failed", name)
+            if isinstance(exc, live_metrics.MetricsUnavailable):
+                # Expected during an outage, already logged once by live_metrics.
+                log.debug("dashboard section %s skipped: %s", name, exc)
+            else:
+                log.exception("dashboard section %s failed", name)
             # No rollback: it would expire the base rows every later section
             # reads. ClickHouse failures (the common case) leave the Postgres
             # transaction untouched anyway.

@@ -117,7 +117,7 @@ for longer but has not been through that test yet. Details are in the
 | **Pi-hole** | Query stats, blocking %, top domains and blocked domains, local DNS records, blocking on or off | Pi-hole 6 (FTL 6.9.1) and Pi-hole 5.18.3 (2026-12-24) |
 | **AdGuard Home** | Query stats, blocking %, top domains, filtering on or off | AdGuard Home 0.107.71 (2026-12-24) |
 | **Technitium DNS** | Queries, blocking, cluster health, available updates | Technitium DNS Server 15.6.2 (2026-12-24) |
-| **Portainer** | Docker containers across all endpoints | Not yet tested here |
+| **Portainer** | Containers per environment (unhealthy, restarting), stacks, environments Portainer cannot reach | Portainer CE 2.45.6 (2026-12-24) |
 | **TrueNAS** | Pools, datasets, alerts, system info | Not yet tested here |
 | **Synology DSM** | Volumes, shares, CPU, RAM, SMART | Not yet tested here |
 | **pfSense / OPNsense** | Interface stats, rules, DHCP leases | Not yet tested here |
@@ -138,7 +138,7 @@ for longer but has not been through that test yet. Details are in the
 | **Microsoft 365 / Entra ID** | Service health, licence usage, expiring app secrets and certificates | Never ran against a real system |
 | **VMware vSphere** | Hosts, VMs, datastores, vCenter appliance health | Never ran against a real system |
 | **FortiGate** | CPU, memory, interfaces, IPsec tunnels, HA, FortiGuard licences | Never ran against a real system |
-| **Kubernetes** | Nodes, failing pods, stalled workloads, pending volume claims | Never ran against a real system |
+| **Kubernetes** | Nodes, failing pods, stalled workloads, pending volume claims; trusts the cluster's own CA | k3s v1.37.4 API server, with nodes and pods simulated by kwok 0.8 (2026-12-24); not yet against a cluster with real kubelets |
 | **NetBox** | Sites, devices, VMs, prefixes, an incident per device marked failed, optional import into Hosts | NetBox 4.7.8 (2026-12-24) |
 | **Hetzner Cloud** | Servers, volumes, load balancers, traffic quota | Never ran against a real system |
 | **Infomaniak** | Products, expiry, locked or in maintenance | Never ran against a real system |

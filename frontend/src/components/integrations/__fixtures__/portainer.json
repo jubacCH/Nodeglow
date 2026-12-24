@@ -1,0 +1,154 @@
+{
+  "environments": [
+    {
+      "id": 1,
+      "name": "dind1",
+      "type": "Docker",
+      "url": "tcp://dind1:2375",
+      "status": "up",
+      "healthy": true,
+      "error": null,
+      "containers_total": 7,
+      "containers_running": 5,
+      "containers_stopped": 2,
+      "containers": [
+        {
+          "id": "cea09d95cea0",
+          "name": "healthy",
+          "image": "alpine:3",
+          "status": "Up 7 minutes (healthy)",
+          "state": "running",
+          "running": true,
+          "unhealthy": false,
+          "stack": "",
+          "ports": "",
+          "created": 1798143959
+        },
+        {
+          "id": "36924d103692",
+          "name": "shop-app-1",
+          "image": "alpine:3",
+          "status": "Up About a minute",
+          "state": "running",
+          "running": true,
+          "unhealthy": false,
+          "stack": "shop",
+          "ports": "8080→80/tcp",
+          "created": 1798143959
+        },
+        {
+          "id": "9e2c81c19e2c",
+          "name": "shop-worker-1",
+          "image": "alpine:3",
+          "status": "Up About a minute",
+          "state": "running",
+          "running": true,
+          "unhealthy": false,
+          "stack": "shop",
+          "ports": "",
+          "created": 1798143959
+        },
+        {
+          "id": "540f76ad540f",
+          "name": "sick",
+          "image": "alpine:3",
+          "status": "Up 7 minutes (unhealthy)",
+          "state": "running",
+          "running": true,
+          "unhealthy": true,
+          "stack": "",
+          "ports": "",
+          "created": 1798143959
+        },
+        {
+          "id": "24f2678324f2",
+          "name": "web",
+          "image": "alpine:3",
+          "status": "Up 7 minutes",
+          "state": "running",
+          "running": true,
+          "unhealthy": false,
+          "stack": "",
+          "ports": "",
+          "created": 1798143959
+        },
+        {
+          "id": "68c5718768c5",
+          "name": "crashy",
+          "image": "alpine:3",
+          "status": "Restarting (1) 22 seconds ago",
+          "state": "restarting",
+          "running": false,
+          "unhealthy": false,
+          "stack": "",
+          "ports": "",
+          "created": 1798143959
+        },
+        {
+          "id": "9242fc129242",
+          "name": "stopped",
+          "image": "alpine:3",
+          "status": "Exited (0) 7 minutes ago",
+          "state": "exited",
+          "running": false,
+          "unhealthy": false,
+          "stack": "",
+          "ports": "",
+          "created": 1798143959
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "dind2",
+      "type": "Docker",
+      "url": "tcp://dind2:2375",
+      "status": "up",
+      "healthy": false,
+      "error": "HTTP 502: Dial tcp: lookup dind2 on 127.0.0.11:53: no such host",
+      "containers_total": null,
+      "containers_running": null,
+      "containers_stopped": null,
+      "containers": []
+    },
+    {
+      "id": 3,
+      "name": "k3s",
+      "type": "Kubernetes",
+      "url": "https://k3s:6443",
+      "status": "up",
+      "healthy": true,
+      "error": null,
+      "containers_total": null,
+      "containers_running": null,
+      "containers_stopped": null,
+      "containers": []
+    }
+  ],
+  "totals": {
+    "environments": 3,
+    "unreachable": 1,
+    "containers": 7,
+    "running": 5,
+    "stopped": 2,
+    "unhealthy": 1,
+    "restarting": 1
+  },
+  "stacks": [
+    {
+      "id": 1,
+      "name": "shop",
+      "type": "Compose",
+      "status": "active",
+      "environment": "dind1"
+    },
+    {
+      "id": 2,
+      "name": "old",
+      "type": "Compose",
+      "status": "inactive",
+      "environment": "dind2"
+    }
+  ],
+  "unavailable": []
+}

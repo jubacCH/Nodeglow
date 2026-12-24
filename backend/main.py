@@ -18,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import AsyncSessionLocal, get_setting, init_db
 from scheduler import start_scheduler, stop_scheduler
 from services import tenancy as _tenancy
+from services import live_metrics
 from routers import (
     auth, dashboard, ping, setup, settings, users,
     syslog as syslog_router,
@@ -120,6 +121,16 @@ app = FastAPI(
     lifespan=lifespan,
 )
 install_request_id(app)  # outermost layer, regardless of where this line sits
+
+
+@app.exception_handler(live_metrics.MetricsUnavailable)
+async def _metrics_unavailable(request, exc):
+    """A chart whose data is in ClickHouse while ClickHouse is unreachable:
+    503 with a reason the UI can show, not a 500 after the read timeout."""
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse({"detail": live_metrics.REASON}, status_code=503,
+                        headers={"Retry-After": str(int(live_metrics.BACKOFF_SECONDS))})
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 

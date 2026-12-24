@@ -78,6 +78,7 @@ async def incident_latency(
 
     ids = (parse_host_ids(incident.host_ids) or [])[:incident_metrics.NAMES_SHOWN]
     names = dict((await db.execute(select(PingHost.id, PingHost.name).where(PingHost.id.in_(ids)))).all())
+    # While ClickHouse is unreachable this raises MetricsUnavailable: 503 (main.py).
     return await incident_metrics.latency_series(incident, names=names, now=datetime.utcnow(), hours=hours)
 
 

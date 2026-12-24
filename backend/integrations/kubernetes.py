@@ -21,6 +21,10 @@ Bind it to the service account with a ClusterRoleBinding (or a RoleBinding per
 namespace when a namespace filter is configured; ``nodes`` is cluster-scoped and
 then simply reports as unavailable unless the ClusterRole is bound as well).
 
+Clusters sign the API server certificate with their own CA. Paste it into the
+CA certificate field (``ca.crt`` of the token secret, or the base64-decoded
+``certificate-authority-data`` of a kubeconfig) to verify against it.
+
 The snapshot stays bounded however big the cluster is: one row per node, counts
 per namespace, and detail only for the pods and workloads that have a problem.
 Lists are fetched with ``limit``/``continue`` pagination and a page cap; when
@@ -31,6 +35,7 @@ from __future__ import annotations
 
 import logging
 import re
+import ssl
 from datetime import datetime, timezone
 from typing import Any
 
@@ -479,12 +484,41 @@ class _Forbidden(KubernetesError):
     """HTTP 403: the service account lacks the permission for one resource."""
 
 
+def _cert_failure(exc: BaseException) -> ssl.SSLCertVerificationError | None:
+    """The certificate verification error behind an httpx exception, if any."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        if isinstance(cur, ssl.SSLCertVerificationError):
+            return cur
+        seen.add(id(cur))
+        cur = cur.__cause__ or cur.__context__
+    return None
+
+
 class KubernetesAPI:
-    def __init__(self, host: str, token: str, verify_ssl: bool = True, namespace: str = ""):
+    def __init__(self, host: str, token: str, verify_ssl: bool = True, namespace: str = "",
+                 ca_cert: str = ""):
         self.base = (host or "").strip().rstrip("/")
         self.token = (token or "").strip()
         self.verify_ssl = verify_ssl
         self.namespace = (namespace or "").strip()
+        self.ca_cert = (ca_cert or "").strip()
+
+    def _verify(self) -> bool | ssl.SSLContext:
+        """What the HTTP client verifies the API server against: the cluster CA
+        when one is configured (clusters almost always run their own), else the
+        system trust store, or nothing when verification is off."""
+        if not self.verify_ssl:
+            return False
+        if not self.ca_cert:
+            return True
+        try:
+            return ssl.create_default_context(cadata=self.ca_cert)
+        except (ssl.SSLError, ValueError):
+            raise KubernetesError(
+                "The CA certificate is not a valid PEM certificate. Paste the cluster's "
+                "ca.crt including the BEGIN/END CERTIFICATE lines") from None
 
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.token}", "Accept": "application/json"}
@@ -504,11 +538,25 @@ class KubernetesAPI:
             raise KubernetesError("Service account token is not configured")
         if self.namespace and not _NAMESPACE_RE.match(self.namespace):
             raise KubernetesError(f"Invalid namespace filter: {self.namespace!r}")
+        if self.ca_cert and "-----BEGIN CERTIFICATE-----" not in self.ca_cert:
+            raise KubernetesError(
+                "The CA certificate is not a valid PEM certificate. Paste the cluster's "
+                "ca.crt including the BEGIN/END CERTIFICATE lines")
 
     async def _get(self, client, path: str, params: dict | None = None) -> dict:
         try:
             resp = await client.get(f"{self.base}{path}", headers=self._headers(), params=params)
         except Exception as exc:
+            bad_cert = _cert_failure(exc)
+            if bad_cert is not None:
+                # verify_message is OpenSSL's reason ("self-signed certificate in
+                # certificate chain", "Hostname mismatch, ..."), never the URL.
+                why = str(bad_cert.verify_message or "not trusted")[:160]
+                fix = ("check the CA certificate field" if self.ca_cert else
+                       "paste the cluster's CA certificate (ca.crt) into the CA certificate field")
+                raise KubernetesError(
+                    f"TLS certificate verify failed while requesting {path}: {why}; {fix}",
+                    short="TLS certificate not trusted") from None
             # No exception text: it could carry the request URL.
             raise KubernetesError(f"{type(exc).__name__} while requesting {path}",
                                   short=type(exc).__name__) from None
@@ -549,7 +597,7 @@ class KubernetesAPI:
 
     async def fetch_all(self) -> dict:
         self.validate()
-        async with safe_async_client(verify=self.verify_ssl, timeout=30.0, follow_redirects=False) as client:
+        async with safe_async_client(verify=self._verify(), timeout=30.0, follow_redirects=False) as client:
             # The core request: unreachable or unauthenticated means no data at all.
             version = await self._get(client, "/version")
             now = datetime.now(timezone.utc)
@@ -590,7 +638,7 @@ class KubernetesAPI:
     async def health_check(self) -> bool:
         try:
             self.validate()
-            async with safe_async_client(verify=self.verify_ssl, timeout=10.0, follow_redirects=False) as client:
+            async with safe_async_client(verify=self._verify(), timeout=10.0, follow_redirects=False) as client:
                 await self._get(client, "/version")
             return True
         except Exception:
@@ -614,6 +662,12 @@ class KubernetesIntegration(BaseIntegration):
                     encrypted=True, placeholder="Bearer token of a read-only service account"),
         ConfigField(key="verify_ssl", label="Verify SSL", field_type="checkbox",
                     required=False, default=True),
+        ConfigField(key="ca_cert", label="CA certificate", field_type="textarea", required=False,
+                    placeholder="-----BEGIN CERTIFICATE-----\n"
+                                "# The cluster's CA (ca.crt of the token secret, or\n"
+                                "# certificate-authority-data from a kubeconfig, base64-decoded).\n"
+                                "# Empty = the system's trusted CAs.\n"
+                                "-----END CERTIFICATE-----"),
         ConfigField(key="namespace", label="Namespace filter", required=False,
                     placeholder="Empty = all namespaces"),
     ]
@@ -629,6 +683,7 @@ class KubernetesIntegration(BaseIntegration):
             token=self.config.get("token", ""),
             verify_ssl=self.config.get("verify_ssl", True),
             namespace=self.config.get("namespace", ""),
+            ca_cert=self.config.get("ca_cert", "") or "",
         )
 
     async def collect(self) -> CollectorResult:

@@ -364,8 +364,11 @@ async def list_hosts(
     result = await db.execute(q)
     hosts = result.scalars().all()
 
-    latest_map = await ping_svc.get_latest_by_host([h.id for h in hosts])
-    uptime_map = await ping_svc.get_uptime_map()
+    # Live values are optional: without ClickHouse the rows still come from
+    # Postgres, hosts read "unknown" (services.live_metrics, #203).
+    from services import live_metrics
+    latest_map = await live_metrics.latest_pings([h.id for h in hosts])
+    uptime_map = await live_metrics.uptime_map() if hosts else {}
     now = datetime.utcnow()
     windows = await maint_svc.load_windows(db)
     # One probe-aware rule for every list: a host behind a silent probe is
@@ -424,13 +427,14 @@ async def get_host(
     if not host:
         raise HTTPException(404, "Host not found")
 
-    from services.clickhouse_client import get_latest_ping_per_host, get_ping_uptime
-    latest_map = await get_latest_ping_per_host([host_id])
+    from services import live_metrics
+    from services.clickhouse_client import get_ping_uptime
+    latest_map = await live_metrics.latest_pings([host_id])
     lr = latest_map.get(host_id)  # dict or None
 
-    um = (await get_ping_uptime([host_id], hours=24)).get(host_id, {})
-    um_7d = (await get_ping_uptime([host_id], hours=24 * 7)).get(host_id, {})
-    um_30d = (await get_ping_uptime([host_id], hours=24 * 30)).get(host_id, {})
+    um = (await live_metrics.read("uptime", get_ping_uptime, [host_id], hours=24)).get(host_id, {})
+    um_7d = (await live_metrics.read("uptime", get_ping_uptime, [host_id], hours=24 * 7)).get(host_id, {})
+    um_30d = (await live_metrics.read("uptime", get_ping_uptime, [host_id], hours=24 * 30)).get(host_id, {})
 
     # Agent metrics (if host is agent-sourced)
     agent_metrics = None
@@ -462,8 +466,7 @@ async def get_host(
                 )
                 agent = agent_q.scalar_one_or_none()
         if agent:
-            from services.clickhouse_client import get_latest_agent_metrics
-            snaps = await get_latest_agent_metrics([agent.id])
+            snaps = await live_metrics.latest_agent_metrics([agent.id])
             snap = snaps.get(agent.id)
             agent_metrics = {
                 "agent_id": agent.id,
@@ -614,8 +617,10 @@ async def host_history(
     if not host:
         raise HTTPException(404, "Host not found")
 
+    from services import live_metrics
     from services.clickhouse_client import get_ping_history
-    rows = await get_ping_history(host_id, hours=hours)
+    # 503 at once while ClickHouse is unreachable (main.py), not 500 after 30 s.
+    rows = await live_metrics.require("host history", get_ping_history, host_id, hours=hours)
     if limit and len(rows) > limit:
         rows = rows[-limit:]
     return {
@@ -645,8 +650,8 @@ async def host_series(
     if not host:
         raise HTTPException(404, "Host not found")
 
-    from services import rollups
-    res = await rollups.ping_series(host_id, hours)
+    from services import live_metrics, rollups
+    res = await live_metrics.require("host series", rollups.ping_series, host_id, hours)
     return {"host_id": host_id, "level": res.level, "bucket_seconds": res.bucket_seconds,
             "points": _series_points(res.points)}
 
@@ -696,9 +701,11 @@ async def host_timeline(
 
     # ── Ping status transitions (CH) ────────────────────────────────────────
     if "status" in wanted:
+        from services import live_metrics
         from services.clickhouse_client import get_ping_status_transitions
         try:
-            transitions = await get_ping_status_transitions(host_id, hours=hours)
+            transitions = await live_metrics.require(
+                "host timeline", get_ping_status_transitions, host_id, hours=hours)
         except Exception:
             transitions = []
         for t in transitions:
@@ -765,9 +772,11 @@ async def host_timeline(
 
     # ── Syslog matches (CH) ─────────────────────────────────────────────────
     if "syslog" in wanted:
+        from services import live_metrics
         from services.clickhouse_client import get_syslog_events_for_host
         try:
-            rows = await get_syslog_events_for_host(
+            rows = await live_metrics.require(
+                "host timeline", get_syslog_events_for_host,
                 host_id=host_id,
                 host_name=host.name or "",
                 host_source_ip=host.hostname or "",  # hostname col holds IP/DNS target
@@ -1212,9 +1221,10 @@ async def list_agents(
     agents = result.scalars().all()
     now = datetime.utcnow()
 
-    # Fetch latest snapshot per agent from ClickHouse
-    from services.clickhouse_client import get_latest_agent_metrics
-    snaps_by_agent = await get_latest_agent_metrics([a.id for a in agents])
+    # Latest snapshot per agent from ClickHouse; without it the list still
+    # comes from Postgres, just without CPU/memory/disk (#203).
+    from services import live_metrics
+    snaps_by_agent = await live_metrics.latest_agent_metrics([a.id for a in agents])
 
     # Lookup PingHost ids for agent-sourced hosts (to link agent → host detail)
     host_by_name: dict[str, int] = {}
@@ -1276,7 +1286,8 @@ async def agent_series(
         raise HTTPException(404, "Agent not found")
 
     from services import rollups
-    res = await rollups.agent_series(agent_id, hours)
+    from services import live_metrics
+    res = await live_metrics.require("agent series", rollups.agent_series, agent_id, hours)
     return {"agent_id": agent_id, "level": res.level, "bucket_seconds": res.bucket_seconds,
             "points": _series_points(res.points)}
 
@@ -1865,14 +1876,22 @@ async def get_incident(
     )
     events = list(reversed(events_q.scalars().all()))
 
+    # Host states first: their small read is the one that notices an
+    # unreachable ClickHouse quickly, so the log read below is then skipped.
+    from services import incident_view as iv
+    host_summary = await iv.host_summaries(db, [incident], limit_per_item=None)
+
     # Fetch related syslog entries around the incident timeframe
     related_logs = []
     log_analysis = None
     try:
+        from services import live_metrics
         from services.clickhouse_client import query as ch_query
         start = incident.created_at - timedelta(minutes=5)
         end = (incident.resolved_at or datetime.utcnow()) + timedelta(minutes=5)
-        rows = await ch_query(
+        # Optional: cut short and skipped while ClickHouse is unreachable (#203).
+        rows = await live_metrics.read(
+            "incident logs", ch_query,
             "SELECT timestamp, hostname, severity, app_name, message, template_hash "
             "FROM syslog_messages "
             "WHERE tenant_id = {nodeglow_tenant:UInt32} AND timestamp >= {t0:DateTime64(3)} AND timestamp <= {t1:DateTime64(3)} "
@@ -1897,8 +1916,6 @@ async def get_incident(
     except Exception:
         pass
 
-    from services import incident_view as iv
-    host_summary = await iv.host_summaries(db, [incident], limit_per_item=None)
 
     from services import integration_alerts
     from services import incident_relations as relations
