@@ -329,6 +329,15 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   customer's router).
 
 ### Fixed
+- `install.sh` replaced its own running copy in place when run from the
+  installation directory (`cd /opt/nodeglow && sudo sh install.sh`), so the
+  shell read on in the new file and ended with a syntax error and exit status
+  2 after a successful upgrade. It now writes the new copy next to it and
+  renames it. This takes effect once this `install.sh` is in the installation
+  directory. If the copy there is still the one from 2.0.0 (also after updates
+  through the UI, which do not replace it), the first upgrade with it still
+  ends with one harmless syntax error and exit status 2 after it has finished.
+  The closing hint names the right place for updates in the UI.
 - The docs no longer end at the setup wizard: a "First steps" section in
   docs/INSTALL.md, linked from the README and the website, covers the first
   host, a notification channel, the "Send notifications" switch that is off
