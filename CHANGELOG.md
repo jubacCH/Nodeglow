@@ -493,6 +493,17 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Portainer: the detail view shows the environments, their containers and
+  the stacks; it showed only dashes, because it read fields the
+  collector never sent. Each environment lists its containers with state
+  (unhealthy marked), status, stack and published ports; stacks show their
+  environment and whether they are active. Tested against Portainer CE 2.45.6.
+- Portainer: an environment Portainer cannot reach opens a critical
+  "Environment unreachable" incident at once, with Docker's error, instead of
+  showing zero containers until Portainer's own check marks it down (up to
+  5 minutes later, and only then alerting). Kubernetes and Azure environments
+  are listed without asking them for Docker containers, and a wrong API key
+  fails with a message that says where to create an access token.
 - Deleting a single sign-on provider removes the tenant membership of the
   users who reached that tenant only through it, also when they have a
   single sign-on identity in another tenant. That tenant's membership stays.

@@ -117,7 +117,7 @@ for longer but has not been through that test yet. Details are in the
 | **Pi-hole** | Query stats, blocking %, top domains and blocked domains, local DNS records, blocking on or off | Pi-hole 6 (FTL 6.9.1) and Pi-hole 5.18.3 (2026-12-24) |
 | **AdGuard Home** | Query stats, blocking %, top domains, filtering on or off | AdGuard Home 0.107.71 (2026-12-24) |
 | **Technitium DNS** | Queries, blocking, cluster health, available updates | Technitium DNS Server 15.6.2 (2026-12-24) |
-| **Portainer** | Docker containers across all endpoints | Not yet tested here |
+| **Portainer** | Containers per environment (unhealthy, restarting), stacks, environments Portainer cannot reach | Portainer CE 2.45.6 (2026-12-24) |
 | **TrueNAS** | Pools, datasets, alerts, system info | Not yet tested here |
 | **Synology DSM** | Volumes, shares, CPU, RAM, SMART | Not yet tested here |
 | **pfSense / OPNsense** | Interface stats, rules, DHCP leases | Not yet tested here |
