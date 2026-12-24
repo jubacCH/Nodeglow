@@ -112,3 +112,94 @@ async def test_blacklist_takes_linear_time(db):
     assert not is_template_blacklisted(LONG_INPUT * 1000, regexes)
     assert time.monotonic() - started < 1.0
     assert is_template_blacklisted("UDHCPC[1]: lease", regexes)
+
+
+def test_unusable_pattern_failure_is_cached():
+    from utils import user_regex
+
+    user_regex._compiled.cache_clear()
+    for _ in range(3):
+        assert user_regex.problem(r"(a)\1")
+        assert user_regex.search(r"(a)\1", "aa") is None
+    info = user_regex._compiled.cache_info()
+    assert info.misses == 1 and info.hits == 5
+    # Keyword and positional calls share one cache entry.
+    user_regex.compile_pattern(r"web", ignore_case=True)
+    user_regex.compile_pattern(r"web", True)
+    assert user_regex._compiled.cache_info().misses == 2
+
+
+async def _store_rule(sf, **fields):
+    """A rule written directly, as one saved before RE2 matching would be."""
+    from models.alert_rule import AlertRule
+
+    async with sf() as db:
+        rule = AlertRule(name=fields.pop("name", "legacy"), source_type="ping",
+                         field_path="host", **fields)
+        db.add(rule)
+        await db.commit()
+        return rule.id
+
+
+async def test_stored_unusable_pattern_is_reported_once(caplog):
+    import logging
+
+    from services import rules as rules_svc
+
+    rules_svc._reported_patterns.clear()
+    async with make_client() as (_ac, sf):
+        rule_id = await _store_rule(sf, name="lookbehind", operator="regex",
+                                    threshold=r"(?<!test-)web-\d+")
+        with caplog.at_level(logging.WARNING, logger="services.rules"):
+            for _ in range(3):
+                async with sf() as db:
+                    assert await rules_svc.evaluate_rules(db) == 0
+        warnings = [r for r in caplog.records
+                    if r.name == "services.rules" and "cannot be used" in r.getMessage()]
+        assert len(warnings) == 1
+        message = warnings[0].getMessage()
+        assert f"Rule {rule_id} (lookbehind)" in message
+        assert "invalid perl operator: (?<!" in message, message
+
+
+async def test_rules_list_names_unusable_pattern():
+    async with make_client() as (ac, sf):
+        bad = await _store_rule(sf, operator="not_regex", threshold=r"(a)\1")
+        good = await _store_rule(sf, operator="regex", threshold=r"web-\d+")
+        plain = await _store_rule(sf, operator="contains", threshold=r"(a)\1")
+        resp = await ac.get("/api/v1/rules")
+        assert resp.status_code == 200
+        errors = {r["id"]: r["pattern_error"] for r in resp.json()}
+        assert errors[bad]
+        assert errors[good] is None
+        assert errors[plain] is None
+
+
+async def test_settings_save_refuses_unusable_blacklist_pattern():
+    import json
+
+    from database import get_setting
+
+    form = {"site_name": "N", "ping_interval": "60", "proxmox_interval": "60",
+            "ping_retention": "30", "proxmox_retention": "7", "anomaly_threshold": "2",
+            "timezone": "UTC", "integration_retention": "7"}
+    async with make_client() as (ac, sf):
+        resp = await ac.post("/settings/save", headers={"accept": "application/json"}, data={
+            **form, "site_name": "Changed",
+            "predictor_template_blacklist": json.dumps(["udhcpc", r"(?=x)lease"]),
+        })
+        assert resp.status_code == 400
+        body = resp.json()
+        assert body["code"] == "invalid_regex"
+        assert "(?=x)lease" in body["error"]
+        async with sf() as db:
+            assert await get_setting(db, "predictor_template_blacklist", "") == ""
+            assert await get_setting(db, "site_name", "") != "Changed"
+
+        resp = await ac.post("/settings/save", headers={"accept": "application/json"}, data={
+            **form, "predictor_template_blacklist": json.dumps(["udhcpc", r"lease \d+"]),
+        })
+        assert resp.status_code == 200, resp.text
+        async with sf() as db:
+            assert json.loads(await get_setting(db, "predictor_template_blacklist", "")) == [
+                "udhcpc", r"lease \d+"]

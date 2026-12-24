@@ -109,7 +109,7 @@ async def add_to_blacklist(db: AsyncSession, pattern: str) -> None:
     Idempotent: a pattern already present is not duplicated. The pattern is
     validated to compile as a regex before being stored; invalid patterns raise
     ``user_regex.PatternError``. Callers feeding literal template text should
-    pre-escape it with ``re.escape``. When the setting is empty/missing, the persisted defaults are
+    pre-escape it with ``re.escape`` (RE2 accepts its output). When the setting is empty/missing, the persisted defaults are
     used as the starting list so existing suppression is preserved.
     """
     if not pattern:

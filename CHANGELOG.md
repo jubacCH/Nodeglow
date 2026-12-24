@@ -247,8 +247,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - Alert rules with **Matches regex** / **Not matches regex** and the predictor
   blacklist use the RE2 syntax, the same as syslog rules (ClickHouse
   `match()`). RE2 has no backreferences and no lookaround; saving or testing a
-  rule with such a pattern is refused with the reason. A stored pattern RE2
-  cannot read never matches, so the rule does not fire either way. New backend
+  rule with such a pattern is refused with the reason, and so is saving such a
+  blacklist entry in the settings. A rule stored earlier with a pattern RE2
+  cannot read is skipped: the rules list marks it with the reason and the log
+  has one warning per pattern, until the rule is edited. New backend
   dependency `google-re2` (BSD-3-Clause).
 - HA, AI, multi-tenancy and SSO are part of the backend itself
   (`backend/features/`); the `ee/` directory, its plugin loader and the `ee`

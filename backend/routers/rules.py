@@ -56,6 +56,9 @@ async def rules_list(
             "required_consecutive": r.required_consecutive,
             "last_triggered_at": str(r.last_triggered_at) if r.last_triggered_at else None,
             "trigger_count": getattr(r, "trigger_count", 0),
+            # Set when a stored regex cannot be used (saved before RE2):
+            # the rule is not evaluated until the pattern is changed.
+            "pattern_error": rules_svc.pattern_error(r),
         }
         for r in all_rules
     ])

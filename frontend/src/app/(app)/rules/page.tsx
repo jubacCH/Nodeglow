@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Bell, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { RuleEditor } from '@/components/rules/RuleEditor';
 import { Badge } from '@/components/ui/Badge';
@@ -153,6 +153,7 @@ export default function RulesPage() {
                         <Td className="max-w-0 py-2">
                           <p className={rule.enabled ? 'truncate font-medium text-fg' : 'truncate font-medium text-fg-2'}>{rule.name}</p>
                           <p className="truncate font-mono text-meta text-fg-3" title={conditionLabel(rule)}>{conditionLabel(rule)}</p>
+                          <PatternError rule={rule} className="truncate" />
                         </Td>
                         <Td><SeverityBadge severity={rule.severity} /></Td>
                         <Td muted className="truncate">{rule.source_type}{rule.source_id != null && <span className="text-fg-3"> #{rule.source_id}</span>}</Td>
@@ -180,6 +181,7 @@ export default function RulesPage() {
                       <div className="min-w-0">
                         <p className={rule.enabled ? 'font-medium text-fg wrap-anywhere' : 'font-medium text-fg-2 wrap-anywhere'}>{rule.name}</p>
                         <p className="font-mono text-meta text-fg-3 wrap-anywhere">{conditionLabel(rule)}</p>
+                        <PatternError rule={rule} className="wrap-anywhere" />
                       </div>
                       <SeverityBadge severity={rule.severity} />
                     </div>
@@ -212,5 +214,17 @@ export default function RulesPage() {
       />
       {ConfirmDialogElement}
     </div>
+  );
+}
+
+/** A stored regex RE2 cannot use (saved before RE2 matching): the rule is skipped. */
+function PatternError({ rule, className }: { rule: AlertRule; className?: string }) {
+  if (!rule.pattern_error) return null;
+  const text = `Not evaluated: the pattern cannot be used (${rule.pattern_error}). Edit the rule to fix it.`;
+  return (
+    <p className={`mt-0.5 flex items-start gap-1 text-meta text-down ${className ?? ''}`} title={text}>
+      <TriangleAlert size={12} aria-hidden="true" className="mt-[0.2em] shrink-0" />
+      <span className={className}>{text}</span>
+    </p>
   );
 }

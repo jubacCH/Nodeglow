@@ -8,7 +8,9 @@ It is also the engine behind ClickHouse's ``match()``, so syslog rules
 (evaluated in ClickHouse) and all other rules accept the same syntax.
 
 RE2 has no backreferences and no lookaround. A pattern that uses them, or is
-malformed, is refused when it is saved (:func:`problem`) and never matches.
+malformed, is refused when it is saved (:func:`problem`). One that is already stored
+(saved before RE2, or edited in the database) never matches; the rule
+evaluation logs that once and the rules list shows the reason.
 """
 from __future__ import annotations
 
@@ -38,14 +40,23 @@ def _describe(exc: Exception) -> str:
 
 
 @functools.lru_cache(maxsize=512)
-def compile_pattern(pattern: str, ignore_case: bool = False):
-    """The compiled pattern. Raises :class:`PatternError`."""
+def _compiled(pattern: str, ignore_case: bool):
+    """The compiled pattern, or the PatternError. Failures are cached too, so a
+    stored pattern that cannot be used is not recompiled on every evaluation."""
     if len(pattern) > MAX_PATTERN_LENGTH:
-        raise PatternError(f"longer than {MAX_PATTERN_LENGTH} characters")
+        return PatternError(f"longer than {MAX_PATTERN_LENGTH} characters")
     try:
         return re2.compile(pattern, _options(ignore_case))
     except re2.error as exc:
-        raise PatternError(_describe(exc)) from None
+        return PatternError(_describe(exc))
+
+
+def compile_pattern(pattern: str, ignore_case: bool = False):
+    """The compiled pattern. Raises :class:`PatternError`."""
+    result = _compiled(pattern, bool(ignore_case))
+    if isinstance(result, PatternError):
+        raise PatternError(str(result))
+    return result
 
 
 def problem(pattern: str, ignore_case: bool = False) -> str | None:
