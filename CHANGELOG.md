@@ -10,6 +10,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- A failing agent self-update is no longer silent. The agent reports the
+  last update error, since when updates fail and how many checks failed with
+  its heartbeat; the agent list, the agent page and the host's agent card show
+  it, and after a day of failures a warning incident opens, resolved once an
+  update check succeeds again. Agents need this version to report it.
 - phpIPAM: the detail view lists every subnet with its description, section,
   used addresses, usage and phpIPAM's own threshold, and the address list
   shows each address's subnet. A subnet used up to its phpIPAM threshold opens

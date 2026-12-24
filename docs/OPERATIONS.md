@@ -415,6 +415,14 @@ hash and then requires a signature according to its **trust mode**:
   own compiled keys — reinstall it with an official build.
 - Not covered yet: rollback protection (a server could offer an older
   release-signed build).
+- **Failed updates are reported.** When an update check fails (download
+  error, hash mismatch, refused signature, the binary cannot be replaced), the
+  agent logs it and sends the last error, when the failures began and how many
+  checks failed with every heartbeat until a check succeeds. The agent list,
+  the agent page and the host's agent card show "Self-update failing since …";
+  after a day of failures a warning incident **Self-update failing** opens,
+  and it resolves once a check succeeds or the agent is disabled or removed.
+  Agents older than this change do not report failures.
 
 ---
 
