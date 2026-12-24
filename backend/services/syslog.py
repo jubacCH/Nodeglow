@@ -941,7 +941,7 @@ _socket_drops_seen = 0                      # kernel counter at the last poll
 _socket_drops_total = 0                     # lost since the listener started
 _socket_drops_unwarned = 0
 _socket_drops_last_at: Optional[float] = None   # time.time() of the last loss
-_socket_drops_last_warn = 0.0
+_socket_drops_last_warn: Optional[float] = None   # monotonic; None = never warned
 _socket_drop_task = None
 _PROC_UDP_FILES = ("/proc/self/net/udp", "/proc/self/net/udp6")
 
@@ -1024,7 +1024,8 @@ def _account_socket_drops(current: int) -> int:
         _socket_drops_unwarned += new
         _socket_drops_last_at = time.time()
     now = time.monotonic()
-    if _socket_drops_unwarned and now - _socket_drops_last_warn >= _SOCKET_DROP_WARN_SECONDS:
+    if _socket_drops_unwarned and (_socket_drops_last_warn is None
+                                   or now - _socket_drops_last_warn >= _SOCKET_DROP_WARN_SECONDS):
         log.warning("Syslog UDP: %d datagrams lost in the kernel's socket receive buffer "
                     "(%s bytes) before Nodeglow could read them. Raise net.core.rmem_max and "
                     "NODEGLOW_SYSLOG_UDP_RCVBUF, or send over TCP.",

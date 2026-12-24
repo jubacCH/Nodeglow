@@ -28,7 +28,7 @@ def _clean_state(monkeypatch):
     monkeypatch.setattr(syslog, "_socket_drops_total", 0)
     monkeypatch.setattr(syslog, "_socket_drops_unwarned", 0)
     monkeypatch.setattr(syslog, "_socket_drops_last_at", None)
-    monkeypatch.setattr(syslog, "_socket_drops_last_warn", 0.0)
+    monkeypatch.setattr(syslog, "_socket_drops_last_warn", None)
     monkeypatch.setattr(syslog, "_udp_socket_inode", None)
 
 
@@ -55,14 +55,17 @@ def test_only_the_increase_is_counted(caplog):
     assert syslog.socket_buffer_status()["socket_buffer_drops_recent"] is True
 
 
-def test_warning_is_rate_limited_and_carries_the_count(caplog):
+def test_warning_is_rate_limited_and_carries_the_count(caplog, monkeypatch):
+    # A freshly booted machine: the monotonic clock is still below the quiet period.
+    clock = [5.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
     caplog.set_level(logging.WARNING, logger="nodeglow.syslog")
     syslog._account_socket_drops(10)
     syslog._account_socket_drops(25)
     warnings = [r.getMessage() for r in caplog.records if "socket receive buffer" in r.getMessage()]
     assert len(warnings) == 1 and warnings[0].startswith("Syslog UDP: 10 datagrams lost")
     # After the quiet period the losses since the last warning are reported.
-    syslog._socket_drops_last_warn -= syslog._SOCKET_DROP_WARN_SECONDS
+    clock[0] += syslog._SOCKET_DROP_WARN_SECONDS
     syslog._account_socket_drops(25)
     warnings = [r.getMessage() for r in caplog.records if "socket receive buffer" in r.getMessage()]
     assert len(warnings) == 2 and warnings[1].startswith("Syslog UDP: 15 datagrams lost")
