@@ -12,7 +12,7 @@ describe('schedulerRow', () => {
     expect(row.state).toBe('down');
     expect(row.label).toBe('Stalled');
     expect(row.detail).toContain('95 s');
-    expect(row.detail).toContain('REDIS_URL');
+    expect(row.detail).toContain('Redis');
   });
 
   it('shows a standby instance as fine', () => {

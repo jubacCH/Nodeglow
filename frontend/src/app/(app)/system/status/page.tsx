@@ -230,7 +230,7 @@ function ComponentRow({ name, state, detail, label }: { name: string; state: Hea
   return (
     <li className="flex min-w-0 items-center gap-3 py-2">
       <StatusDot status={state} label="" />
-      <span className="min-w-0 flex-1 truncate text-ui text-fg">{name}</span>
+      <span className="min-w-[8.5rem] flex-1 truncate text-ui text-fg">{name}</span>
       <span className="hidden min-w-0 truncate text-meta text-fg-2 sm:inline">{detail}</span>
       <StatusPill status={state} size="sm">{label ?? HEALTH_LABEL[state]}</StatusPill>
     </li>

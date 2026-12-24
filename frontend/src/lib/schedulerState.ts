@@ -31,7 +31,9 @@ export function schedulerRow(s: SchedulerState | undefined, jobCount: number, pa
     case 'stalled':
       return {
         state: 'down',
-        detail: `No jobs run: Redis has not answered for ${s.redis_unanswered_seconds ?? '?'} s${s.error ? ` (${s.error})` : ''}. Fix Redis or remove REDIS_URL`,
+        // The error text is in /readyz and the backend log; here it would push
+        // the row's name out.
+        detail: `No jobs run: no answer from Redis for ${s.redis_unanswered_seconds ?? '?'} s`,
         label: 'Stalled',
       };
     case 'waiting':
