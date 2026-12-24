@@ -2,7 +2,7 @@
 
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -25,6 +25,7 @@ import { useToastStore } from '@/stores/toast';
 import { useConfirm } from '@/hooks/useConfirm';
 import { useIsAdmin } from '@/stores/auth';
 import { integrationHealth } from '../_components/health';
+import { editChanges, endpointChanged as endpointsDiffer, type FormValues } from '@/lib/integrationEdit';
 
 interface ConfigField {
   key: string;
@@ -34,6 +35,15 @@ interface ConfigField {
   required: boolean;
   default: string | number | boolean;
   options: { value: string; label: string }[] | null;
+}
+
+/** Stored settings of one instance, without secrets (admin only). */
+interface InstanceConfigResponse {
+  id: number;
+  name: string;
+  cluster_group: string;
+  config: Record<string, string | boolean>;
+  secrets_set: string[];
 }
 
 interface FieldsResponse {
@@ -64,7 +74,13 @@ export default function IntegrationListPage() {
   const { data: integrations } = instancesQuery;
   const [showAdd, setShowAdd] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
-  const [formData, setFormData] = useState<Record<string, string | boolean>>({});
+  const [formData, setFormData] = useState<FormValues>({});
+  // Edit form: the stored values it was filled with (null until loaded or if
+  // loading failed), and which secret fields have a stored value.
+  const [editInitial, setEditInitial] = useState<FormValues | null>(null);
+  const [storedSecrets, setStoredSecrets] = useState<string[] | null>(null);
+  const [editLoading, setEditLoading] = useState(false);
+  const editRequest = useRef(0);
   const [saving, setSaving] = useState(false);
   const toast = useToastStore((s) => s.show);
   const { confirm, ConfirmDialogElement } = useConfirm();
@@ -94,15 +110,21 @@ export default function IntegrationListPage() {
     setMissingFields(body?.code === 'secrets_required' && Array.isArray(body.missing_fields) ? body.missing_fields : []);
   }
 
-  // Edit form: endpoint fields start empty, so any value typed there is a
-  // change of address — and the backend then wants the secrets re-entered
-  // rather than sending stored credentials to a new server.
+  // Edit form: an endpoint value that differs from the stored one is a change
+  // of address — and the backend then wants the secrets re-entered rather than
+  // sending stored credentials to a new server. If the stored values could not
+  // be loaded, the fields start empty and any value typed there counts.
   const endpointChanged =
     editId !== null &&
-    (fieldsData?.fields ?? []).some((f) => isEndpointField(f) && String(formData[f.key] ?? '').trim() !== '');
+    endpointsDiffer((fieldsData?.fields ?? []).filter(isEndpointField).map((f) => f.key), editInitial, formData);
+
+  /** Whether a secret field has a stored value (assumed when unknown). */
+  function secretStored(f: ConfigField): boolean {
+    return storedSecrets === null || storedSecrets.includes(f.key);
+  }
 
   function secretRequired(f: ConfigField): boolean {
-    return isSecretField(f) && (missingFields.includes(f.key) || (endpointChanged && !String(formData[f.key] ?? '')));
+    return isSecretField(f) && (missingFields.includes(f.key) || (endpointChanged && secretStored(f) && !String(formData[f.key] ?? '')));
   }
 
   function resetForm() {
@@ -134,18 +156,41 @@ export default function IntegrationListPage() {
     }
   }
 
-  function openEdit(id: number, name: string, clusterGroup: string | null) {
+  async function openEdit(id: number, name: string, clusterGroup: string | null) {
     clearFormErrors();
     setShowAdd(false);
     setEditId(id);
-    // Pre-fill name + cluster_group; secret config fields stay empty (password-safe)
+    setEditInitial(null);
+    setStoredSecrets(null);
     setFormData({ name, cluster_group: clusterGroup ?? '' });
+    // Pre-fill with the stored values; secrets are never returned and stay
+    // empty ("unchanged").
+    const request = ++editRequest.current;
+    setEditLoading(true);
+    try {
+      const stored = await get<InstanceConfigResponse>(`/api/integration/${type}/${id}/config`);
+      if (request !== editRequest.current) return;
+      const initial: FormValues = { name: stored.name, cluster_group: stored.cluster_group ?? '', ...stored.config };
+      setEditInitial(initial);
+      setStoredSecrets(stored.secrets_set ?? []);
+      setFormData(initial);
+    } catch (e) {
+      if (request !== editRequest.current) return;
+      setFormError(apiErrorMessage(e, 'Could not load the stored settings') + ' — empty fields keep their stored value.');
+    } finally {
+      if (request === editRequest.current) setEditLoading(false);
+    }
   }
 
   function closeEdit() {
+    editRequest.current++;
+    setEditLoading(false);
     setEditId(null);
+    setEditInitial(null);
+    setStoredSecrets(null);
     setFormData({});
   }
+
 
   async function handleSaveEdit() {
     if (editId === null) return;
@@ -154,11 +199,10 @@ export default function IntegrationListPage() {
     try {
       await api(`/api/integration/${type}/${editId}`, {
         method: 'PATCH',
-        body: JSON.stringify({ name: formData.name || '', ...formData }),
+        body: JSON.stringify({ name: formData.name || '', ...editChanges(editInitial, formData) }),
       });
       qc.invalidateQueries({ queryKey: ['integrations', type] });
-      setEditId(null);
-      setFormData({});
+      closeEdit();
       toast('Integration updated', 'success');
     } catch (e) {
       showSaveError(e, 'Failed to update integration');
@@ -179,7 +223,7 @@ export default function IntegrationListPage() {
   }
 
   function openAdd() {
-    setEditId(null);
+    closeEdit();
     setShowAdd(true);
     resetForm();
   }
@@ -339,7 +383,7 @@ export default function IntegrationListPage() {
         meta={editing ? 'Secret fields stay empty: leave them blank to keep the stored value.' : fieldsData?.description}
         footer={
           <>
-            <Button onClick={editing ? handleSaveEdit : handleAdd} loading={saving}>
+            <Button onClick={editing ? handleSaveEdit : handleAdd} loading={saving} disabled={editing && editLoading}>
               {saving ? 'Saving…' : editing ? 'Save changes' : 'Create'}
             </Button>
             <Button variant="secondary" onClick={() => (editing ? closeEdit() : setShowAdd(false))}>Cancel</Button>
@@ -356,7 +400,7 @@ export default function IntegrationListPage() {
         )}
         <form
           className="grid grid-cols-1 gap-4 sm:grid-cols-2"
-          onSubmit={(e) => { e.preventDefault(); if (editing) handleSaveEdit(); else handleAdd(); }}
+          onSubmit={(e) => { e.preventDefault(); if (editing) { if (!editLoading) handleSaveEdit(); } else handleAdd(); }}
         >
           <Field label="Name">
             <Input
@@ -378,14 +422,14 @@ export default function IntegrationListPage() {
             />
           </Field>
 
-          {fieldsLoading && (
+          {(fieldsLoading || editLoading) && (
             <div className="space-y-3 sm:col-span-2" aria-busy="true" aria-label="Loading fields">
               <Skeleton className="h-9 w-full" />
               <Skeleton className="h-9 w-full" />
             </div>
           )}
 
-          {fieldsData?.fields.map((field) => {
+          {!editLoading && fieldsData?.fields.map((field) => {
             const required = field.required || secretRequired(field);
             if (field.field_type === 'checkbox') {
               return (
@@ -448,7 +492,7 @@ export default function IntegrationListPage() {
                   ) : field.label
                 }
                 required={required}
-                hint={secret && editing && !secretRequired(field) ? 'Stored value is hidden. Leave empty to keep it.' : undefined}
+                hint={secret && editing && secretStored(field) && !secretRequired(field) ? 'Stored value is hidden. Leave empty to keep it.' : undefined}
                 error={
                   editing && secretRequired(field) && endpointChanged && !missing
                     ? 'Required because the address changed.'
@@ -462,8 +506,8 @@ export default function IntegrationListPage() {
                   autoComplete={secret ? 'new-password' : 'off'}
                   placeholder={
                     editing && secretRequired(field)
-                      ? 'required — address changed'
-                      : editing && secret ? '••••••••  (unchanged)' : field.placeholder
+                      ? (endpointChanged ? 'required — address changed' : 'required — enter it again')
+                      : editing && secret && secretStored(field) ? '••••••••  (unchanged)' : field.placeholder
                   }
                   value={(formData[field.key] as string) ?? ''}
                   onChange={(e) => setFormData({ ...formData, [field.key]: e.target.value })}

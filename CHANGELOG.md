@@ -382,6 +382,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- The edit dialog of an integration shows the stored settings: address,
+  checkboxes such as **Verify SSL**, text and number fields and the poll
+  interval were empty or unchecked although they were stored. Secrets stay
+  hidden ("unchanged"); saving sends only what was changed. A poll interval
+  entered when creating an instance was dropped; it is now stored, and an
+  invalid one is refused. New admin-only route
+  `GET /api/integration/{type}/{id}/config` returns the stored values without
+  secrets (#173).
 - Technitium DNS: a wrong or expired API token and a token whose user lacks a
   permission showed only the raw API answer of whichever call failed first.
   They now say what is wrong and where to fix it (create a new token, or the
