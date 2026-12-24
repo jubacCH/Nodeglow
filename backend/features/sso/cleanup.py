@@ -7,8 +7,9 @@ handled like a user removed from the tenant in ``routers.users``:
 
 * the sessions opened through the provider end;
 * its pending flows and its linked identities go;
-* a single sign-on user (``auth_source = 'oidc'``) left without any linked
-  identity loses the membership in this tenant, and is deleted when no
+* a single sign-on user (``auth_source = 'oidc'``) left without another
+  linked identity in this tenant (identities in other tenants do not count)
+  loses the membership in this tenant, and is deleted when no
   membership is left (unless an operator or provider member — not the
   tenant's to delete).
 """
