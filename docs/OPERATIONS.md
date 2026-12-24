@@ -911,7 +911,8 @@ backend. `/readyz` reports `scheduler_last_tick_seconds_ago` for a quick
 look (`null` on an instance that is not the scheduler leader), and
 `scheduler.state`: `running` for a single process; with leader election
 `leader`, `standby`, `waiting` or `stalled` (Redis has not answered for more
-than 30 s and this instance runs no jobs).
+than 30 s and this instance runs no jobs). `/readyz` needs no session, so it
+leaves out the Redis error text; System status and the backend log have it.
 
 ### Host down, and when you hear about it
 

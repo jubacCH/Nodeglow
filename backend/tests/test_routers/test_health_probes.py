@@ -88,6 +88,45 @@ async def test_readyz_reports_a_stalled_scheduler_without_failing(auth_client, m
     assert resp.json()["scheduler"]["jobs_running"] is False
 
 
+class _StalledWithAddressCoordinator(_StalledCoordinator):
+    def status(self):
+        return {**super().status(),
+                "error": "ConnectionError: Error 111 connecting to redis.internal:6379. Connection refused."}
+
+
+async def test_readyz_without_session_reports_no_error_text(auth_client, monkeypatch):
+    """/readyz needs no session. It says that the scheduler is stalled and how
+    long Redis has been silent, but not the error text: that can name internal
+    addresses. The error stays in the signed-in System status and the log."""
+    import scheduler as sched
+
+    client, _sf = auth_client  # real auth, no session, no API key
+    monkeypatch.setattr(sched.extensions.registry, "scheduler_coordinator",
+                        _StalledWithAddressCoordinator())
+    monkeypatch.setattr(sched, "_coordinated", True)
+    resp = await client.get("/readyz")
+    assert resp.status_code == 200
+    assert resp.json()["scheduler"] == {"mode": "leader-election", "state": "stalled",
+                                        "jobs_running": False, "redis_unanswered_seconds": 95}
+    assert "redis.internal" not in resp.text
+    assert "Connection" not in resp.text
+
+
+async def test_readyz_without_session_hides_the_error_of_a_failing_status(auth_client, monkeypatch):
+    import scheduler as sched
+
+    class Broken(_StalledCoordinator):
+        def status(self):
+            raise RuntimeError("redis.internal:6379 unreachable")
+
+    client, _sf = auth_client
+    monkeypatch.setattr(sched.extensions.registry, "scheduler_coordinator", Broken())
+    monkeypatch.setattr(sched, "_coordinated", True)
+    resp = await client.get("/readyz")
+    assert resp.json()["scheduler"]["state"] == "unknown"
+    assert "redis.internal" not in resp.text
+
+
 async def test_readyz_reports_single_instance_scheduler(auth_client, monkeypatch):
     import scheduler as sched
 
@@ -121,3 +160,4 @@ async def test_system_status_shows_a_stalled_scheduler(monkeypatch):
         data = (await client.get("/api/system/status")).json()
     assert data["scheduler"]["state"] == "stalled"
     assert data["scheduler"]["redis_unanswered_seconds"] == 95
+    assert data["scheduler"]["error"] == "ConnectionError: refused"
