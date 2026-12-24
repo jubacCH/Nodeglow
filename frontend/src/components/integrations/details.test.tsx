@@ -20,6 +20,7 @@ import { KubernetesDetail } from './KubernetesDetail';
 import { NetboxDetail } from './NetboxDetail';
 import { NpmDetail } from './NpmDetail';
 import { PhpipamDetail } from './PhpipamDetail';
+import { PortainerDetail } from './PortainerDetail';
 import { ProxmoxDetail } from './ProxmoxDetail';
 import { SpeedtestDetail } from './SpeedtestDetail';
 import { SwisscomDetail } from './SwisscomDetail';
@@ -32,6 +33,7 @@ import hass from './__fixtures__/hass.json';
 import netbox from './__fixtures__/netbox.json';
 import npm from './__fixtures__/npm.json';
 import phpipam from './__fixtures__/phpipam.json';
+import portainer from './__fixtures__/portainer.json';
 import proxmox from './__fixtures__/proxmox.json';
 import speedtest from './__fixtures__/speedtest.json';
 import swisscom from './__fixtures__/swisscom.json';
@@ -64,6 +66,7 @@ const views: [string, ComponentType<{ data: any; configId?: number }>, unknown][
   ['netbox', NetboxDetail, netbox],
   ['npm', NpmDetail, npm],
   ['phpipam', PhpipamDetail, phpipam],
+  ['portainer', PortainerDetail, portainer],
   ['proxmox', ProxmoxDetail, proxmox],
   ['speedtest', SpeedtestDetail, speedtest],
   ['swisscom', SwisscomDetail, swisscom],
@@ -81,6 +84,21 @@ describe('integration detail views', () => {
 
   it.each(views)('%s renders an empty snapshot without crashing', (_name, Detail) => {
     expect(() => text(Detail, {})).not.toThrow();
+  });
+
+  it('portainer shows the environments, containers and stacks the backend sends', () => {
+    const t = text(PortainerDetail, portainer);
+    expect(t).toContain('3 | Environments');
+    expect(t).toContain('1 | Unreachable');
+    expect(t).toContain('7 | Containers');
+    expect(t).toContain('2 | Unhealthy or restarting');
+    expect(t).toContain('5 of 7 running');
+    expect(t).toContain('shop-app-1 | alpine:3 | Up About a minute | shop | 8080→80/tcp');
+    expect(t).toContain('unhealthy | sick');
+    expect(t).toContain('Portainer cannot reach this environment: HTTP 502: Dial tcp: lookup dind2');
+    expect(t).toContain('Containers are read from Docker environments only.');
+    expect(t).toContain('shop | dind1 | Compose | active');
+    expect(t).toContain('old | dind2 | Compose | inactive');
   });
 
   it('ups shows every status flag and the measured values', () => {
