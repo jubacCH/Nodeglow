@@ -341,7 +341,8 @@ async def _phpipam_collect():
 
     with patch.object(PhpIpamClient, "authenticate", AsyncMock()), \
             patch.object(PhpIpamClient, "get_addresses",
-                         AsyncMock(return_value=_PHPIPAM_ADDRESSES)):
+                         AsyncMock(return_value=_PHPIPAM_ADDRESSES)), \
+            patch.object(PhpIpamClient, "get_subnets", AsyncMock(return_value=[])):
         return await PhpIpamIntegration(config={
             "host": "https://ipam.example.com", "app_id": "ng", "app_secret": "tok",
         }).collect()
@@ -398,7 +399,8 @@ async def test_phpipam_sync_of_a_core_config_is_live_as_before(db):
         "host": "https://ipam.example.com", "app_id": "ng", "app_secret": "tok"})
     from integrations.phpipam import PhpIpamClient
 
-    with patch.object(PhpIpamClient, "get_addresses", AsyncMock(return_value=_PHPIPAM_ADDRESSES)):
+    with patch.object(PhpIpamClient, "get_addresses", AsyncMock(return_value=_PHPIPAM_ADDRESSES)), \
+            patch.object(PhpIpamClient, "get_subnets", AsyncMock(return_value=[])):
         out = await sync_phpipam_config(db, cfg)
     assert out == {"added": 3, "merged": 0, "skipped": 2, "errors": []}
     with patch.object(PhpIpamClient, "get_addresses", AsyncMock(side_effect=OSError("down"))):

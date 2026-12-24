@@ -2,29 +2,54 @@
  "addresses_total": 72,
  "addresses_active": 72,
  "addresses_inactive": 0,
- "subnets_count": 8,
+ "subnets_count": 2,
  "addresses": [
   {
    "ip": "192.0.2.10",
    "hostname": "hostname-1",
    "last_seen": "2026-10-29 11:45:01",
    "mac": "",
-   "subnet_id": 8
+   "subnet_id": 8,
+   "subnet": "192.0.2.0/24"
   },
   {
    "ip": "192.0.2.11",
    "hostname": "hostname-2",
    "last_seen": "2026-08-07 16:15:01",
    "mac": "",
-   "subnet_id": 8
+   "subnet_id": 8,
+   "subnet": "192.0.2.0/24"
   },
   {
    "ip": "192.0.2.5",
    "hostname": "hostname-3",
    "last_seen": "2026-10-29 11:45:01",
    "mac": "",
-   "subnet_id": 8
+   "subnet_id": 8,
+   "subnet": "192.0.2.0/24"
   }
  ],
- "source_url": "source_url-1"
+ "source_url": "source_url-1",
+ "subnets": [
+  {
+   "id": 7,
+   "cidr": "192.0.2.0/24",
+   "description": "Lab servers",
+   "section": "Lab",
+   "used": 210,
+   "maxhosts": "254",
+   "percent": 82.7,
+   "threshold": 80
+  },
+  {
+   "id": 8,
+   "cidr": "198.51.100.0/26",
+   "description": "",
+   "section": "Lab",
+   "used": 5,
+   "maxhosts": "62",
+   "percent": 8.1,
+   "threshold": 0
+  }
+ ]
 }

@@ -135,6 +135,12 @@ describe('integration detail views', () => {
     expect(t).toContain(`${phpipam.addresses_active} | Active`);
   });
 
+  it('phpipam lists subnets with their usage and threshold', () => {
+    const t = text(PhpipamDetail, phpipam);
+    expect(t).toContain('192.0.2.0/24 | Lab servers | Lab | 210 used | 82.7 % | 80 %');
+    expect(t).toContain('198.51.100.0/26 | — | Lab | 5 used | 8.1 % | —');
+  });
+
   it('swisscom shows active and total devices', () => {
     const t = text(SwisscomDetail, swisscom);
     expect(t).toContain(`${swisscom.hosts_total} total`);
