@@ -124,7 +124,8 @@ this section describes the git mode.
 
 ### From the UI
 
-**Administration → System status → Software updates → Update now.**
+**Administration** (gear icon at the bottom of the side rail) **→ System status →
+Software updates → Update now.**
 
 The update runs as an observable sequence and the page shows each step live:
 
@@ -801,6 +802,10 @@ the incident list before assuming the platform is healthy.
 
 ### Who tells you when Nodeglow itself is down
 
+> **Not in 2.0.0.** The external monitor, its setting and the warning
+> incident without one come with the next release. On 2.0.0, watch the
+> instance from outside yourself, for example `/health` from another monitor.
+
 Nothing above helps when the scheduler has stopped, the database is gone or
 the host is off: the self-check runs inside the thing that failed. Under
 **Settings, System, External monitor** enter the check URL of a dead-man
@@ -828,6 +833,14 @@ backend. `/readyz` reports `scheduler_last_tick_seconds_ago` for a quick
 look (`null` on an instance that is not the scheduler leader).
 
 ### Host down, and when you hear about it
+
+> **Not in 2.0.0.** 2.0.0 opens no `host_down` incident for a plain single
+> host that is down; it sends a "Host offline: …" notification. Incidents
+> open only when the offline host also has syslog errors
+> (`host_down_syslog`) or a failing integration on it (`integration_host`),
+> for hosts behind a failed parent (`upstream_failure`), and for three or
+> more hosts down at once, in one subnet or across subnets
+> (`multi_host_down`).
 
 A host that fails its checks opens a `host_down` incident, whether the core,
 a probe or an agent watches it. It opens after the offline grace period
@@ -1191,8 +1204,8 @@ it — see [INSTALL.md](INSTALL.md#customising-the-compose-file)).
 | `CORS_ORIGINS` | `nodeglow` | unset | Comma list of origins allowed to call the API cross-origin; not needed for the bundled UI |
 | `DEBUG` | `nodeglow` | unset | `1` serves the OpenAPI docs at `/api/docs` — never in production |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME` | `nodeglow` | unset | OpenTelemetry tracing export (OTLP/HTTP) |
-| `NODEGLOW_SETUP_TOKEN` | `nodeglow` | generated | Token the first-run setup wizard asks for. `install.sh` writes it to `.env` and prints it; otherwise it is generated at start, logged, and stored in `/data/setup-token` until setup is done (passed through by the shipped compose files) |
-| `NODEGLOW_HEARTBEAT_URL` | `nodeglow` | unset | Dead-man check URL, requested once a minute (passed through by the shipped compose files). Unset raises a warning incident; `off` accepts running without a monitor |
+| `NODEGLOW_SETUP_TOKEN` | `nodeglow` | generated | Not in 2.0.0. Token the first-run setup wizard asks for. `install.sh` writes it to `.env` and prints it; otherwise it is generated at start, logged, and stored in `/data/setup-token` until setup is done (passed through by the shipped compose files) |
+| `NODEGLOW_HEARTBEAT_URL` | `nodeglow` | unset | Not in 2.0.0. Dead-man check URL, requested once a minute (passed through by the shipped compose files). Unset raises a warning incident; `off` accepts running without a monitor |
 | `NODEGLOW_INTEGRATION_CONCURRENCY` | `nodeglow` | `8` | Integrations collected in parallel |
 | `NODEGLOW_INTEGRATION_TIMEOUT` | `nodeglow` | `60` | Seconds per integration collect |
 | `NODEGLOW_SPEEDTEST_TIMEOUT` | `nodeglow` | `180` | Seconds per speedtest run |

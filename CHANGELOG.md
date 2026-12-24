@@ -338,6 +338,16 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   through the UI, which do not replace it), the first upgrade with it still
   ends with one harmless syntax error and exit status 2 after it has finished.
   The closing hint names the right place for updates in the UI.
+- The docs no longer end at the setup wizard: a "First steps" section in
+  docs/INSTALL.md, linked from the README and the website, covers the first
+  host, a notification channel, the "Send notifications" switch that is off
+  on a new installation (and that "Send test" does not check), and how long
+  it takes until a down host alerts.
+- The website's "Installation guide" link points to the docs of the latest
+  release instead of `main`, and the README, INSTALL.md and OPERATIONS.md
+  mark what 2.0.0 does not have yet (setup token, `host_down` incident for a
+  single host, external monitor, PagerDuty, Opsgenie and Jira Service
+  Management), so a new installation matches the docs it is installed with.
 - Proxmox backups no longer read as overdue when the API token is read-only
   (`PVEAuditor`). Proxmox hides backup files from such a token without an
   error. Nodeglow now also reads the results from the vzdump task logs, which
