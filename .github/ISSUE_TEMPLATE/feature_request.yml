@@ -42,5 +42,5 @@ body:
     id: version
     attributes:
       label: Nodeglow version
-      description: Optional — the version you use (Settings → System).
+      description: Optional — the version you use (Administration → System status).
       placeholder: e.g. 2.0.0

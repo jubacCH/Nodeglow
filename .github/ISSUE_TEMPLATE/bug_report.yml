@@ -17,7 +17,7 @@ body:
     id: version
     attributes:
       label: Nodeglow version
-      description: Shown under Settings → System, or in the `VERSION` file of a source checkout.
+      description: Shown under Administration → System status, or in the `VERSION` file of a source checkout.
       placeholder: e.g. 2.0.0
     validations:
       required: true
