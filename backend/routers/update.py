@@ -50,6 +50,16 @@ async def _sidecar_post(path: str, timeout: float = 30.0) -> tuple[int, dict]:
         return resp.status_code, data
 
 
+def _not_operator(request: Request) -> JSONResponse | None:
+    """403 unless the request's user may update the installation (core: the
+    admin). Version, release list, run details and backups are the
+    operator's, not every signed-in user's."""
+    from services.tenancy import request_is_operator
+    if not request_is_operator(request):
+        return JSONResponse({"error": "Admin access required"}, status_code=403)
+    return None
+
+
 def _unavailable_state(message: str) -> dict:
     return {
         "run_id": None,
@@ -67,6 +77,8 @@ def _unavailable_state(message: str) -> dict:
 @rate_limit(max_requests=5, window_seconds=60)
 async def check_for_updates(request: Request):
     """Check for available updates via the update sidecar."""
+    if (denied := _not_operator(request)) is not None:
+        return denied
     try:
         headers = _sidecar_headers()
         async with httpx.AsyncClient(timeout=35.0, headers=headers) as client:
@@ -104,10 +116,8 @@ async def check_for_updates(request: Request):
 @rate_limit(max_requests=2, window_seconds=300)
 async def apply_update(request: Request):
     """Apply update via the sidecar (which has Docker socket access)."""
-    # Updating the installation is the operator's (core: the tenant admin).
-    from services.tenancy import request_is_operator
-    if not request_is_operator(request):
-        return JSONResponse({"error": "Admin access required"}, status_code=403)
+    if (denied := _not_operator(request)) is not None:
+        return denied
 
     try:
         from database import AsyncSessionLocal
@@ -150,6 +160,8 @@ async def apply_update(request: Request):
 @rate_limit(max_requests=120, window_seconds=60)
 async def update_status(request: Request):
     """Live state of the current (or last) update run."""
+    if (denied := _not_operator(request)) is not None:
+        return denied
     try:
         _, data = await _sidecar_get("/status")
     except RuntimeError as e:
@@ -170,10 +182,8 @@ async def update_status(request: Request):
 @rate_limit(max_requests=20, window_seconds=60)
 async def list_update_backups(request: Request):
     """Pre-update database dumps kept by the sidecar (admin only)."""
-    # Updating the installation is the operator's (core: the tenant admin).
-    from services.tenancy import request_is_operator
-    if not request_is_operator(request):
-        return JSONResponse({"error": "Admin access required"}, status_code=403)
+    if (denied := _not_operator(request)) is not None:
+        return denied
 
     try:
         _, data = await _sidecar_get("/backups")
