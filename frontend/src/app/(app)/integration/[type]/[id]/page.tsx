@@ -210,7 +210,7 @@ export default function IntegrationDetailPage() {
                 <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
                 <p className="text-ui text-fg-2">
                   Not available in the last collection: <span className="text-fg">{unavailable.join(', ')}</span>.
-                  These parts are left out below rather than shown as empty.
+                  These parts show as unknown or are left out below, not as empty.
                 </p>
               </div>
             </Card>

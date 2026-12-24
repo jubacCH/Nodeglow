@@ -1,0 +1,316 @@
+{
+  "collected_at": "2026-12-24T08:57:57.098247Z",
+  "source_url": "https://netbox.example.com",
+  "version": "4.7.8",
+  "python_version": "3.14.4",
+  "workers_running": 0,
+  "totals": {
+    "sites": 3,
+    "devices": 230,
+    "vms": 4,
+    "prefixes": 6
+  },
+  "device_status": {
+    "active": 220,
+    "failed": 2,
+    "offline": 3,
+    "planned": 5
+  },
+  "vm_status": {
+    "active": 3,
+    "offline": 1
+  },
+  "sites": [
+    {
+      "id": 2,
+      "name": "bern-office",
+      "status": "planned",
+      "region": "",
+      "tenant": "",
+      "device_count": 6
+    },
+    {
+      "id": 3,
+      "name": "old-lab",
+      "status": "retired",
+      "region": "",
+      "tenant": "",
+      "device_count": 3
+    },
+    {
+      "id": 1,
+      "name": "zrh-dc1",
+      "status": "active",
+      "region": "Switzerland",
+      "tenant": "Ops",
+      "device_count": 221
+    }
+  ],
+  "devices": [
+    {
+      "id": 229,
+      "name": "core-fw-1",
+      "status": "failed",
+      "role": "server",
+      "type": "SRV-1U",
+      "site": "zrh-dc1",
+      "tenant": "",
+      "ip4": "192.0.2.1",
+      "ip6": "",
+      "ip": "192.0.2.1"
+    },
+    {
+      "id": 230,
+      "name": "edge-sw-9",
+      "status": "failed",
+      "role": "switch",
+      "type": "SW-48",
+      "site": "bern-office",
+      "tenant": "",
+      "ip4": "",
+      "ip6": "",
+      "ip": ""
+    },
+    {
+      "id": 226,
+      "name": "srv-off-1",
+      "status": "offline",
+      "role": "server",
+      "type": "SRV-1U",
+      "site": "old-lab",
+      "tenant": "",
+      "ip4": "192.0.2.40",
+      "ip6": "",
+      "ip": "192.0.2.40"
+    },
+    {
+      "id": 227,
+      "name": "srv-off-2",
+      "status": "offline",
+      "role": "server",
+      "type": "SRV-1U",
+      "site": "old-lab",
+      "tenant": "",
+      "ip4": "",
+      "ip6": "",
+      "ip": ""
+    },
+    {
+      "id": 228,
+      "name": "srv-off-3",
+      "status": "offline",
+      "role": "server",
+      "type": "SRV-1U",
+      "site": "old-lab",
+      "tenant": "",
+      "ip4": "",
+      "ip6": "",
+      "ip": ""
+    },
+    {
+      "id": 221,
+      "name": "srv-planned-1",
+      "status": "planned",
+      "role": "server",
+      "type": "SRV-1U",
+      "site": "bern-office",
+      "tenant": "",
+      "ip4": "",
+      "ip6": "",
+      "ip": ""
+    },
+    {
+      "id": 222,
+      "name": "srv-planned-2",
+      "status": "planned",
+      "role": "server",
+      "type": "SRV-1U",
+      "site": "bern-office",
+      "tenant": "",
+      "ip4": "",
+      "ip6": "",
+      "ip": ""
+    },
+    {
+      "id": 223,
+      "name": "srv-planned-3",
+      "status": "planned",
+      "role": "server",
+      "type": "SRV-1U",
+      "site": "bern-office",
+      "tenant": "",
+      "ip4": "",
+      "ip6": "",
+      "ip": ""
+    },
+    {
+      "id": 224,
+      "name": "srv-planned-4",
+      "status": "planned",
+      "role": "server",
+      "type": "SRV-1U",
+      "site": "bern-office",
+      "tenant": "",
+      "ip4": "",
+      "ip6": "",
+      "ip": ""
+    },
+    {
+      "id": 225,
+      "name": "srv-planned-5",
+      "status": "planned",
+      "role": "server",
+      "type": "SRV-1U",
+      "site": "bern-office",
+      "tenant": "",
+      "ip4": "",
+      "ip6": "",
+      "ip": ""
+    }
+  ],
+  "vms": [
+    {
+      "id": 2,
+      "name": "vm-db-1",
+      "status": "active",
+      "role": "",
+      "cluster": "pve-zrh",
+      "site": "zrh-dc1",
+      "tenant": "",
+      "ip4": "198.51.100.22",
+      "ip6": "",
+      "ip": "198.51.100.22"
+    },
+    {
+      "id": 3,
+      "name": "vm-nomgmt",
+      "status": "active",
+      "role": "",
+      "cluster": "pve-zrh",
+      "site": "zrh-dc1",
+      "tenant": "",
+      "ip4": "",
+      "ip6": "",
+      "ip": ""
+    },
+    {
+      "id": 4,
+      "name": "vm-old",
+      "status": "offline",
+      "role": "",
+      "cluster": "pve-zrh",
+      "site": "zrh-dc1",
+      "tenant": "",
+      "ip4": "",
+      "ip6": "",
+      "ip": ""
+    },
+    {
+      "id": 1,
+      "name": "vm-web-1",
+      "status": "active",
+      "role": "server",
+      "cluster": "pve-zrh",
+      "site": "zrh-dc1",
+      "tenant": "",
+      "ip4": "198.51.100.21",
+      "ip6": "",
+      "ip": "198.51.100.21"
+    }
+  ],
+  "prefixes": [
+    {
+      "id": 1,
+      "prefix": "10.0.0.0/8",
+      "status": "container",
+      "vrf": "",
+      "scope": "",
+      "tenant": "",
+      "description": "",
+      "utilization": null
+    },
+    {
+      "id": 5,
+      "prefix": "10.20.0.0/16",
+      "status": "deprecated",
+      "vrf": "",
+      "scope": "",
+      "tenant": "",
+      "description": "",
+      "utilization": null
+    },
+    {
+      "id": 2,
+      "prefix": "192.0.2.0/24",
+      "status": "active",
+      "vrf": "",
+      "scope": "zrh-dc1",
+      "tenant": "",
+      "description": "Management",
+      "utilization": null
+    },
+    {
+      "id": 4,
+      "prefix": "203.0.113.0/24",
+      "status": "reserved",
+      "vrf": "",
+      "scope": "",
+      "tenant": "",
+      "description": "",
+      "utilization": null
+    },
+    {
+      "id": 6,
+      "prefix": "2001:db8::/64",
+      "status": "active",
+      "vrf": "",
+      "scope": "",
+      "tenant": "",
+      "description": "",
+      "utilization": null
+    },
+    {
+      "id": 3,
+      "prefix": "198.51.100.0/24",
+      "status": "active",
+      "vrf": "mgmt",
+      "scope": "",
+      "tenant": "Ops",
+      "description": "",
+      "utilization": null
+    }
+  ],
+  "failed_devices": [
+    {
+      "id": 229,
+      "name": "core-fw-1",
+      "status": "failed",
+      "role": "server",
+      "type": "SRV-1U",
+      "site": "zrh-dc1",
+      "tenant": "",
+      "ip4": "192.0.2.1",
+      "ip6": "",
+      "ip": "192.0.2.1"
+    },
+    {
+      "id": 230,
+      "name": "edge-sw-9",
+      "status": "failed",
+      "role": "switch",
+      "type": "SW-48",
+      "site": "bern-office",
+      "tenant": "",
+      "ip4": "",
+      "ip6": "",
+      "ip": ""
+    }
+  ],
+  "truncated": {
+    "sites": false,
+    "devices": false,
+    "vms": false,
+    "prefixes": false
+  },
+  "unavailable": []
+}

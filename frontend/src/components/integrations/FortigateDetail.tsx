@@ -132,19 +132,11 @@ export function FortigateDetail({ data }: { data: FortigateData }) {
   const ipsec = data.ipsec ?? null;
   const licenses = data.licenses ?? null;
   const ha = data.ha;
-  const unavailable = data.unavailable ?? [];
   const tunnelsUp = ipsec ? ipsec.filter((t) => t.state === 'up').length : null;
   const tunnelsDown = ipsec ? ipsec.filter((t) => t.state === 'down').length : null;
 
   return (
     <div className="space-y-6">
-      {unavailable.length > 0 && (
-        <Card as="section" padding="sm">
-          <p className="text-ui text-fg-2">
-            Could not read: <span className="text-fg">{unavailable.join(', ')}</span>. These values show as unknown.
-          </p>
-        </Card>
-      )}
 
       <StatGrid>
         <StatTile label="Sessions" value={formatCount(data.sessions)} />
