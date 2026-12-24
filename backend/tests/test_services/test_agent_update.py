@@ -79,10 +79,23 @@ def test_the_start_never_lies_in_the_future():
     assert got["failed_since"] == NOW.isoformat()
 
 
-def test_an_offset_timestamp_is_stored_as_utc():
-    got = json.loads(upd.merge_status(None, {"error": "e", "failed_since": "2026-12-24T10:00:00+02:00",
-                                             "attempts": 2}, NOW))
-    assert got["failed_since"] == "2026-12-24T08:00:00"
+def test_a_host_clock_that_is_behind_never_makes_one_failed_check_due():
+    """A board without a battery backed clock boots after a weekend off; its
+    first check fails before NTP synced. The agent's start of the failures
+    says days ago: the server counts from its own first failing report."""
+    for skewed in ("2026-12-21T12:00:00Z", "2026-12-24T10:00:00+02:00", "2026-12-24T11:59:00Z"):
+        stored = upd.merge_status(None, {"error": "download failed: connection refused",
+                                         "failed_since": skewed, "attempts": 1}, NOW)
+        assert json.loads(stored)["failed_since"] == NOW.isoformat(), skewed
+        pi = _agent("pi01", stored)
+        assert upd.failing_condition(pi, NOW + timedelta(minutes=1)) is None, skewed
+        # Still failing a day later (by the server's clock): now it is due.
+        later = NOW + upd.FAILING_AFTER
+        pi.update_status = upd.merge_status(pi.update_status, {
+            "error": "download failed: connection refused", "failed_since": skewed,
+            "attempts": 289}, later)
+        assert json.loads(pi.update_status)["failed_since"] == NOW.isoformat(), skewed
+        assert upd.failing_condition(pi, later) is not None, skewed
 
 
 def test_only_a_working_check_or_a_new_version_clears_a_failure():
@@ -119,7 +132,7 @@ def test_a_failure_lapses_after_an_hour_of_heartbeats_without_a_report():
     # A failing report after the lapse starts a new run.
     fresh = json.loads(upd.merge_status(None, {"error": "e", "failed_since": later.isoformat(),
                                                "attempts": 1}, later + timedelta(seconds=2)))
-    assert fresh["failed_since"] == later.isoformat()
+    assert fresh["failed_since"] == (later + timedelta(seconds=2)).isoformat()
 
 
 async def test_a_host_that_was_off_keeps_its_failure_and_its_incident(db):

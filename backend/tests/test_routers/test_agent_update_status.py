@@ -3,6 +3,8 @@
 The agent used to log update failures locally only: an agent could stay on an
 old version for months while the UI looked healthy.
 """
+from datetime import datetime
+
 from models.agent import Agent
 from tests.test_routers.conftest import make_client
 
@@ -10,11 +12,11 @@ RAW_TOKEN = "agent-token-for-update-status-tests"
 FAILING = {"error": "Hash verification failed", "failed_since": "2026-12-20T08:00:00Z", "attempts": 12}
 
 
-async def _seed_agent(sf):
+async def _seed_agent(sf, update_status=None):
     from routers.agents import _hash_agent_token
     async with sf() as db:
         agent = Agent(name="web01", hostname="web01", token=_hash_agent_token(RAW_TOKEN),
-                      platform="linux", agent_version="0.9.0")
+                      platform="linux", agent_version="0.9.0", update_status=update_status)
         db.add(agent)
         await db.commit()
         return agent.id
@@ -36,10 +38,14 @@ async def test_a_reported_update_failure_is_shown_and_cleared_by_a_working_check
         await _report(client)
         assert (await client.get(f"/api/v1/agents/{agent_id}")).json()["update_error"] is None
 
+        before = datetime.utcnow().replace(microsecond=0)
         await _report(client, update=FAILING)
         detail = (await client.get(f"/api/v1/agents/{agent_id}")).json()
-        assert detail["update_error"] == {"error": "Hash verification failed",
-                                          "failed_since": "2026-12-20T08:00:00Z", "attempts": 12}
+        got = detail["update_error"]
+        # Counted from the server's first failing report, not the agent's clock.
+        since = datetime.fromisoformat(got.pop("failed_since").removesuffix("Z"))
+        assert before <= since <= datetime.utcnow()
+        assert got == {"error": "Hash verification failed", "attempts": 12}
         (listed,) = (await client.get("/api/v1/agents")).json()
         assert listed["update_error"]["error"] == "Hash verification failed"
         # Not a metric: kept out of the stored snapshot.
@@ -55,8 +61,6 @@ async def test_a_reported_update_failure_is_shown_and_cleared_by_a_working_check
 
 
 async def _sync_update_incidents(sf):
-    from datetime import datetime
-
     from services import agent_update as upd
     from services import condition_incidents as cond
 
@@ -82,8 +86,13 @@ async def test_an_agent_restart_keeps_the_start_of_the_failures():
     """The order a restarted agent really sends: failing, nothing (no check
     since the start yet), failing again counted from its own start. The
     server keeps the earlier time and the open incident stays open."""
+    import json
+
+    # Failing since days, as the server recorded it.
+    stored = json.dumps({"error": "Hash verification failed", "failed_since": "2026-12-20T08:00:00",
+                         "attempts": 12, "reported_at": "2026-12-20T08:00:00"})
     async with make_client() as (client, sf):
-        agent_id = await _seed_agent(sf)
+        agent_id = await _seed_agent(sf, stored)
         await _report(client, update=FAILING)
         await _sync_update_incidents(sf)
         assert len(await _open_update_incidents(sf)) == 1

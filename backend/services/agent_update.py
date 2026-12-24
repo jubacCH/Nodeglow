@@ -10,8 +10,7 @@ Agents that know about it send ``"update": {"error", "failed_since",
 ``"update": {"ok": true}`` once one succeeds. Before its first check after a
 start an agent leaves the key out: that says nothing, so the server keeps what
 it knew and neither a restart nor a host that was off clears a failure or
-restarts its clock. The
-server keeps the last report on the agent
+restarts its clock. The server keeps the last report on the agent
 (``agents.update_status``), shows it on the agent pages, and after a day of
 failures opens a warning incident (rule ``agent_update_failing``), resolved by
 the same job once the agent reports a working update check.
@@ -94,9 +93,12 @@ def merge_status(stored: Optional[str], reported: Any, now: datetime,
     agent was reinstalled) clears a failure. Anything else without an error
     text (the key missing before the agent's first check, an old agent, a
     malformed value) keeps what is stored; an old agent never reported a
-    failure, so nothing is stored for it. The start of the failures never lies
-    in the future, and survives an agent restart and any downtime: the agent
-    counts from its own start, the server keeps the earlier time. Once
+    failure, so nothing is stored for it. The start of the failures is the
+    server's time of the first failing report, never the agent's
+    ``failed_since``: a host clock that is behind (a board without a battery
+    backed clock after a weekend off, a VM restored from a snapshot) would
+    otherwise turn one failed check into "failing for days". The stored start
+    survives an agent restart and any downtime. Once
     heartbeats have come in without a report for ``KEEP_UNREPORTED`` (counted
     from the first of them, in ``unreported_since``), the failure is dropped.
     """
@@ -116,8 +118,7 @@ def merge_status(stored: Optional[str], reported: Any, now: datetime,
         if now - unreported_since > KEEP_UNREPORTED:
             return None
         return keep
-    since = _parse_ts(reported.get("failed_since")) or now
-    since = min(since, now)
+    since = now
     if previous is not None:
         before = _parse_ts(previous.get("failed_since"))
         if before is not None and before < since:
