@@ -1,6 +1,7 @@
 """Pi-hole integration – DNS stats via Pi-hole API (v5 + v6 support)."""
 from __future__ import annotations
 
+import datetime
 import logging
 
 import httpx
@@ -15,32 +16,89 @@ log = logging.getLogger(__name__)
 # ── API Client ────────────────────────────────────────────────────────────────
 
 
+class PiholeError(Exception):
+    """A collection error worth showing as it is (no secrets in it)."""
+
+
+NO_V6 = object()  # the server has no Pi-hole 6 API: try the v5 one
+
+
+def _status_error(exc: httpx.HTTPStatusError) -> PiholeError:
+    """An HTTP error without the query string: Pi-hole 5 carries the API
+    token in it (``auth=``), and the error is shown in the UI and stored."""
+    req = exc.request
+    return PiholeError(f"HTTP {exc.response.status_code} from {req.url.copy_with(query=None)}")
+
+
 class PiholeAPI:
     def __init__(self, host: str, api_key: str | None = None, verify_ssl: bool = True):
         self.base = host.rstrip("/")
         self.api_key = api_key
         self.verify_ssl = verify_ssl
 
-    async def _try_v6(self, client: httpx.AsyncClient) -> dict | None:
-        """Attempt Pi-hole v6 API. Returns parsed data or None."""
-        # v6 requires authentication via session
-        auth_resp = await client.post(
-            f"{self.base}/api/auth", json={"password": self.api_key or ""})
-        if auth_resp.status_code != 200:
-            log.debug("Pi-hole v6 auth returned %s", auth_resp.status_code)
-            return None
-        auth_data = auth_resp.json()
-        sid = (auth_data.get("session") or {}).get("sid")
-        if not sid:
-            log.debug("Pi-hole v6 auth: no session SID in response: %s", auth_data)
-            return None
+    async def _login_v6(self, client: httpx.AsyncClient):
+        """Log in to the Pi-hole 6 API.
 
-        headers = {"sid": sid}
+        Returns the request headers to use, or ``NO_V6`` if the server has no
+        such API. A Pi-hole 6 without a password answers with a valid session
+        and no SID: then the API is read without one. A refused login raises
+        with Pi-hole's own reason instead of falling back to the v5 API, whose
+        error would hide it.
+        """
+        resp = await client.post(f"{self.base}/api/auth", json={"password": self.api_key or ""})
+        try:
+            session = resp.json().get("session")
+        except Exception:
+            session = None
+        if not isinstance(session, dict):
+            log.debug("Pi-hole v6 auth returned %s without a session", resp.status_code)
+            return NO_V6
+        if session.get("valid"):
+            sid = session.get("sid")
+            return {"sid": sid} if sid else {}
+        reason = str(session.get("message") or "login refused")
+        hint = "Check the password (the web interface password or an app password)."
+        if "another website" in reason:
+            hint = ("Without a password Pi-hole accepts requests for its own names only: use its "
+                    "IP address in the Host URL, or set webserver.domain in Pi-hole to the name used here.")
+        elif session.get("totp"):
+            hint = "Two-factor authentication is on: use an app password instead."
+        # No status code and no "refused" in the text: the UI would add a
+        # generic login or connection hint to it (explain_failure).
+        raise PiholeError(f"Pi-hole did not accept the login: {reason}. {hint}")
+
+    async def _try_v6(self, client: httpx.AsyncClient):
+        """Read the Pi-hole 6 API. Returns parsed data or ``NO_V6``."""
+        headers = await self._login_v6(client)
+        if headers is NO_V6:
+            return NO_V6
+        try:
+            return await self._read_v6(client, headers)
+        finally:
+            if headers.get("sid"):
+                try:
+                    await client.delete(f"{self.base}/api/auth", headers=headers)
+                except Exception:
+                    pass
+
+    async def _read_v6(self, client: httpx.AsyncClient, headers: dict) -> dict:
 
         stats_resp = await client.get(
             f"{self.base}/api/stats/summary", headers=headers)
-        stats_resp.raise_for_status()
+        try:
+            stats_resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise _status_error(exc) from None
         raw = stats_resp.json()
+
+        # The v6 summary does not say whether blocking is on; this does
+        # ("enabled", "disabled", "failed" or "unknown").
+        try:
+            blocking_resp = await client.get(f"{self.base}/api/dns/blocking", headers=headers)
+            if blocking_resp.status_code == 200:
+                raw = {**raw, "blocking": blocking_resp.json().get("blocking")}
+        except Exception:
+            pass
 
         top_resp = await client.get(
             f"{self.base}/api/stats/top_domains", headers=headers,
@@ -87,11 +145,6 @@ class PiholeAPI:
         except Exception:
             pass
 
-        try:
-            await client.delete(f"{self.base}/api/auth", headers=headers)
-        except Exception:
-            pass
-
         return parse_pihole_v6_data(raw, top_queries, top_blocked, local_dns)
 
     async def _try_v5(self, client: httpx.AsyncClient) -> dict:
@@ -108,11 +161,23 @@ class PiholeAPI:
             params["auth"] = self.api_key  # v5-only: query param is the sole option
 
         resp = await client.get(f"{self.base}/admin/api.php", params=params)
-        resp.raise_for_status()
-        raw = resp.json()
+        try:
+            resp.raise_for_status()
+            raw = resp.json()
+        except httpx.HTTPStatusError as exc:
+            raise _status_error(exc) from None
+        except ValueError:
+            raw = None
 
-        if not raw or "status" not in raw:
-            raise ValueError(f"Unexpected Pi-hole v5 response: {raw}")
+        if raw == []:
+            # Pi-hole 5 answers a wrong or missing token with an empty list.
+            raise PiholeError(
+                "Pi-hole 5 did not accept the API token. Copy it from Settings → API "
+                "(\"Show API token\") in the Pi-hole web interface")
+        if not isinstance(raw, dict) or "status" not in raw:
+            raise PiholeError(
+                f"{self.base} answers neither the Pi-hole 6 API (/api) nor the Pi-hole 5 API "
+                "(/admin/api.php); check the Host URL")
 
         top_queries = []
         top_blocked = []
@@ -162,27 +227,14 @@ class PiholeAPI:
 
     async def fetch_all(self) -> dict:
         async with safe_async_client(verify=self.verify_ssl, timeout=10.0, follow_redirects=True) as client:
-            # Try v6 first (check if /api/auth endpoint exists)
-            v6_error = None
             try:
                 result = await self._try_v6(client)
-                if result is not None:
+                if result is not NO_V6:
                     return result
-            except Exception as exc:
-                v6_error = exc
-                log.debug("Pi-hole v6 attempt failed: %s", exc)
-
-            # Fall back to v5
-            try:
                 return await self._try_v5(client)
-            except Exception as v5_error:
-                # If both fail, report the most relevant error
-                if v6_error:
-                    raise ValueError(
-                        f"Pi-hole v6 failed: {v6_error}; v5 fallback also failed: {v5_error}"
-                    ) from v5_error
-                raise
-
+            except httpx.TransportError as exc:
+                # Often without text, and the text could carry a v5 token URL.
+                raise PiholeError(f"{type(exc).__name__} while requesting {self.base}") from None
 
     async def health_check(self) -> bool:
         try:
@@ -218,7 +270,6 @@ def parse_pihole_data(raw: dict, top_queries: list, top_blocked: list, local_dns
             mins = relative.get("minutes", 0)
             gravity_str = f"{days}d {hours}h {mins}m ago"
         elif gravity.get("absolute"):
-            import datetime
             ts = gravity["absolute"]
             try:
                 gravity_str = datetime.datetime.utcfromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
@@ -237,6 +288,13 @@ def parse_pihole_data(raw: dict, top_queries: list, top_blocked: list, local_dns
     }
 
 
+def _utc_minutes(ts) -> str:
+    try:
+        return datetime.datetime.fromtimestamp(int(ts), datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+
+
 def parse_pihole_v6_data(raw: dict, top_queries: list, top_blocked: list, local_dns: list | None = None) -> dict:
     queries = raw.get("queries", {})
     gravity = raw.get("gravity", {})
@@ -246,8 +304,16 @@ def parse_pihole_v6_data(raw: dict, top_queries: list, top_blocked: list, local_
     blocked_today = int(queries.get("blocked", 0))
     blocked_pct = float(queries.get("percent_blocked", 0.0))
     domains_blocked = int(gravity.get("domains_being_blocked", 0))
-    unique_clients = int(clients.get("unique", 0))
-    status = "enabled" if raw.get("blocking", {}).get("enabled", True) else "disabled"
+    # FTL 6 reports clients as {"active", "total"}; "active" matches v5's
+    # unique_clients (seen in the last 24 hours).
+    unique_clients = int(clients.get("active", clients.get("unique", 0)) or 0)
+    blocking = raw.get("blocking")
+    if isinstance(blocking, str) and blocking:
+        status = blocking
+    elif isinstance(blocking, dict) and "enabled" in blocking:
+        status = "enabled" if blocking["enabled"] else "disabled"
+    else:
+        status = "unknown"
 
     return {
         "status": status, "queries_today": queries_today,
@@ -256,7 +322,7 @@ def parse_pihole_v6_data(raw: dict, top_queries: list, top_blocked: list, local_
         "dns_queries_all_types": queries_today,
         "reply_types": {}, "top_queries": top_queries,
         "top_blocked": top_blocked, "clients": unique_clients,
-        "gravity_last_updated": "", "api_version": 6,
+        "gravity_last_updated": _utc_minutes(gravity.get("last_update")), "api_version": 6,
         "local_dns": local_dns or [],
     }
 

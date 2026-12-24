@@ -49,8 +49,7 @@ PUBLIC_ROUTES = {
     ("GET", "/agents/download/{platform}"),
 }
 
-# Public routes a plugin adds (ee): public when present, no stale check
-# (they are absent from a build without ee/).
+# Public routes of features/ (registered through extensions.py, no stale check)
 PLUGIN_PUBLIC_ROUTES = {
     # Single sign-on: the provider sends the browser back here. Authenticated
     # by the flow's state together with the flow cookie of the browser that

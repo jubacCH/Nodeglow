@@ -1,8 +1,8 @@
 """Single sign-on per tenant: identity providers, linked identities, flow state.
 
 See ``docs/specs/2026-11-14-sso-per-tenant-design.md``. Schema only in the
-core, like ``provider_memberships`` and ``support_grants``: the enterprise
-package (``nodeglow_ee.sso``) reads and writes these tables. All three are
+models, like ``provider_memberships`` and ``support_grants``: the package
+``features.sso`` reads and writes these tables. All three are
 tenant-owned, so they get the tenant filter, the composite parent keys and
 the row-level-security policy like every tenant table; in tenant A's
 context B's providers cannot even be read.

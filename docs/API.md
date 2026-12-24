@@ -50,7 +50,6 @@ already understand API keys; opening v2 to them is a middleware change.
   value is a `400` that lists the allowed ones.
 - Errors are `{"detail": "…"}` (FastAPI) or, from the middleware,
   `{"error": "…"}`.
-- The endpoints of the `ee/` features do not exist in the community edition.
   AI endpoints answer `409 {"code": "ai_disabled"}` until an admin opts in.
 
 ## Host state

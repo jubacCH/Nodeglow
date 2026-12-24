@@ -42,9 +42,8 @@ from that experience, not from a load test.
   self-check raises an incident when a job stops completing.
 - Scaling out is not supported out of the box. `REDIS_URL` makes the rate
   limiter multi-process safe; scheduler leader election across several
-  backend processes (only one runs the jobs) comes with `ee/` and runs
-  whenever `REDIS_URL` reaches the backend. Without `ee/` the backend runs
-  single-instance and logs a warning when `REDIS_URL` is set. With leader
+  backend processes (only one runs the jobs) runs whenever `REDIS_URL`
+  reaches the backend. With leader
   election, jobs only run on the instance that holds the Redis lease: while
   Redis does not answer, an instance without the lease runs no checks and
   sends no alerts. After 30 s it logs an ERROR, System status shows
@@ -54,10 +53,8 @@ from that experience, not from a load test.
   that field. Do not set `REDIS_URL` for a single backend process. The syslog listener and the shipped compose
   files assume a single backend either way, and they do not pass `REDIS_URL`
   to the backend — see [Advanced backend settings](#advanced-backend-settings).
-- Edition: the image built by the shipped compose file includes the
-  features in `ee/` (see [LICENSING.md](../LICENSING.md)); the log line
-  `Nodeglow edition: ...` at startup and `GET /api/v2/features` show which
-  build is running. No key is needed; each feature stays off until it is
+- Features: every image includes HA, AI, multi-tenancy and SSO (see
+  [LICENSING.md](../LICENSING.md)); `GET /api/v2/features` lists them. No key is needed; each feature stays off until it is
   configured (see [Former license keys](#former-license-keys)).
 
 ### Ports and firewall
@@ -169,7 +166,7 @@ change.
 `git checkout main` in the installation directory.
 
 **`The updater's Docker CLI has no buildx plugin`** — the updater image predates
-the plugin, and the backend build needs BuildKit for its `ee` build context.
+the plugin, and `docker compose build` needs it.
 Rebuild the updater once by hand in the installation directory:
 `docker compose build updater && docker compose up -d --no-deps updater`.
 
@@ -1024,7 +1021,7 @@ request, so an error a user reports can be found with
 
 ## Former license keys
 
-Up to 2.0 the features in `ee/` (HA scheduler, Glow, AI postmortems, the AI
+Up to 2.0 the enterprise features (HA scheduler, Glow, AI postmortems, the AI
 daily summary, multi-tenancy, single sign-on) needed a license key. Since 2.1
 no key is needed and there is no license check: each feature is usable by
 everybody and stays off until it is configured (AI: the opt-in and a
@@ -1267,7 +1264,6 @@ it — see [INSTALL.md](INSTALL.md#customising-the-compose-file)).
 | `DNS_CACHE_TTL` | `nodeglow` | `60` | Seconds DNS lookups of check targets are cached; `0` disables |
 | `LDAP_CA_CERTS_FILE` | `nodeglow` | unset | CA bundle for LDAPS when not set in the LDAP settings |
 | `GEOIP_DB_PATH` | `nodeglow` | `/data/geoip/GeoLite2-City.mmdb` | Alternative GeoLite2 database file |
-| `NODEGLOW_EE_PATH` | `nodeglow` | set by the image | Where the enterprise plugin source lives |
 | `NODEGLOW_COSIGN_IDENTITY_REGEXP`, `NODEGLOW_COSIGN_OIDC_ISSUER` | `updater` | this repository's release workflow | Signing identity accepted in image mode — only for your own signed builds |
 
 Retention is configured in the UI under Settings, not through the environment:

@@ -48,7 +48,7 @@ from services import clickhouse_client as _ch
 from services.tenancy import system_scope, tenant_scope, tenant_tables
 from tests.test_routers.conftest import make_client
 
-# The walk runs with the tenancy backend the ee plugin registered (if any):
+# The walk runs with the tenancy backend features.tenancy registered:
 # the gating suite covers the backend that serves production.
 pytestmark = pytest.mark.ee_tenancy
 
@@ -385,12 +385,6 @@ INSTALLATION_ROUTES = {
 }
 
 
-def _ee_loaded() -> bool:
-    import ee_loader
-
-    return ee_loader._source_tree() is not None
-
-
 # ee tenant lifecycle (phase 9): the operator manages tenants — names, plans,
 # member counts and status of every tenant, no tenant data.
 EE_INSTALLATION_ROUTES = {
@@ -404,8 +398,7 @@ EE_INSTALLATION_ROUTES = {
     ("POST", "/api/tenants/{tenant_id}/cancel-deletion"):
         "operator-only cancellation of a scheduled deletion (ee lifecycle)",
 }
-if _ee_loaded():
-    INSTALLATION_ROUTES.update(EE_INSTALLATION_ROUTES)
+INSTALLATION_ROUTES.update(EE_INSTALLATION_ROUTES)
 
 # Routes that never resolve a tenant from the session (public, token-authenticated
 # or authentication itself) — not walked here; the header check does not apply.
@@ -436,8 +429,7 @@ TENANTLESS_ROUTES = {
 EE_TENANTLESS_ROUTES = {
     ("GET", "/api/auth/sso/callback"): "sign-in callback; tenant from the flow row (test_sso_flow.py)",
 }
-if _ee_loaded():
-    TENANTLESS_ROUTES.update(EE_TENANTLESS_ROUTES)
+TENANTLESS_ROUTES.update(EE_TENANTLESS_ROUTES)
 
 # Path keys that are content, not row ids: the same log template (same text,
 # same hash) can exist in both tenants, so B's hash is no secret of B's and
@@ -772,7 +764,7 @@ async def _real_clickhouse_path(fake: FakeClickHouse):
     patches += [patch(f"services.clickhouse_client.{name}", new=fn)
                 for name, fn in _REAL_CH_INSERTS.items()]
     for name, mod in list(sys.modules.items()):
-        if not name.startswith(("routers", "services", "scheduler", "nodeglow_ee", "main",
+        if not name.startswith(("routers", "services", "scheduler", "features", "main",
                                 "notifications")):
             continue
         for attr, val in list(vars(mod).items()):
@@ -1036,7 +1028,6 @@ async def test_the_core_collects_no_probe_config_of_either_tenant(env):
 @pytest.fixture
 def fake_ai():
     """A fake AI provider recording every prompt."""
-    nodeglow_ee = pytest.importorskip("nodeglow_ee")  # noqa: F841
     from services import ai_client
 
     prompts: list[str] = []
@@ -1050,11 +1041,8 @@ def fake_ai():
 
     real = ai_client.generate_completion
     patches = [patch.object(ai_client, "generate_completion", completion)]
-    for name in ("nodeglow_ee.ai.postmortem", "nodeglow_ee.ai.glow", "nodeglow_ee.ai.daily_summary"):
-        try:
-            __import__(name)
-        except ImportError:
-            continue
+    for name in ("features.ai.postmortem", "features.ai.glow", "features.ai.daily_summary"):
+        __import__(name)
     for mod in list(_sys.modules.values()):
         if mod is not None and getattr(mod, "generate_completion", None) is real \
                 and mod is not ai_client:
@@ -1128,7 +1116,7 @@ async def test_the_canaries_are_reachable_from_their_own_tenant(env):
                  "/settings/notifications/history", "/api/v1/audit", "/api/users",
                  "/api/v1/maintenance-windows", "/api/subnet-scanner/page-data",
                  "/syslog/api/templates", "/api/agents/install-tokens", "/api/v1/keys",
-                 *(["/api/support-access"] if _ee_loaded() else [])):
+                 "/api/support-access"):
         resp = await _call(env.client, "GET", path, auth=auth)
         assert resp.status_code == 200, f"{path}: {resp.status_code} {resp.text[:200]}"
         seen += CANARY in resp.text

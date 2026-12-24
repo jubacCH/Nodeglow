@@ -854,18 +854,18 @@ ROUTER_TESTS_ON_PG = [
     "tests/test_routers/test_tenant_isolation.py",
     # Phase 9 (ee): lifecycle incl. the RLS check for the second tenant,
     # support access, and the purge of every tenant-owned table under RLS.
-    "../ee/backend/tests/test_tenancy_lifecycle.py",
-    "../ee/backend/tests/test_tenancy_support.py",
-    "../ee/backend/tests/test_tenancy_purge.py",
+    "tests/test_features/test_tenancy_lifecycle.py",
+    "tests/test_features/test_tenancy_support.py",
+    "tests/test_features/test_tenancy_purge.py",
     # Phase 9 hardening: shared identities, installation AI keys, support
     # access without IAM, default tenant plan, fail-closed retention cap.
-    "../ee/backend/tests/test_tenancy_hardening.py",
+    "tests/test_features/test_tenancy_hardening.py",
     # Single sign-on administration (052): providers of another tenant are
     # invisible under RLS too, secrets under the tenant key, delete cascade.
-    "../ee/backend/tests/test_sso_admin.py",
+    "tests/test_features/test_sso_admin.py",
     # Single sign-on test sign-in (053): flow rows of another tenant are
     # invisible, the callback finds its flow before any tenant is known.
-    "../ee/backend/tests/test_sso_flow.py",
+    "tests/test_features/test_sso_flow.py",
     # Phase 10: probe syslog relay (a probe of A never writes into B, site
     # scoping) with the composite site FKs and RLS of a real database.
     "tests/test_routers/test_probe_syslog_relay_api.py",

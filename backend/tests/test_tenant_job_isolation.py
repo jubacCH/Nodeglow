@@ -46,7 +46,7 @@ A, B = 1, 2
 
 
 # Every per-tenant job of scheduler.py. The ee daily AI summary has the same
-# test in ee/backend/tests/test_daily_summary_isolation.py.
+# test in tests/test_features/test_daily_summary_isolation.py.
 JOBS = [
     "run_ping_checks", "run_integration_checks", "run_correlation", "run_alert_rules",
     "run_log_intelligence", "run_log_analytics", "run_snmp_polls", "run_port_discovery",
@@ -201,7 +201,7 @@ def boundaries(sf):
     holders = [m for m in list(sys.modules.values())
                if m is not None and getattr(m, "__name__", "").startswith(
                    ("services.", "routers.", "models", "database", "scheduler", "notifications",
-                    "nodeglow_ee")) and hasattr(m, "AsyncSessionLocal")]
+                    "features")) and hasattr(m, "AsyncSessionLocal")]
     with ExitStack() as stack:
         for mod in holders:
             stack.enter_context(patch.object(mod, "AsyncSessionLocal", sf))
@@ -220,10 +220,8 @@ def boundaries(sf):
         stack.enter_context(patch.object(notifications, "_send_email", email))
         from services import ai_client
 
-        try:  # bound at import time there; load it now so the patch reaches it
-            import nodeglow_ee.ai.postmortem  # noqa: F401
-        except ImportError:
-            pass
+        # bound at import time there; load it now so the patch reaches it
+        import features.ai.postmortem  # noqa: F401
         real_completion = ai_client.generate_completion
         stack.enter_context(patch.object(ai_client, "generate_completion", completion))
         for mod in [m for m in list(sys.modules.values()) if m is not None]:
@@ -258,8 +256,8 @@ def boundaries(sf):
 async def _run(job_name: str):
     import scheduler
 
-    if job_name == "daily_ai_summary":  # ee (ee/backend/tests)
-        from nodeglow_ee.ai import daily_summary as ee
+    if job_name == "daily_ai_summary":  # features/ai (tests/test_features)
+        from features.ai import daily_summary as ee
 
         with patch("services.ai_config.load_ai_config", AsyncMock(return_value=_AiCfg())), \
                 patch.object(ee, "load_ai_config", AsyncMock(return_value=_AiCfg()), create=True):

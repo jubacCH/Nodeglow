@@ -202,8 +202,8 @@ def test_preflight_passes(tmp_path):
 
 
 def test_preflight_requires_buildx(tmp_path):
-    # The backend build uses a named build context (ee/), which the classic
-    # builder cannot do: without buildx the update would fail at "build",
+    # `docker compose build` needs the buildx plugin: without it the update
+    # would fail at "build",
     # after the backup and the pull. Stop before anything changes.
     missing = CmdResult(1, "", "docker: 'buildx' is not a docker command.")
     ctx = make_ctx(tmp_path, run_cmd=_git_responder({("docker", "buildx", "version"): missing}))

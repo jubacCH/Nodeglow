@@ -25,18 +25,68 @@ class TechnitiumAPI:
         resp.raise_for_status()
         body = resp.json()
         if body.get("status") != "ok":
-            raise ValueError(f"{endpoint}: {body.get('errorMessage') or body.get('status')}")
+            raise TechnitiumError(endpoint, str(body.get("status") or ""), body.get("errorMessage") or "")
         return body.get("response") or {}
 
     async def fetch_all(self) -> dict:
         async with safe_async_client(verify=self.verify_ssl, timeout=10.0, follow_redirects=True) as client:
-            stats, settings, cluster, update = await asyncio.gather(
+            results = await asyncio.gather(
                 self._get(client, "dashboard/stats/get", type="LastDay"),
                 self._get(client, "settings/get"),
                 self._get(client, "admin/cluster/state"),
                 self._get(client, "user/checkForUpdate"),
+                return_exceptions=True,
             )
-        return parse_technitium_data(stats, settings, cluster, update)
+        raise_for_results(results)
+        return parse_technitium_data(*results)
+
+
+class TechnitiumError(ValueError):
+    """An answer with HTTP 200 whose ``status`` is not ``ok``.
+
+    Technitium reports a bad token or a missing permission this way, not with
+    an HTTP status code.
+    """
+
+    def __init__(self, endpoint: str, status: str, message: str):
+        self.endpoint = endpoint
+        self.status = status
+        super().__init__(f"{endpoint}: {message or status}")
+
+    @property
+    def access_denied(self) -> bool:
+        return self.status == "error" and "access was denied" in str(self).lower()
+
+
+# The section of Technitium's permissions (Administration → Permissions) each
+# call needs "View" on; user/checkForUpdate is open to every user.
+_SECTIONS = {
+    "dashboard/stats/get": "Dashboard",
+    "settings/get": "Settings",
+    "admin/cluster/state": "Administration",
+}
+
+
+def raise_for_results(results: list) -> None:
+    """Turn the failed calls of one collection into one error an operator can act on."""
+    errors = [r for r in results if isinstance(r, BaseException)]
+    if not errors:
+        return
+    api_errors = [e for e in errors if isinstance(e, TechnitiumError)]
+    if any(e.status == "invalid-token" for e in api_errors):
+        raise ValueError(
+            "Technitium rejected the API token (invalid, expired or deleted). Create a new one "
+            "in the Technitium web console (user menu → Create API Token) and enter it here."
+        )
+    denied = [e for e in api_errors if e.access_denied]
+    if denied and len(denied) == len(errors):
+        sections = ", ".join(sorted({_SECTIONS.get(e.endpoint, e.endpoint) for e in denied}))
+        raise ValueError(
+            f"The API token's user may not view: {sections}. Give it View permission on "
+            "these sections in Technitium (Administration → Permissions) or use a token "
+            "of an administrator."
+        )
+    raise errors[0]
 
 
 # ── Parser ────────────────────────────────────────────────────────────────────
@@ -79,7 +129,8 @@ def parse_technitium_data(stats: dict, settings: dict, cluster: dict, update: di
         "server_failures_today": int(s.get("totalServerFailure", 0)),
         "nxdomain_today": int(s.get("totalNxDomain", 0)),
         "clients": int(s.get("totalClients", 0)),
-        "domains_blocked": int(s.get("blockListZones", 0)),
+        # Domains from block lists plus the ones blocked by hand (Blocked zones).
+        "domains_blocked": int(s.get("blockListZones", 0)) + int(s.get("blockedZones", 0)),
         "zones": int(s.get("zones", 0)),
         "cached_entries": int(s.get("cachedEntries", 0)),
         "blocklist_next_update": settings.get("blockListNextUpdatedOn") or "",

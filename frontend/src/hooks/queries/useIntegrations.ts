@@ -22,3 +22,38 @@ export function useIntegration(id: number) {
     refetchInterval: 60_000,
   });
 }
+
+export interface ConfigField {
+  key: string;
+  label: string;
+  field_type: string;
+  placeholder: string;
+  required: boolean;
+  default: string | number | boolean;
+  options: { value: string; label: string }[] | null;
+}
+
+export interface IntegrationFields {
+  type: string;
+  display_name: string;
+  description: string;
+  fields: ConfigField[];
+}
+
+/** Config schema and display name of an integration type. Rarely changes. */
+export function useIntegrationFields(type: string) {
+  return useQuery({
+    queryKey: ['integration-fields', type],
+    queryFn: () => get<IntegrationFields>(`/api/integration/${type}/fields`),
+    enabled: !!type,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/**
+ * The type's display name ("NetBox"); the capitalised slug only while the
+ * schema is loading or could not be fetched.
+ */
+export function integrationDisplayName(type: string, fields?: Pick<IntegrationFields, 'display_name'> | null): string {
+  return fields?.display_name || (type ? type.charAt(0).toUpperCase() + type.slice(1) : '');
+}

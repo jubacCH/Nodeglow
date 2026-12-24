@@ -1481,7 +1481,7 @@ async def list_integrations(
     all_snaps = await snap_svc.get_latest_batch_all(db)
 
     from scheduler import _STANDBY_MARKER
-    from services.integration_alerts import open_counts
+    from services.integration_alerts import explain_failure, open_counts
     incident_counts = await open_counts(db, configs)
     out = []
     for cfg in configs:
@@ -1497,7 +1497,7 @@ async def list_integrations(
             display_error = None
         elif snap:
             status = "error"
-            display_error = snap.error
+            display_error = explain_failure(snap.error)
         else:
             status = "no_data"
             display_error = None
@@ -1531,7 +1531,7 @@ async def get_integration(
     data = json.loads(snap.data_json) if snap and snap.data_json else None
 
     from scheduler import _STANDBY_MARKER
-    from services.integration_alerts import open_incidents_for
+    from services.integration_alerts import explain_failure, open_incidents_for
     is_standby = bool(snap and snap.ok and snap.error == _STANDBY_MARKER)
     incidents = sorted(await open_incidents_for(db, cfg),
                        key=lambda i: (i.severity != "critical", i.created_at or datetime.min))
@@ -1545,7 +1545,7 @@ async def get_integration(
         "is_standby": is_standby,
         "ok": snap.ok if snap else False,
         "timestamp": iso(snap.timestamp) if snap else None,
-        "error": (snap.error if snap and not snap.ok else None) if not is_standby else None,
+        "error": explain_failure(snap.error) if snap and not snap.ok and not is_standby else None,
         "data_json": data,
         "open_incidents": [
             {"id": i.id, "title": i.title, "severity": i.severity, "status": i.status,
@@ -2631,9 +2631,8 @@ async def set_watched_services(
 
 
 # ── AI status ────────────────────────────────────────────────────────────────
-# The AI features themselves (Glow chat, postmortems, daily summary) are
-# enterprise features (ee/backend/nodeglow_ee/ai); the opt-in and provider
-# settings they build on are core.
+# The AI features themselves (Glow chat, postmortems, daily summary) live in
+# features/ai; the opt-in and provider settings they build on are here.
 
 
 @router.get("/ai/status", summary="Whether AI features are enabled")

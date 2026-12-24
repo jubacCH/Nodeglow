@@ -157,6 +157,7 @@ from database import (
 from models.integration import IntegrationConfig, Snapshot
 from integrations import get_meta as _int_meta
 from services import snapshot as snap_svc
+from services.integration_alerts import explain_failure
 from services import predictions as pred_svc
 from services import health as health_svc
 
@@ -580,7 +581,7 @@ async def dashboard(request: Request, db: AsyncSession = Depends(get_db)):
             "url": url,
             "color": meta["color"],
             "ok": snap.ok if snap else None,
-            "error": snap.error if snap and not snap.ok else None,
+            "error": explain_failure(snap.error) if snap and not snap.ok else None,
             "cached_at": snap.timestamp if snap else None,
         })
 

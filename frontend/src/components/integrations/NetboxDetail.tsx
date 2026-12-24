@@ -109,23 +109,18 @@ function tableMeta(shown: number, total: number | null | undefined): string {
 
 export function NetboxDetail({ data }: { data: NetboxData }) {
   const totals = data.totals ?? {};
-  const unavailable = data.unavailable ?? [];
   const truncated = Object.entries(data.truncated ?? {}).filter(([, v]) => v === true).map(([k]) => LABELS[k] ?? k);
   const devices = data.devices ?? null;
   const vms = data.vms ?? null;
   const prefixes = data.prefixes ?? null;
+  // NetBox's prefix API carries no utilisation (checked against 4.7.8), so the
+  // column only shows when the snapshot has a value for at least one prefix.
+  const showUtilization = (prefixes ?? []).some((p) => isNum(p.utilization));
   const sites = data.sites ?? null;
   const failed = data.failed_devices ?? null;
 
   return (
     <div className="space-y-6">
-      {unavailable.length > 0 && (
-        <Card as="section" padding="sm">
-          <p className="text-ui text-fg-2">
-            Could not read: <span className="text-fg">{unavailable.join(', ')}</span>. These values show as unknown.
-          </p>
-        </Card>
-      )}
 
       {truncated.length > 0 && (
         <Card as="section" padding="sm">
@@ -246,7 +241,7 @@ export function NetboxDetail({ data }: { data: NetboxData }) {
                 <Th>VRF</Th>
                 <Th>Scope</Th>
                 <Th>Description</Th>
-                <Th numeric>Utilisation</Th>
+                {showUtilization && <Th numeric>Utilisation</Th>}
               </Tr>
             </THead>
             <TBody>
@@ -257,7 +252,7 @@ export function NetboxDetail({ data }: { data: NetboxData }) {
                   <Td muted>{p.vrf || '—'}</Td>
                   <Td muted>{p.scope || '—'}</Td>
                   <Td muted className="max-w-[240px] truncate">{p.description || '—'}</Td>
-                  <Td numeric muted>{isNum(p.utilization) ? `${p.utilization.toFixed(1)} %` : '—'}</Td>
+                  {showUtilization && <Td numeric muted>{isNum(p.utilization) ? `${p.utilization.toFixed(1)} %` : '—'}</Td>}
                 </Tr>
               ))}
             </TBody>

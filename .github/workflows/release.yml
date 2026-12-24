@@ -170,7 +170,7 @@ jobs:
           - name: backend
             image: nodeglow-backend
             context: backend
-            build-contexts: ee=ee
+            build-contexts: ""
             licenses: AGPL-3.0-only
             description: Nodeglow backend
           - name: frontend

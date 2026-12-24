@@ -1,8 +1,8 @@
 """The settings registry: every key the code uses is declared, and keys are
 routed to the right table and fail closed (multi-tenancy phase 3).
 
-The static part walks the source of the core (``backend/``, tests excluded)
-and of ``ee/backend/nodeglow_ee``: every key passed to ``get_setting`` /
+The static part walks the source of the backend (``backend/``, tests
+excluded): every key passed to ``get_setting`` /
 ``set_setting`` or used to build a ``Setting`` / ``TenantSetting`` row must
 resolve to a declared key — literals, module-level constants (also imported
 ones, by name), tuples of them, loop variables over those, and f-strings
@@ -22,7 +22,6 @@ from services import settings_registry as reg
 from services.tenancy import TenantContextError, system_scope, tenant_scope
 
 BACKEND = Path(__file__).resolve().parent.parent
-EE = BACKEND.parent / "ee" / "backend" / "nodeglow_ee"
 
 # (relative path, unparsed key expression) -> why it is fine.
 DYNAMIC_KEY_SITES: dict[tuple[str, str], str] = {
@@ -46,16 +45,11 @@ def _sources() -> list[Path]:
              if "tests" not in p.relative_to(BACKEND).parts
              and "alembic" not in p.relative_to(BACKEND).parts
              and "static" not in p.relative_to(BACKEND).parts]
-    if EE.is_dir():
-        files += list(EE.rglob("*.py"))
     return files
 
 
 def _rel(path: Path) -> str:
-    try:
-        return path.relative_to(BACKEND).as_posix()
-    except ValueError:
-        return "ee/" + path.relative_to(EE.parent).as_posix()
+    return path.relative_to(BACKEND).as_posix()
 
 
 def _module_constants(trees: dict[Path, ast.Module]) -> dict[str, list]:

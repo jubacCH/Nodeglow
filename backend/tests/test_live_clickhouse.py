@@ -320,7 +320,7 @@ async def test_purge_deletes_every_row_of_one_tenant_and_nothing_else(ch):
     """The ee purge: a lightweight DELETE per tenant table, confined to the
     tenant; another tenant's rows (same host ids) stay. Tenant ids are unique
     to this run — the tables are shared with the other live tests."""
-    purge = pytest.importorskip("nodeglow_ee.tenancy.purge")
+    from features.tenancy import purge
     gone, kept = random.randint(10**6, 2 * 10**6), random.randint(2 * 10**6, 3 * 10**6)
     host = random.randint(10**8, 2 * 10**8)
     now = datetime.utcnow()

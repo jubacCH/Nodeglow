@@ -351,7 +351,9 @@ def explain_failure(error: str | None) -> str:
         hint = "The system itself reports an error. Check it directly."
     elif "decryption failed" in low:
         hint = "The stored credentials cannot be read. Enter them again in the integration's settings."
-    elif "certificate" in low:
+    elif "certificate verify" in low:
+        # A TLS failure ("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify
+        # failed: ..."), not any message that names certificates.
         hint = ("The TLS certificate is not trusted. Renew it, or turn certificate "
                 "verification off in the integration's settings.")
     elif "timed out" in low or "timeout" in low:

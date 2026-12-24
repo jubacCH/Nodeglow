@@ -14,7 +14,7 @@ import { buttonClasses } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { QueryErrorState, StaleDataBanner } from '@/components/ui/QueryState';
-import { useIntegration } from '@/hooks/queries/useIntegrations';
+import { integrationDisplayName, useIntegration, useIntegrationFields } from '@/hooks/queries/useIntegrations';
 import { timeAgo } from '@/lib/utils';
 import { ProxmoxDetail } from '@/components/integrations/ProxmoxDetail';
 import { UnifiDetail } from '@/components/integrations/UnifiDetail';
@@ -101,7 +101,8 @@ export default function IntegrationDetailPage() {
   const { data: snapshot, isLoading } = query;
   const extras = (snapshot ?? {}) as SnapshotExtras;
 
-  const typeLabel = type.charAt(0).toUpperCase() + type.slice(1);
+  const { data: fieldsData } = useIntegrationFields(type);
+  const typeLabel = integrationDisplayName(type, fieldsData);
   const name = extras.name ?? `${typeLabel} #${id}`;
   useEffect(() => { document.title = `${name} | Nodeglow`; }, [name]);
 
@@ -210,7 +211,7 @@ export default function IntegrationDetailPage() {
                 <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
                 <p className="text-ui text-fg-2">
                   Not available in the last collection: <span className="text-fg">{unavailable.join(', ')}</span>.
-                  These parts are left out below rather than shown as empty.
+                  These parts show as unknown or are left out below, not as empty.
                 </p>
               </div>
             </Card>

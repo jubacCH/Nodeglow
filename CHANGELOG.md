@@ -244,6 +244,17 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   probe-only.
 
 ### Changed
+- HA, AI, multi-tenancy and SSO are part of the backend itself
+  (`backend/features/`); the `ee/` directory, its plugin loader and the `ee`
+  build context are gone. A source install builds the backend image from
+  `backend/` alone, and `NODEGLOW_EE_PATH` is no longer read. Behaviour and
+  database schema are unchanged (#152).
+- The integration table in the README and on the website says per integration
+  which version of the real product it was last tested against, and marks the
+  ones that never ran against a real system. The AdGuard Home and Gitea rows now
+  describe what is actually collected (AdGuard Home shows no filter lists).
+  NetBox has been tested against NetBox 4.7.8 (v1 and v2 tokens, a token
+  without some permissions, host import).
 - One backend image. Releases publish `nodeglow-backend` only, labelled
   `AGPL-3.0-only`; the community build is gone. Installations of either 2.0.0
   image need nothing: the updater and `install.sh` switch them to
@@ -436,6 +447,45 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Nginx Proxy Manager: a proxy host, redirection, stream or 404 host whose
+  nginx configuration NPM could not load (NPM shows it as "Offline") was
+  listed as enabled. It is now shown as offline with nginx's error, and a
+  critical incident opens until it is fixed. A certificate valid for less
+  than a day counted and alerted as expired. A wrong email or password, a
+  user with two-factor authentication and a user without View permission on
+  some items (listed by name) are now explained instead of showing a raw
+  HTTP error. Tested against Nginx Proxy Manager 2.17.1.
+- Technitium DNS: a wrong or expired API token and a token whose user lacks a
+  permission showed only the raw API answer of whichever call failed first.
+  They now say what is wrong and where to fix it (create a new token, or the
+  Technitium permission sections the user may not view). "Domains on list"
+  now also counts the zones blocked by hand, not only those from block lists.
+  Tested against Technitium DNS Server 15.6.2, standalone and as a two-node
+  cluster.
+- Pi-hole: a Pi-hole 6 without a password could not
+  be collected at all, the "Blocking disabled" incident never opened (the
+  blocking state was not read), and clients and the last gravity update were
+  always empty. A refused login now shows Pi-hole's reason (wrong password,
+  two-factor on, or no password but reached by a name Pi-hole does not accept)
+  instead of a Pi-hole 5 error, and Pi-hole 5 errors no longer show the API
+  token from the request URL; a wrong Pi-hole 5 token is named as such. Tested
+  against Pi-hole 6 (FTL 6.9.1) and Pi-hole 5.18.3.
+- An integration's poll interval changed in the edit dialog was dropped
+  without a word, and editing any other field of an instance removed an
+  interval set when it was created. It is now saved; an empty field returns to
+  the integration's default and an invalid value is refused.
+- Integrations polled one scheduler tick later than configured: a 60 s
+  integration ran every 120 s, a 300 s one every 360 s. A collection that
+  takes up to half a tick no longer pushes the next one to the following tick.
+- Integration detail pages for NetBox, FortiGate, Kubernetes, Hetzner Cloud and
+  Exoscale showed the notice about what could not be read twice. The NetBox
+  prefix table no longer shows an always empty utilisation column (NetBox does
+  not report it).
+- A failing integration shows the same explanation everywhere: the
+  integration list and detail page, the Overview and System status now say
+  what the error usually means ("The system rejected the login. Check the user
+  name, password or token ...") like the failure incident does, instead of the
+  raw HTTP client text with its link to a web reference (#171).
 - Agent logs keep the time they were logged. The server parsed an agent
   log entry's timestamp in one format the agent never sends (journal and
   syslog file send `+00:00` with a fraction, the Windows event log seven

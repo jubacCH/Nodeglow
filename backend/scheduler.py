@@ -80,10 +80,10 @@ scheduler = AsyncIOScheduler(job_defaults=JOB_DEFAULTS,
                              executors={"default": ContextFreeExecutor()})
 
 # ── Scheduler leadership (multi-worker / HA safety) ──────────────────────────
-# The core runs single-instance: this process is always the leader and runs
-# every job. Leader election across several workers/replicas (a Redis lease,
-# only the holder runs jobs) is an enterprise feature; it plugs in as the
-# scheduler coordinator in ``extensions.registry`` (see ee/README.md).
+# Without a coordinator this process is always the leader and runs every job.
+# Leader election across several workers/replicas (a Redis lease, only the
+# holder runs jobs) lives in ``features/ha``; it plugs in as the scheduler
+# coordinator in ``extensions.registry``.
 
 
 # ── Generic integration collection ───────────────────────────────────────────
@@ -261,6 +261,9 @@ async def run_integration_checks():
             await tenant_jobs.interval_floor(db, INTEGRATION_CADENCE), INTEGRATION_CADENCE,
         )
 
+    # The job's own tick (the fastest tenant's interval), for is_due.
+    tick = tenant_jobs.cadence.ticks.get("integration_checks", integration_interval)
+
     async with AsyncSessionLocal() as db:
         # Pull only the IDs in id-order, then re-fetch each cfg fresh. This
         # avoids the stale-ORM-object trap where cfg.cluster_group mutations
@@ -315,7 +318,7 @@ async def run_integration_checks():
                 # so runs overlapped permanently.
                 interval = effective_interval(integration_cls, config_dict, integration_interval)
                 last_run = await snap_svc.last_timestamp(db, integration_type, cfg.id)
-                if not is_due(last_run, datetime.utcnow(), interval):
+                if not is_due(last_run, datetime.utcnow(), interval, tick_seconds=tick):
                     continue
                 due = _DueConfig(cfg.id, cfg.name, cfg.cluster_group, config_dict, stamp)
                 if cfg.cluster_group:

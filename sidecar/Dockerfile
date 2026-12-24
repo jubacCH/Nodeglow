@@ -46,8 +46,8 @@ RUN fetch docker/compose v5.8.1 60046ef6022f64924562cb01806aaee0353ea5a1 \
        -ldflags "-s -w -X github.com/docker/compose/v5/internal.Version=v5.8.1" \
        -o /out/docker-compose ./cmd
 
-# buildx: the backend image uses a named build context (ee/), which the
-# classic builder rejects. buildx vendors its modules, hence `go mod vendor`.
+# buildx: `docker compose build` builds through the buildx plugin. buildx
+# vendors its modules, hence `go mod vendor`.
 RUN fetch docker/buildx v0.39.1 334b63fe2bb0f0e89a8fd067704a0d113f57ec25 \
     && cd buildx \
     && go get golang.org/x/net@v0.64.0 github.com/moby/go-archive@v0.3.0 \
