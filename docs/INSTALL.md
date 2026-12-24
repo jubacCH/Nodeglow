@@ -10,7 +10,7 @@ production) is described in the [README](../README.md#run-from-source) and
 hardening, backups, the encryption key, diagnosis — is in
 [OPERATIONS.md](OPERATIONS.md) and applies to both.
 
-- [Editions and images](#editions-and-images)
+- [Images](#images)
 - [Requirements](#requirements)
 - [Install (online)](#install-online)
 - [First steps](#first-steps)
@@ -25,37 +25,49 @@ hardening, backups, the encryption key, diagnosis — is in
 
 ---
 
-## Editions and images
+## Images
 
-Every release publishes four multi-arch images for `linux/amd64` and
+Every release publishes three multi-arch images for `linux/amd64` and
 `linux/arm64` (one manifest list per tag; Docker pulls the matching platform):
 
 | Image | Contents | License |
 |---|---|---|
-| `ghcr.io/jubacch/nodeglow-backend` | backend **with** `ee/` (enterprise features) | AGPL-3.0 core + Nodeglow Enterprise License for `ee/` |
-| `ghcr.io/jubacch/nodeglow-backend-community` | backend **without** `ee/` | AGPL-3.0-only |
-| `ghcr.io/jubacch/nodeglow-frontend` | web UI (shared by both editions) | AGPL-3.0-only |
+| `ghcr.io/jubacch/nodeglow-backend` | backend, every feature included | AGPL-3.0-only |
+| `ghcr.io/jubacch/nodeglow-frontend` | web UI | AGPL-3.0-only |
 | `ghcr.io/jubacch/nodeglow-updater` | update and backup sidecar | AGPL-3.0-only |
 
 Tags: `X.Y.Z` for every release, plus `X.Y` and `latest` for stable releases
 (not for pre-releases such as `1.3.0-rc.1`). Installations always pin an exact
 `X.Y.Z`; `latest` exists for trying things out.
 
-**Which backend?** `nodeglow-backend` is the default. It is one image for
-everybody: the enterprise features in it stay inactive until a valid license
-key is installed (Settings → License or `NODEGLOW_LICENSE`, see
-[OPERATIONS.md → Enterprise license](OPERATIONS.md#enterprise-license)), and
-without one the image behaves like the community edition. We ship it this
-way because the `ee/` source is public (source-available) anyway,
-because customers can then start a trial or buy a license without changing
-images, and because one tested image is easier to support than two diverging
-ones. `nodeglow-backend-community` is built from the same commit without
-`ee/`, for anyone who wants an install that contains AGPL code only — e.g.
-for compliance reviews or redistribution. Switching later is a one-line change
-in `.env` (`NODEGLOW_BACKEND_IMAGE`); the database is the same.
+### Backend image
 
-`NODEGLOW_DISABLE_EE=1` in `.env` turns `ee/` off in the default image as
-well. See [LICENSING.md](../LICENSING.md) for the license terms.
+There is one backend image. Up to 2.0.0 there were two, `nodeglow-backend`
+and `nodeglow-backend-community`, picked with `NODEGLOW_BACKEND_IMAGE` in
+`.env`. Nothing needs to be done about it:
+
+- The updater (Administration → System status → Software updates) and
+  `install.sh` switch an installation of either image to `nodeglow-backend` on
+  the next update and remove `NODEGLOW_BACKEND_IMAGE` from `.env`. The
+  database and `/data` stay as they are; the previous `.env` is kept as
+  `.env.bak-*`. A value naming an image of your own is left alone.
+- The first update of a 2.0.0 installation is done by its 2.0.0 updater, which
+  still uses the old name. So every 2.x release also publishes
+  `nodeglow-backend-community` as an alias: the same manifest list (same
+  digest, same signature identity), not a separate build. The alias will be
+  dropped in 3.0.0; update to any 2.x release before that.
+- If you pull from your own mirror (`NODEGLOW_REGISTRY`, `--registry`) and
+  ran `nodeglow-backend-community`, mirror both `nodeglow-backend` and
+  `nodeglow-backend-community` for every 2.x release until the installation
+  has been switched (its `.env` no longer has `NODEGLOW_BACKEND_IMAGE`). The
+  first update, done by the 2.0.0 updater, asks the mirror for the old name;
+  every later one asks for the new name. If a name is missing, the update
+  stops with a signature or "manifest unknown" error before the installation
+  is changed, and the running version stays as it is.
+- `--edition` of `install.sh` and `scripts/make-offline-bundle.sh` is accepted
+  and ignored, with a warning.
+
+`NODEGLOW_DISABLE_EE=1` in `.env` turns `ee/` off. See [LICENSING.md](../LICENSING.md) for the license terms.
 
 The release images never contain the proprietary Ookla speedtest CLI
 (`BUNDLE_OOKLA` is a build option for your own builds only).
@@ -88,7 +100,7 @@ sudo sh install.sh                  # latest stable release into /opt/nodeglow
 ```
 
 Options: `--version 1.2.0` (a specific release), `--dir /srv/nodeglow`,
-`--edition community`, `--registry mirror.example.com/nodeglow` (a mirror),
+`--registry mirror.example.com/nodeglow` (a mirror),
 `--require-signature` (fail unless cosign verifies everything), `--no-start`,
 `--yes`. `sh install.sh --help` lists them all.
 
@@ -220,14 +232,14 @@ Nodeglow images with the default backend, plus the pinned Postgres and
 ClickHouse), the compose file, the ClickHouse config, `install.sh`, a
 `SHA256SUMS` of its contents and `VERIFY.md`.
 
-arm64 hosts or the community edition: build the bundle on any machine with
+arm64 hosts: build the bundle on any machine with
 Docker and internet access (it pulls the images for `--platform`, whatever the
 machine's own architecture):
 
 ```sh
 git clone https://github.com/jubacCH/Nodeglow.git && cd Nodeglow
 git checkout v1.2.0
-sh scripts/make-offline-bundle.sh --version 1.2.0 --platform linux/arm64 --edition community
+sh scripts/make-offline-bundle.sh --version 1.2.0 --platform linux/arm64
 # → dist/nodeglow-1.2.0-offline-arm64.tar.gz (+ its SHA-256 printed)
 ```
 
@@ -268,7 +280,9 @@ signatures (`cosign copy ghcr.io/jubacch/nodeglow-backend:1.2.0
 registry.example/nodeglow/nodeglow-backend:1.2.0`, same for the others) and
 install with `--registry registry.example/nodeglow`. Signatures copied with
 `cosign copy` still verify, because they are bound to the image digest, not
-the registry.
+the registry. During 2.x, also mirror `nodeglow-backend-community` while any
+installation that used it is not switched yet (see
+[Backend image](#backend-image)).
 
 ---
 
@@ -520,7 +534,7 @@ sh tools/agent-release-key/sign.sh verify release-pub.pem nodeglow-agent-linux
 `install.sh` writes `<install dir>/.env` (mode 600) with:
 
 - `NODEGLOW_VERSION` (the installed release; updates change it),
-  `NODEGLOW_BACKEND_IMAGE` (edition), `NODEGLOW_REGISTRY`, `HOST_PROJECT_DIR`;
+  `NODEGLOW_REGISTRY`, `HOST_PROJECT_DIR`;
 - fresh random `POSTGRES_PASSWORD`, `UPDATE_SIDECAR_TOKEN` and `SECRET_KEY` —
   **back up `.env`**;
 - two database users: `POSTGRES_USER` owns the schema and runs the

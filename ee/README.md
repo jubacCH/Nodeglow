@@ -116,10 +116,9 @@ says which one is running.
 `ee/backend` to `/opt/nodeglow-ee` and sets `NODEGLOW_EE_PATH`, so the image
 built by `docker compose build` or the update sidecar contains every feature.
 A plain `docker build backend/` (no `ee` context) falls back to an empty stage
-and produces a community image. The release workflow builds both: the
-published `nodeglow-backend` image contains `ee/`,
-`nodeglow-backend-community` does not
-([docs/INSTALL.md](../docs/INSTALL.md#editions-and-images)).
+and produces an image without it. The release workflow builds one image,
+`nodeglow-backend`, with `ee/`
+([docs/INSTALL.md](../docs/INSTALL.md#images)).
 
 ## Extension points (`backend/extensions.py`)
 

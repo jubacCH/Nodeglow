@@ -1252,7 +1252,7 @@ start from `.env.example`.
 | `APP_VERSION` | from `VERSION` | Build arg: the version shown in UI and API; set automatically by the UI update | checkout |
 | `BUNDLE_OOKLA` | `0` | Build arg: `1` bundles the proprietary Ookla speedtest CLI — own installations only, never redistribute | checkout |
 | `NODEGLOW_VERSION` | — (required) | Image tag of all Nodeglow images; changed by updates | release |
-| `NODEGLOW_BACKEND_IMAGE` | `nodeglow-backend` | `nodeglow-backend-community` for the AGPL-only edition ([Editions](INSTALL.md#editions-and-images)) | release |
+| `NODEGLOW_BACKEND_IMAGE` | `nodeglow-backend` | Only for an image of your own; the 2.0.0 values `nodeglow-backend` and `nodeglow-backend-community` are removed by the next update ([Backend image](INSTALL.md#backend-image)) | release |
 | `NODEGLOW_REGISTRY` | `ghcr.io/jubacch` | Registry/namespace to pull from (mirror) | release |
 | `NODEGLOW_UPDATE_CHANNEL` | `stable` | `prerelease` to be offered release candidates | release |
 | `NODEGLOW_RELEASES_URL` | GitHub Releases API | `off` disables update checks (air-gapped) | release |
