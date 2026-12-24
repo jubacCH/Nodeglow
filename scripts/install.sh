@@ -536,6 +536,28 @@ clickhouse_listed() {
     done
 }
 
+# A 2.0.0 install.sh copies this file over itself while it runs and then
+# reads on at byte 23897, which must be the "}" closing is_deploy_dir
+# below: a lone "}" is a syntax error, so nothing else runs. Edits above
+# move it; test_install_self_update.py fails then. Adjust this padding:
+#------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------
+#------------------------------------------------------------------------------------------------
+#----------------------------------------------------------------------
+is_deploy_dir() {
+    [ -f "$1/VERSION" ] && [ -f "$1/docker-compose.yml" ] && [ -f "$1/clickhouse/config.xml" ] \
+        && [ -f "$1/clickhouse/init.sql" ]
+}
+
 clickhouse_hold() {
     # clickhouse_hold IMAGE MESSAGE: after a failure in the walk, nothing
     # older than IMAGE (the newest version started on the data) may run on it
@@ -762,16 +784,6 @@ verify_sums_signature() {
         "$1/SHA256SUMS" >/dev/null 2>&1 \
         || die "SHA256SUMS signature verification FAILED — do not install this release"
     ok "SHA256SUMS signed by the Nodeglow release workflow"
-}
-
-# A 2.0.0 install.sh copies this file over itself while it runs and then
-# reads on at byte 23897, which must be the "}" closing is_deploy_dir
-# below: a lone "}" is a syntax error, so nothing else runs. Edits above
-# move it; test_install_self_update.py fails then. Adjust this padding:
-#-------------------------------------------------------------------------------------------------
-is_deploy_dir() {
-    [ -f "$1/VERSION" ] && [ -f "$1/docker-compose.yml" ] && [ -f "$1/clickhouse/config.xml" ] \
-        && [ -f "$1/clickhouse/init.sql" ]
 }
 
 set_traps() {
