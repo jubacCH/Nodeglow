@@ -178,7 +178,7 @@ def _formats(dsn: str) -> dict:
 
 def _verify(dsn: str) -> subprocess.CompletedProcess:
     env = dict(os.environ)
-    for key in ("NODEGLOW_DISABLE_EE", "NODEGLOW_RLS", "DATABASE_OWNER_URL", "MIGRATION_DATABASE_URL"):
+    for key in ("NODEGLOW_RLS", "DATABASE_OWNER_URL", "MIGRATION_DATABASE_URL"):
         env.pop(key, None)
     env["DATABASE_URL"] = dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
     env.setdefault("SECRET_KEY", "test-secret-key-for-pytest")

@@ -24,7 +24,7 @@ export function useNavBadges(): Record<NavBadge, number | null> {
 export function useNavAudience(): NavAudience {
   const isOperator = useIsOperator();
   const { data: features } = useFeatures(isOperator);
-  return { isOperator, installed: features?.installed };
+  return { isOperator, installed: features?.features };
 }
 
 /**

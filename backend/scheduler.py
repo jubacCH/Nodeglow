@@ -1486,6 +1486,7 @@ async def run_backup_compliance():
 
 async def start_scheduler():
     """Read intervals from DB, then register and start all jobs."""
+    global _coordinated
     # Ping and integration jobs tick at the fastest tenant's interval; each
     # tenant runs at its own (services.tenant_jobs.fleet_job). With one
     # tenant the tick is exactly that tenant's setting.
@@ -1598,9 +1599,10 @@ async def start_scheduler():
 
     coordinator = extensions.registry.scheduler_coordinator
     if coordinator is not None and coordinator.wants_control():
-        # HA mode (enterprise): the coordinator starts the scheduler, typically
-        # paused, and resumes it only while this instance holds the lease.
+        # HA mode: the coordinator starts the scheduler, typically paused, and
+        # resumes it only while this instance holds the lease.
         await coordinator.start(scheduler)
+        _coordinated = True
     else:
         if getattr(config, "REDIS_URL", ""):
             logger.warning(
@@ -1632,6 +1634,32 @@ async def reschedule_cadence_jobs() -> None:
         job = scheduler.get_job(job_id)
         if job is not None:
             job.reschedule(trigger="interval", seconds=tick)
+
+
+# True once a coordinator (leader election) has taken over the scheduler.
+_coordinated = False
+
+
+def scheduler_state() -> dict:
+    """What the scheduler of this process is doing, for /readyz and System status.
+
+    Single instance: ``state`` is ``running``, ``paused`` or ``stopped``. With
+    leader election the coordinator reports (``leader``, ``standby``,
+    ``waiting`` or ``stalled``; see its ``status()``).
+    """
+    coordinator = extensions.registry.scheduler_coordinator
+    if _coordinated and coordinator is not None:
+        status = getattr(coordinator, "status", None)
+        if status is not None:
+            try:
+                return status()
+            except Exception as exc:  # noqa: BLE001
+                return {"mode": "leader-election", "state": "unknown",
+                        "jobs_running": None, "error": f"{type(exc).__name__}: {exc}"}
+    from apscheduler.schedulers.base import STATE_PAUSED, STATE_RUNNING
+
+    state = {STATE_RUNNING: "running", STATE_PAUSED: "paused"}.get(scheduler.state, "stopped")
+    return {"mode": "single", "state": state, "jobs_running": state == "running"}
 
 
 def stop_scheduler():

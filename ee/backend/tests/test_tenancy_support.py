@@ -14,7 +14,6 @@ from models.tenant import ProviderMembership, SupportGrant
 from services.tenancy import system_scope
 from tenancy_helpers import tenancy_env
 
-from ee_license_helpers import issue_test_license
 
 CANARY = "CANARY-B"
 
@@ -219,17 +218,14 @@ async def test_suspended_tenant_grants_open_nothing(env):
     assert (await env.client.get("/api/v1/hosts", headers=B_HEADER)).status_code == 404
 
 
-async def test_validation_and_licence(env, ee_license):
+async def test_validation_and_revoking(env):
     env.login_as(env.b_session)
     for body in ({"reason": "", "hours": 2}, {"reason": "ok ok", "hours": 0},
                  {"reason": "ok ok", "hours": 24 * 15}, {"reason": "ok ok", "role": "root"},
                  {"reason": "x" * 501}):
         assert (await env.client.post("/api/support-access", json=body)).status_code == 400, body
     grant = await _grant(env)
-    ee_license.set(issue_test_license(days=-30))
     env.login_as(env.b_session)
-    r = await env.client.post("/api/support-access", json={"reason": "again", "hours": 1})
-    assert r.status_code == 402
     # Revoking is always possible.
     assert (await env.client.delete(f"/api/support-access/{grant['id']}")).status_code == 200
 

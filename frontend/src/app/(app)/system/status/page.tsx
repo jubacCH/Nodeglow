@@ -18,6 +18,7 @@ import { Tag } from '@/components/ui/Tag';
 import { UpdateProgress } from '@/components/system/UpdateProgress';
 import { useConfirm } from '@/hooks/useConfirm';
 import { get, post } from '@/lib/api';
+import { schedulerRow, type SchedulerState } from '@/lib/schedulerState';
 import { HEALTH_LABEL, STATE_TEXT, type HealthState } from '@/lib/status';
 import type { UpdateRunState } from '@/lib/updateSteps';
 import { cn } from '@/lib/utils';
@@ -95,6 +96,7 @@ interface SystemStatus {
     trigger: string;
     next_run: string;
   }>;
+  scheduler?: SchedulerState;
   integrations: Array<{
     type: string;
     name: string;
@@ -228,7 +230,7 @@ function ComponentRow({ name, state, detail, label }: { name: string; state: Hea
   return (
     <li className="flex min-w-0 items-center gap-3 py-2">
       <StatusDot status={state} label="" />
-      <span className="min-w-0 flex-1 truncate text-ui text-fg">{name}</span>
+      <span className="min-w-[8.5rem] flex-1 truncate text-ui text-fg">{name}</span>
       <span className="hidden min-w-0 truncate text-meta text-fg-2 sm:inline">{detail}</span>
       <StatusPill status={state} size="sm">{label ?? HEALTH_LABEL[state]}</StatusPill>
     </li>
@@ -403,9 +405,7 @@ export default function SystemStatusPage() {
                     />
                     <ComponentRow
                       name="Background jobs"
-                      state={jobs.length > 0 ? 'ok' : 'unknown'}
-                      detail={jobs.length > 0 ? `${jobs.length} scheduled · ${jobs.filter((j) => j.next_run === 'paused').length} paused` : 'Scheduler reported no jobs'}
-                      label={jobs.length > 0 ? 'Scheduled' : undefined}
+                      {...schedulerRow(status.scheduler, jobs.length, jobs.filter((j) => j.next_run === 'paused').length)}
                     />
                     <ComponentRow name="External monitor" {...heartbeatRow(ops.heartbeat)} />
                   </ul>

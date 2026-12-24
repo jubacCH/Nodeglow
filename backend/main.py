@@ -204,6 +204,16 @@ async def livez():
     return {"status": "ok"}
 
 
+# /readyz needs no session: only these scheduler fields go out there. The
+# error text of the last Redis failure can name internal addresses; it stays
+# in the signed-in System status and in the backend log.
+_PUBLIC_SCHEDULER_FIELDS = ("mode", "state", "jobs_running", "redis_unanswered_seconds")
+
+
+def _public_scheduler_state(state: dict) -> dict:
+    return {k: state[k] for k in _PUBLIC_SCHEDULER_FIELDS if k in state}
+
+
 @app.get("/readyz")
 async def readyz():
     """Readiness: Postgres and ClickHouse both answer. 503 otherwise."""
@@ -212,7 +222,8 @@ async def readyz():
     ch_ok = await _check_clickhouse()
     ok = pg_ok and ch_ok
     # Informational, not part of the verdict: an instance that is not the
-    # scheduler leader (enterprise HA) is ready without ever ticking.
+    # scheduler leader is ready without ever ticking, and a scheduler that
+    # waits for Redis must not take the UI that reports it out of service.
     import time
 
     import scheduler as _scheduler
@@ -223,6 +234,7 @@ async def readyz():
             "db": "connected" if pg_ok else "connection failed",
             "clickhouse": "connected" if ch_ok else "connection failed",
             "scheduler_last_tick_seconds_ago": None if tick is None else round(time.time() - tick),
+            "scheduler": _public_scheduler_state(_scheduler.scheduler_state()),
         },
         status_code=200 if ok else 503,
     )
@@ -629,9 +641,8 @@ app.include_router(maintenance_router.router)
 app.include_router(sites_router.router)
 
 # ── Plugins (enterprise features under ee/, when present) ─────────────────────
-# The loader is the only core module that knows ee/ exists; without it (or with
-# NODEGLOW_DISABLE_EE=1) nothing is registered and this is the community
-# edition. Plugin routers are mounted after the core ones.
+# The loader is the only core module that knows ee/ exists; without it nothing
+# is registered and this is the community edition. Plugin routers are mounted after the core ones.
 import ee_loader  # noqa: E402
 
 ee_loader.load_plugins()

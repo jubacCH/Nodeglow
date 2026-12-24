@@ -1,6 +1,6 @@
 """The open-core boundary: the core runs on its own, plugins only extend it.
 
-These tests hold with and without ee/ present (and with NODEGLOW_DISABLE_EE=1).
+These tests hold with and without ee/ present.
 """
 import logging
 import re
@@ -28,14 +28,13 @@ def test_core_never_imports_the_enterprise_package():
     assert offenders == []
 
 
-def test_disabled_ee_loads_nothing(monkeypatch):
-    monkeypatch.setenv(ee_loader.DISABLE_ENV, "1")
-    reg = Registry()
-    assert ee_loader.discover() == []
-    assert ee_loader.load_plugins(reg) == []
-    assert reg.edition == EDITION_COMMUNITY
-    assert reg.features == DEFAULT_FEATURES and not any(reg.features.values())
-    assert reg.routers == [] and reg.scheduler_coordinator is None
+def test_a_leftover_disable_switch_from_2_0_is_ignored(monkeypatch):
+    """NODEGLOW_DISABLE_EE no longer exists: an .env that still sets it
+    loads the same plugins as one that does not."""
+    expected = [name for name, _ in ee_loader.discover()]
+    monkeypatch.setenv("NODEGLOW_DISABLE_EE", "1")
+    assert [name for name, _ in ee_loader.discover()] == expected
+    assert not hasattr(ee_loader, "ee_disabled")
 
 
 def test_plugin_registers_through_the_registry(monkeypatch):
@@ -104,54 +103,24 @@ async def test_features_endpoint_matches_the_registry():
 
     async with make_client() as (client, _sf):
         resp = await client.get("/api/v2/features")
-        expected = await extensions.registry.resolve_feature_payload()
     assert resp.status_code == 200
     data = resp.json()
-    assert data == expected
-    assert data["installed"] == extensions.registry.feature_payload()["features"]
+    assert data == extensions.registry.feature_payload()
+    assert data["installed"] == data["features"]
+    assert "license" not in data
     assert data["edition"] in (EDITION_COMMUNITY, EDITION_ENTERPRISE)
     assert set(DEFAULT_FEATURES) <= set(data["features"])
     if data["edition"] == EDITION_COMMUNITY:
-        assert data["license"] is None and not any(data["features"].values())
+        assert not any(data["features"].values())
 
 
-async def test_without_a_license_provider_installed_means_usable():
+def test_an_installed_feature_is_usable_without_a_key():
     reg = Registry()
     reg.enable_feature("ai_assistant")
-    payload = await reg.resolve_feature_payload()
-    assert payload["features"]["ai_assistant"] is True and payload["license"] is None
-
-
-async def test_license_provider_gates_the_reported_flags():
-    reg = Registry()
-    reg.enable_feature("ai_assistant")
-    reg.enable_feature("ai_postmortem")
-
-    async def provider():
-        return {"license": {"status": "valid"}, "active": {"ai_assistant": True, "ha_scheduler": True}}
-
-    reg.set_license_provider(provider)
-    payload = await reg.resolve_feature_payload()
-    assert payload["license"] == {"status": "valid"}
+    payload = reg.feature_payload()
     assert payload["features"]["ai_assistant"] is True
-    assert payload["features"]["ai_postmortem"] is False  # installed, not licensed
-    assert payload["features"]["ha_scheduler"] is False  # licensed, not installed
-    assert payload["installed"]["ai_postmortem"] is True
-    with pytest.raises(RuntimeError):
-        reg.set_license_provider(provider)
-
-
-async def test_a_failing_license_provider_turns_flags_off(caplog):
-    reg = Registry()
-    reg.enable_feature("ai_assistant")
-
-    async def provider():
-        raise RuntimeError("boom")
-
-    reg.set_license_provider(provider)
-    payload = await reg.resolve_feature_payload()
-    assert payload["features"]["ai_assistant"] is False
-    assert payload["license"]["status"] == "error"
+    assert payload["installed"]["ai_assistant"] is True
+    assert not hasattr(reg, "set_license_provider")
 
 
 async def test_features_endpoint_needs_a_login():

@@ -92,9 +92,8 @@ It is free and open source: all of it is licensed under the
 - **AI (opt-in)** — off until an admin enables it; Anthropic, Azure OpenAI or
   any OpenAI-compatible endpoint including local models (Ollama, vLLM, LM
   Studio); personal data and secrets are redacted before anything is sent.
-  The AI features themselves (Glow, postmortem drafts, the daily summary)
-  still stay inactive without a license key in the current code; see
-  [LICENSING.md](LICENSING.md#the-license-check-in-the-code).
+  The AI features (Glow, postmortem drafts, the daily summary) need no
+  license key.
 - **UI** — keyboard-driven (command palette, `g …` shortcuts), light, dark or
   system theme, works on phones; fonts are self-hosted, nothing is loaded from
   third-party CDNs.
@@ -257,7 +256,7 @@ incidents; the UI reads everything through the REST API (`/api/v1`,
 | | |
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | Installing and upgrading a release, offline installs, verifying signatures |
-| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Sizing, ports, hardening, updates, backups, the encryption key, license, AI, troubleshooting, **configuration reference** |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Sizing, ports, hardening, updates, backups, the encryption key, former license keys, AI, troubleshooting, **configuration reference** |
 | [docs/API.md](docs/API.md) | REST API: authentication, v1 and v2 endpoints |
 | [docs/README.md](docs/README.md) | Index of all documentation, current and historical |
 | [CHANGELOG.md](CHANGELOG.md) | Changes per release |

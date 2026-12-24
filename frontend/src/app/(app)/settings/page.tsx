@@ -12,7 +12,6 @@ import { ApiTab } from '@/components/settings/ApiTab';
 import { AppearanceTab } from '@/components/settings/AppearanceTab';
 import { AuthTab } from '@/components/settings/AuthTab';
 import { BackupTab } from '@/components/settings/BackupTab';
-import { LicenseTab } from '@/components/settings/LicenseTab';
 import { SupportAccessTab } from '@/components/settings/SupportAccessTab';
 import { useFeatures } from '@/hooks/queries/useFeatures';
 import { MonitoringTab, SystemTab } from '@/components/settings/GeneralTabs';
@@ -25,9 +24,9 @@ import {
 import { api, apiErrorBody, apiErrorMessage, get, post } from '@/lib/api';
 import { useToastStore } from '@/stores/toast';
 
-type Tab = 'system' | 'monitoring' | 'notifications' | 'appearance' | 'api' | 'ai' | 'auth' | 'backup' | 'support' | 'license';
+type Tab = 'system' | 'monitoring' | 'notifications' | 'appearance' | 'api' | 'ai' | 'auth' | 'backup' | 'support';
 
-const TAB_IDS: Tab[] = ['system', 'monitoring', 'notifications', 'appearance', 'api', 'ai', 'auth', 'backup', 'support', 'license'];
+const TAB_IDS: Tab[] = ['system', 'monitoring', 'notifications', 'appearance', 'api', 'ai', 'auth', 'backup', 'support'];
 const TAB_LABELS: Record<Tab, string> = {
   system: 'System',
   monitoring: 'Monitoring',
@@ -38,7 +37,6 @@ const TAB_LABELS: Record<Tab, string> = {
   auth: 'Authentication',
   backup: 'Backup',
   support: 'Support access',
-  license: 'License',
 };
 
 /** `message` of a failed notification save/test response, if any. */
@@ -66,7 +64,7 @@ export default function SettingsPage() {
   const qc = useQueryClient();
   // Support access exists only where the multi-tenancy package is installed (ee).
   const { data: features } = useFeatures();
-  const visibleTabs = TAB_IDS.filter((id) => id !== 'support' || features?.installed?.multi_tenancy === true);
+  const visibleTabs = TAB_IDS.filter((id) => id !== 'support' || features?.features?.multi_tenancy === true);
 
   /* ---- Tab, kept in ?tab= so every tab is linkable (audit F-25) ---- */
   const [activeTab, setActiveTab] = useState<Tab>('system');
@@ -275,7 +273,6 @@ export default function SettingsPage() {
           ))}
           {id === 'backup' && <BackupTab />}
           {id === 'support' && <SupportAccessTab />}
-          {id === 'license' && <LicenseTab />}
         </TabPanel>
       ))}
     </div>

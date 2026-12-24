@@ -118,11 +118,6 @@ services:
       # separately — no database dump contains it (docs/INSTALL.md).
       SECRET_KEY: ${SECRET_KEY:-}
       NODEGLOW_ALLOW_SHARED_ENROLLMENT: ${NODEGLOW_ALLOW_SHARED_ENROLLMENT:-}
-      # "1" turns the enterprise features off even in the nodeglow-backend image.
-      NODEGLOW_DISABLE_EE: ${NODEGLOW_DISABLE_EE:-}
-      # Enterprise license key or a path to a file holding it; optional, can
-      # also be installed under Settings → License. See docs/INSTALL.md.
-      NODEGLOW_LICENSE: ${NODEGLOW_LICENSE:-}
       # "1" allows a second tenant without row-level security (ee); see
       # docs/OPERATIONS.md, "Tenants".
       NODEGLOW_TENANTS_WITHOUT_RLS: ${NODEGLOW_TENANTS_WITHOUT_RLS:-}

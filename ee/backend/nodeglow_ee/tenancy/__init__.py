@@ -17,9 +17,8 @@ there is more than one tenant (spec "Open Core boundary"):
 * :mod:`.api` — the HTTP routes; :mod:`.jobs` — the scheduled purge and
   support-grant expiry.
 
-Licence (feature ``multi_tenancy``, ``max_tenants``): creating tenants and
-the lifecycle admin actions need it; on expiry existing tenants keep being
-monitored and reachable (owner decision 9), only the admin actions stop.
+Optional and off by default: an installation has one tenant until an
+operator creates a second one.
 """
 from extensions import Registry
 

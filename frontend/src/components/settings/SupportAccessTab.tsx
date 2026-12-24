@@ -103,11 +103,6 @@ function SupportAccess({ state }: { state: SupportState }) {
             You are working here through support access; it cannot grant or extend support access.
           </Notice>
         )}
-        {state.can_manage && !state.can_grant && !state.via_support && (
-          <Notice tone="warning" className="mb-4">
-            New support access needs a valid Nodeglow Enterprise license. Active access can still be ended.
-          </Notice>
-        )}
         {state.can_grant && (
           <form
             className="grid max-w-3xl grid-cols-2 gap-4 max-[640px]:grid-cols-1"

@@ -132,14 +132,6 @@ function Providers({ state }: { state: ProvidersState }) {
           working as they do.
         </Notice>
       )}
-      {state.licence === 'off' && (
-        <Notice tone="warning" className="mb-4">Single sign-on needs a Nodeglow Enterprise license with this feature.</Notice>
-      )}
-      {state.licence === 'read_only' && (
-        <Notice tone="warning" className="mb-4">
-          The Nodeglow Enterprise license has expired: providers can be looked at and deleted, not changed.
-        </Notice>
-      )}
 
       <RedirectInfo state={state} />
 

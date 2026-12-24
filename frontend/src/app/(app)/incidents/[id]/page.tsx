@@ -389,8 +389,8 @@ function PostmortemSection({
   generatedAt?: string | null;
   onRegenerate: () => void;
   aiStatus?: AiStatus;
-  /** False in the community edition or without a usable license: no
-   *  generation, only a stored draft is shown. */
+  /** False in the community edition: no generation, only a stored draft is
+   *  shown. */
   installed: boolean;
   /** Shown instead of a draft when `installed` is false. */
   enterpriseNote: string;

@@ -83,18 +83,18 @@ export interface PlanInfo {
 
 export interface TenantsPayload {
   tenants: TenantRow[];
-  usage: { count: number; max: number | null; licensed: boolean; licence?: { status: string; message: string } };
+  usage: { count: number };
   plans: PlanInfo[];
   default_plan: string;
   creation_problems: string[];
   deletion_grace_days: number;
 }
 
-/** "3 / 10 tenants" or "3 tenants · no limit". */
+/** "3 tenants". */
 export function usageLabel(usage: TenantsPayload['usage'] | undefined): string {
   if (!usage) return '';
   const n = `${usage.count} tenant${usage.count === 1 ? '' : 's'}`;
-  return usage.max == null ? `${n} · no licence limit` : `${usage.count} / ${usage.max} tenants (licence)`;
+  return n;
 }
 
 /** The status vocabulary of lib/status.ts for a tenant state. */
