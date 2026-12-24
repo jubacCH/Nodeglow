@@ -247,8 +247,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - System status: the **Software updates** card, `GET /api/update/check` and
   `GET /api/update/status` are for admins only (in a multi-tenant
   installation, operators), like starting an update and listing its backups.
-  Other users no longer see the installed version, the release list or the
-  details of an update run.
+  Other users no longer see the update check result (the available releases)
+  or the details of an update run. The installed version stays visible to
+  everyone on the **Application** card.
 - Alert rules with **Matches regex** / **Not matches regex** and the predictor
   blacklist use the RE2 syntax, the same as syslog rules (ClickHouse
   `match()`). RE2 has no backreferences and no lookaround; saving or testing a

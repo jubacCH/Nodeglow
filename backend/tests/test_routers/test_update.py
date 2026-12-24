@@ -104,7 +104,7 @@ async def test_apply_requires_admin():
 
 @pytest.mark.parametrize("path", ["/api/update/check", "/api/update/status"])
 async def test_check_and_status_require_admin(path):
-    """Version, release list and run details (host paths, container names)
+    """Update check result and run details (host paths, container names)
     belong to the operator, like /apply and /backups; the sidecar is not asked."""
     from tests.test_routers.conftest import make_client
     sidecar = AsyncMock(return_value=(200, RUN_STATE))

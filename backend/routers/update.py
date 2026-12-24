@@ -52,8 +52,9 @@ async def _sidecar_post(path: str, timeout: float = 30.0) -> tuple[int, dict]:
 
 def _not_operator(request: Request) -> JSONResponse | None:
     """403 unless the request's user may update the installation (core: the
-    admin). Version, release list, run details and backups are the
-    operator's, not every signed-in user's."""
+    admin). The update check result, run details and backups are the
+    operator's, not every signed-in user's. The installed version itself is
+    shown to everyone by /api/system/status."""
     from services.tenancy import request_is_operator
     if not request_is_operator(request):
         return JSONResponse({"error": "Admin access required"}, status_code=403)
