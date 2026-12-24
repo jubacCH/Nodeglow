@@ -153,6 +153,7 @@ async def integration_status(db) -> dict:
     data_json payload (often hundreds of kB) is never loaded for a count.
     """
     from models.integration import IntegrationConfig, Snapshot
+    from services.integration_alerts import explain_failure
 
     configs = (await db.execute(
         select(IntegrationConfig.id, IntegrationConfig.type, IntegrationConfig.name)
@@ -178,7 +179,7 @@ async def integration_status(db) -> dict:
             ok += 1  # standby members report ok with a marker: healthy
         else:
             error += 1
-            failing.append({"id": cid, "type": ctype, "name": name, "error": snap[1],
+            failing.append({"id": cid, "type": ctype, "name": name, "error": explain_failure(snap[1]),
                             "since_check": hs.iso(snap[2])})
     return {"total": len(configs), "ok": ok, "error": error, "no_data": no_data, "failing": failing}
 
