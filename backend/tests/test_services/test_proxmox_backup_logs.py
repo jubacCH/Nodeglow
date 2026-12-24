@@ -37,8 +37,9 @@ def _empty_cache():
     proxmox._backup_log_cache.clear()
 
 
-def _api(monkeypatch, *, privileges=(), files=(), log=LOG, tasks_fail=False):
-    api = ProxmoxAPI("https://pve.example.com:8006", "t", "s")
+def _api(monkeypatch, *, privileges=(), files=(), log=LOG, tasks_fail=False, token="t",
+         secret="s"):
+    api = ProxmoxAPI("https://pve.example.com:8006", token, secret)
     calls = []
 
     async def get(path):
@@ -84,6 +85,25 @@ async def test_a_finished_log_is_read_once_and_single_guest_tasks_not_at_all(mon
     assert first == await api.fetch_backup_runs(NODE)
     assert {r["vmid"]: r["status"] for r in first} == {101: "ok", 105: "failed", 107: "failed"}
     assert len([c for c in calls if "/log" in c]) == 1
+
+
+async def test_a_cached_log_is_not_shared_between_tokens(monkeypatch):
+    """Two integrations pointing at the same Proxmox with different tokens
+    (another tenant's, say) each read the log with their own token: what one
+    token may read says nothing about another."""
+    def log_reads(calls):
+        return len([c for c in calls if "/log" in c])
+
+    api, calls = _api(monkeypatch)
+    await api.fetch_backup_runs(NODE)
+    same, calls = _api(monkeypatch)
+    await same.fetch_backup_runs(NODE)
+    assert log_reads(calls) == 0  # the same token: cached
+    for other in (_api(monkeypatch, token="other"), _api(monkeypatch, secret="other")):
+        api, calls = other
+        await api.fetch_backup_runs(NODE)
+        assert log_reads(calls) == 1
+    assert "other" not in repr(list(proxmox._backup_log_cache))  # no token in the key
 
 
 async def test_hidden_backup_files_are_named_and_an_empty_storage_is_not(monkeypatch):

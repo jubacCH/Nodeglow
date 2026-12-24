@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 from collections import OrderedDict
@@ -50,8 +51,12 @@ BACKUP_LOG_LINES = 50_000
 
 HIDDEN_FROM_TOKEN = "(hidden from this API token)"
 
-# A finished task's log never changes: (API base, upid) -> parsed runs.
-_backup_log_cache: OrderedDict[tuple[str, str], list[dict]] = OrderedDict()
+# A finished task's log never changes: (API base, credential, upid) -> parsed
+# runs. Keyed by the credential, not only by the address: two integrations
+# pointing at the same Proxmox with different tokens (another tenant's, say)
+# each read a log with their own token, so none gets a log only another token
+# was allowed to read. Whoever holds the same token may read the same logs.
+_backup_log_cache: OrderedDict[tuple[str, str, str], list[dict]] = OrderedDict()
 _BACKUP_LOG_CACHE_MAX = 500
 
 
@@ -109,6 +114,8 @@ class ProxmoxAPI:
 
     def __init__(self, host: str, token_id: str, token_secret: str, verify_ssl: bool = True):
         self.base = host.rstrip("/")
+        # Names the credential in the cache key without keeping it there.
+        self._credential = hashlib.sha256(f"{token_id}={token_secret}".encode()).hexdigest()
         self._headers = {"Authorization": f"PVEAPIToken={token_id}={token_secret}"}
         self._verify_ssl = verify_ssl
         # Parts of the last fetch that could not be read (shown as such, not as empty).
@@ -326,17 +333,19 @@ class ProxmoxAPI:
                 runs: list[dict] = []
                 tz = None
                 for upid in todo[:BACKUP_LOGS_PER_NODE]:
-                    key = (self.base, upid)
-                    if key not in _backup_log_cache:
+                    key = (self.base, self._credential, upid)
+                    parsed = _backup_log_cache.get(key)
+                    if parsed is None:
                         if tz is None:
                             tz = _node_clock(await self.get(f"/nodes/{node}/time"))
                         log = await self.get(f"/nodes/{node}/tasks/{upid}/log?limit={BACKUP_LOG_LINES}")
-                        _backup_log_cache[key] = parse_backup_log(
+                        parsed = parse_backup_log(
                             [str(row.get("t", "")) for row in log], tz,
                             complete=len(log) < BACKUP_LOG_LINES)
+                        _backup_log_cache[key] = parsed
                         while len(_backup_log_cache) > _BACKUP_LOG_CACHE_MAX:
                             _backup_log_cache.popitem(last=False)
-                    runs += [{**r, "node": node} for r in _backup_log_cache[key]]
+                    runs += [{**r, "node": node} for r in parsed]
                 return runs
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Failed to read backup logs of node %s: %s", node, exc)
