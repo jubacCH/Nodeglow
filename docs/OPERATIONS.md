@@ -99,11 +99,15 @@ share one sign-in limit and the audit log shows only the proxy's address.
 
 What the default does not cover:
 
-- A client on your LAN that connects to port 8000 directly, without the proxy,
-  can still send any `X-Forwarded-For` and have it believed. Set
-  `TRUSTED_PROXIES` to the proxy's own address (for example
-  `TRUSTED_PROXIES=192.168.1.10`), or keep port 8000 reachable only from the
-  proxy.
+- Any client whose own address is in the trusted ranges (on your LAN, in a
+  ULA range or on a tailnet) can name its own address, both when it connects
+  to port 8000 directly and when it goes through the proxy: the proxy appends
+  the client's real address, which is trusted, so the frontend takes the value
+  the client sent left of it. Such a client can get around the per-address
+  sign-in limits and put a made-up address into the audit log. Keeping port
+  8000 reachable only from the proxy does not close this. Only setting
+  `TRUSTED_PROXIES` to the proxy's own address does (for example
+  `TRUSTED_PROXIES=192.168.1.10`).
 - With rootless Docker or Docker Desktop, and for connections through
   `docker-proxy` from the Docker host itself, every client reaches the frontend
   from the Docker network gateway, which is a private address. There a client

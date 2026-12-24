@@ -90,6 +90,17 @@ describe('client address for the backend', () => {
     expect(clientAddress(request('192.168.1.77', '1.2.3.4'), proxyOnly)).toBe('192.168.1.77');
   });
 
+  it('by default, a LAN or tailnet client names its address through the proxy too', () => {
+    // The proxy appends its real peer; that peer is trusted by default, so the
+    // walk takes the value the client sent itself. Firewalling the UI port to
+    // the proxy does not change this; only a narrowed list does.
+    expect(clientAddress(request('192.168.1.10', '6.6.6.6, 192.168.1.77'), defaults)).toBe('6.6.6.6');
+    expect(clientAddress(request('192.168.1.10', '6.6.6.6, 100.101.1.2'), defaults)).toBe('6.6.6.6');
+    const proxyOnly = parseTrusted('192.168.1.10');
+    expect(clientAddress(request('192.168.1.10', '6.6.6.6, 192.168.1.77'), proxyOnly)).toBe('192.168.1.77');
+    expect(clientAddress(request('192.168.1.10', '6.6.6.6, 100.101.1.2'), proxyOnly)).toBe('100.101.1.2');
+  });
+
   it('keeps the last real address when a trusted hop forwarded garbage', () => {
     expect(clientAddress(request('192.168.1.10', 'not-an-ip'), defaults)).toBe('192.168.1.10');
     expect(clientAddress(request('192.168.1.10', 'x, 203.0.113.50'), defaults)).toBe('203.0.113.50');
