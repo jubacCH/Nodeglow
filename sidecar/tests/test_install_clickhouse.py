@@ -36,6 +36,11 @@ def version(image):
     return image.rsplit(":", 1)[1].split("-")[0]
 
 
+def code(image):
+    major, minor = version(image).split(".")[:2]
+    return int(major) * 100 + int(minor)
+
+
 def compose_image_of(install):
     with open(os.path.join(install, "docker-compose.yml")) as fh:
         return re.search(r"image:\s*(\S*clickhouse-server\S*)", fh.read())[1]
@@ -73,6 +78,9 @@ elif argv[0] == "exec":
     if name == st["id"] and st["silent"] > 0:
         st["silent"] -= 1
         image = None
+    if name == st["id"] and image and st["guarded"] and code(image) >= 2608:
+        # The guard of the compose file refuses data no 26.3 has opened.
+        image = None
     if not image or image in st["fail"]:
         rc, err = 1, "Connection refused"
     else:
@@ -100,7 +108,12 @@ elif argv[0] == "rm" and argv[-1] in st["rm_fail"]:
     rc, err = 1, "Error response from daemon: cannot remove container"
 elif argv[0] == "rm" and argv[-1] in st["left"]:
     del st["left"][argv[-1]]
+elif argv[0] == "run" and "--entrypoint" in argv:
+    # The probe of the data directory (exit 10: no 26.3 has opened it).
+    rc = st["probe_rc"] if st["probe_rc"] is not None else (10 if st["guarded"] else 11)
 elif argv[0] == "run":
+    if code(argv[-1]) >= 2603:
+        st["guarded"] = False
     name = argv[argv.index("--name") + 1]
     st["steps"][name] = argv[-1]
     st["left"][name] = argv[argv.index("--label") + 1]
@@ -146,7 +159,8 @@ class Host:
     def __init__(self, tmp_path, running=CH_OLD, release=CH_NEW, fail=(), pull_fail=(),
                  loaded=(), bundle_images=None, kill_at=None, slow_start=0, recreate_at=None,
                  stop_fail=(), rm_fail=(), installed=None, data=None, volumes=(),
-                 ps_fail=0, ps_fail_after=None, stop_fail_stops=(), start_fail=()):
+                 ps_fail=0, ps_fail_after=None, stop_fail_stops=(), start_fail=(),
+                 guarded=False, probe_rc=None):
         self.tmp = tmp_path
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
@@ -162,7 +176,8 @@ class Host:
             "install": str(tmp_path / "install"),
             "stop_fail": list(stop_fail), "rm_fail": list(rm_fail),
             "volumes": list(volumes), "ps_fail": ps_fail, "ps_fail_after": ps_fail_after,
-            "stop_fail_stops": list(stop_fail_stops), "start_fail": list(start_fail)}))
+            "stop_fail_stops": list(stop_fail_stops), "start_fail": list(start_fail),
+            "guarded": guarded, "probe_rc": probe_rc}))
         self.src = tmp_path / "src"
         self.src.mkdir()
         (self.src / "docker-compose.yml").write_text(compose(release))
@@ -850,3 +865,50 @@ def test_no_container_without_old_data_starts_the_release(tmp_path, case):
     assert r.returncode == 0, r.stderr
     assert "STACK_STARTED" in r.stdout
     assert host.docker["started"] == [] and host.docker["running"] == CH_NEW
+
+
+# ── 2.0.0's data behind the guard of the compose file ────────────────────────
+#
+# 2.0.0's own install.sh copies the new compose file and runs `docker compose
+# up -d`: the container is recreated on 26.8, and the guard refuses the data.
+
+
+def test_rerun_after_2_0_0_install_sh_walks_guarded_data_from_24_8(tmp_path):
+    host = Host(tmp_path, running=CH_NEW, guarded=True)
+    r = host.upgrade()
+    assert r.returncode == 0, r.stderr
+    assert "moving it from 24.8" in r.stdout
+    d = host.docker
+    assert d["started"] == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert d["running"] == CH_NEW and not d["guarded"]
+    assert host.compose_file() == compose(CH_NEW)
+
+
+def test_guarded_data_and_a_failed_pull_change_nothing(tmp_path):
+    host = Host(tmp_path, running=CH_NEW, guarded=True, pull_fail={f"{CH}:25.8-alpine"})
+    r = host.upgrade()
+    assert r.returncode != 0
+    assert f"could not pull {CH}:25.8-alpine" in r.stderr
+    assert not any(c[0] == "stop" for c in host.docker["calls"])
+    # The release file is not in place yet: the installed one names 26.8,
+    # which the guard keeps off the data.
+    assert host.compose_file() == compose(CH_NEW)
+
+
+def test_stopped_26_8_on_its_own_data_is_left_alone(tmp_path):
+    host = Host(tmp_path, running=CH_NEW, release=CH_NEW)
+    state = host.docker
+    state["stopped"] = True
+    host.state.write_text(json.dumps(state))
+    r = host.upgrade(no_start=1)
+    assert r.returncode == 0, r.stderr
+    assert not any(c[0] in ("pull", "stop") for c in host.docker["calls"])
+
+
+def test_unreadable_data_refuses_instead_of_guessing(tmp_path):
+    host = Host(tmp_path, running=CH_NEW, guarded=True, probe_rc=125)
+    r = host.run("clickhouse_plan; echo NOT_REACHED")
+    assert r.returncode != 0
+    assert "its data cannot be looked into" in r.stderr
+    assert "NOT_REACHED" not in r.stdout
+    assert not any(c[0] in ("pull", "stop") for c in host.docker["calls"])

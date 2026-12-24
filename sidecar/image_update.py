@@ -139,6 +139,14 @@ CLICKHOUSE_MARKER = ".clickhouse-data-version"
 # Label of the throwaway step containers: the id of the container whose data
 # they open. install.sh uses the same label.
 CLICKHOUSE_STEP_LABEL = "org.nodeglow.clickhouse-step-of"
+# ClickHouse 26.3 and newer create this file in the data directory when they
+# start; 24.8 to 25.8 do not. The compose files refuse to start 26.8 on data
+# without it (the guard in front of the ClickHouse entrypoint), and such data
+# comes from 2.0.0, which ran 24.8: a walk then starts from there.
+CLICKHOUSE_FROM_26_3_FILE = "access/masking_policies.list"
+CLICKHOUSE_GUARDED_FROM = (24, 8)
+# Exit codes of the probe: data no 26.3 has opened / anything else.
+_PROBE_OLD, _PROBE_NEW = 10, 11
 
 _SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
 _DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
@@ -1059,9 +1067,34 @@ def _clickhouse_state(ctx: Ctx):
     old_image = _container_image(ctx, container)
     current = _clickhouse_server_version(ctx, container)
     if current is None:
-        known = [v for v in (clickhouse_image_version(old_image), read_clickhouse_marker(ctx)) if v]
+        marked = read_clickhouse_marker(ctx)
+        image_version = clickhouse_image_version(old_image)
+        known = [v for v in (image_version, marked) if v]
         current = max(known) if known else None
+        if marked is None and image_version is not None and image_version >= (26, 3) \
+                and _clickhouse_data_before_26_3(ctx, container, old_image):
+            # A ClickHouse 26.8 container that the guard of the compose file
+            # keeps from opening 2.0.0's data: an older install.sh or a plain
+            # `docker compose up -d` recreated it without the walk.
+            ctx.log(f"ClickHouse {_fmt(image_version)} has not opened the data, which no 26.3 "
+                    f"or newer has opened either; moving it from {_fmt(CLICKHOUSE_GUARDED_FROM)}")
+            current = CLICKHOUSE_GUARDED_FROM
     return container, old_image, current, target_image, target
+
+
+def _clickhouse_data_before_26_3(ctx: Ctx, container: str, image: str) -> bool:
+    """True if ``container``'s data exists and no ClickHouse 26.3 or newer has opened it."""
+    probe = ctx.run_cmd(["docker", "run", "--rm", "--network", "none", "--volumes-from", container,
+                         "--entrypoint", "/bin/sh", image, "-c",
+                         f"cd {CLICKHOUSE_DATA_PATH} && [ -d metadata ] || exit {_PROBE_NEW}; "
+                         f"[ -e {CLICKHOUSE_FROM_26_3_FILE} ] && exit {_PROBE_NEW}; "
+                         f"exit {_PROBE_OLD}"], timeout=120)
+    if probe.returncode == _PROBE_OLD:
+        return True
+    if probe.returncode == _PROBE_NEW:
+        return False
+    raise StepError("ClickHouse does not answer and its data cannot be looked into to tell "
+                    f"which version last opened it: {(probe.stderr or '')[-MAX_ERROR_CHARS:]}")
 
 
 def _remove_step_containers(ctx: Ctx, container: str) -> None:

@@ -329,7 +329,15 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   26.3 and 26.8, one start each, and only then pull this change. Each step
   takes a few seconds; syslog messages arriving during a restart are lost.
 - Release installations run ClickHouse 26.8 LTS as well
-  (`docker-compose.release.yml`), and the CI tests against 26.8. The
+  (`docker-compose.release.yml`), and the CI tests against 26.8. Both compose
+  files refuse to start ClickHouse 26.8 on data that no 26.3 or newer has
+  opened, whatever started it (2.0.0's `install.sh`, which only copies the
+  new compose file and runs `docker compose up -d`, or a plain `docker
+  compose up -d`): ClickHouse then logs `nodeglow: not starting` with the next
+  step once a minute and leaves the data alone. The current `install.sh` and
+  the updater's start-up check recognise this state and move the data from
+  24.8. Upgrade with the current `install.sh`, not with the copy 2.0.0 put in
+  the installation directory (docs/INSTALL.md, "Upgrading"). The
   updater moves an installation on 24.8 there by itself: a new step
   `clickhouse` pulls the images first, then starts 25.3, 25.8 and 26.3 once
   each on the data before 26.8 runs. `install.sh` does the same, and offline
@@ -466,8 +474,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   2 after a successful upgrade. It now writes the new copy next to it and
   renames it. This takes effect once this `install.sh` is in the installation
   directory. If the copy there is still the one from 2.0.0 (also after updates
-  through the UI, which do not replace it), the first upgrade with it still
-  ends with one harmless syntax error and exit status 2 after it has finished.
+  through the UI, which do not replace it), do not upgrade with it: fetch the
+  current `install.sh` first (docs/INSTALL.md, "Upgrading"). 2.0.0's copy
+  also ends with a syntax error and exit status 2.
   The closing hint names the right place for updates in the UI.
 - The docs no longer end at the setup wizard: a "First steps" section in
   docs/INSTALL.md, linked from the README and the website, covers the first

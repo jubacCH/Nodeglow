@@ -94,8 +94,12 @@ class Docker:
                  running_data="/opt/nodeglow/data", deploy_files=None, migrate_rc=0,
                  health=None, ch_running=None, ch_target=CH_OLD, ch_fail=(),
                  ch_pull_fail=(), ch_kill_at=None, ch_recreated_at_stop=False,
-                 ch_data=None, ch_volumes=()):
+                 ch_data=None, ch_volumes=(), ch_guarded=False):
         self.calls = []
+        # The data was last opened by 24.8 (no 26.3 or newer has opened it):
+        # the guard of the compose file keeps 26.8 or newer from starting on
+        # it. A step server of 26.3 or newer opens it.
+        self.ch_guarded = ch_guarded
         # Where the compose file keeps ClickHouse's data (None: not listed)
         # and the docker volumes that exist.
         self.ch_data = ch_data
@@ -177,7 +181,12 @@ class Docker:
             if argv[-1] == self.ch_id:
                 self.ch_stopped = False
             return CmdResult(0, "", "")
+        if argv[:2] == ["docker", "run"] and "--entrypoint" in argv and "--volumes-from" in argv:
+            # The probe of the data directory.
+            return CmdResult(iu._PROBE_OLD if self.ch_guarded else iu._PROBE_NEW, "", "")
         if argv[:2] == ["docker", "run"] and "--volumes-from" in argv:
+            if (iu.clickhouse_image_version(argv[-1]) or (0, 0)) >= (26, 3):
+                self.ch_guarded = False
             name = argv[argv.index("--name") + 1]
             self.ch_steps[name] = argv[-1]
             self.ch_left[name] = argv[argv.index("--label") + 1]
@@ -197,6 +206,9 @@ class Docker:
             image = (self.ch_running if name == self.ch_id and not self.ch_stopped
                      else self.ch_steps.get(name))
             if not image or image in self.ch_fail:
+                return CmdResult(1, "", "Connection refused")
+            if name == self.ch_id and self.ch_guarded \
+                    and (iu.clickhouse_image_version(image) or (0, 0)) >= (26, 8):
                 return CmdResult(1, "", "Connection refused")
             tag = image.rsplit(":", 1)[1].split("-")[0]
             return CmdResult(0, f"{tag}.2.1\n", "")
@@ -1412,6 +1424,82 @@ def test_catch_up_pins_the_running_version_when_the_containers_cannot_be_listed(
     assert len(listed) == 1 + iu.CLICKHOUSE_LIST_TRIES
     assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
     assert docker.ch_running == CH_OLD
+
+
+# ── ClickHouse 26.8 kept off 2.0.0's data by the guard of the compose file ───
+#
+# 2.0.0's install.sh copies the new compose file and runs `docker compose up
+# -d`: the container is recreated on 26.8, and the guard in front of its
+# entrypoint refuses the data (no answer). Nothing tells 24.8 but the data.
+
+
+def guarded_by_compose(tmp_path, **docker_args):
+    docker = Docker(ch_running=CH_NEW, ch_target=CH_NEW, ch_guarded=True, **docker_args)
+    ctx = ch_ctx(tmp_path, docker, old_image=CH_NEW)
+    return docker, ctx
+
+
+def test_catch_up_walks_2_0_0_data_that_the_guard_keeps_from_26_8(tmp_path):
+    docker, ctx = guarded_by_compose(tmp_path)
+    assert iu.clickhouse_behind(ctx)
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "done", state.error
+    assert state.by_name("clickhouse").detail == "ClickHouse 24.8 → 25.3 → 25.8 → 26.3 → 26.8"
+    started = [c[-1] for c in docker.calls if c[:2] == ["docker", "run"] and "--name" in c]
+    assert started == [f"{CH}:25.3-alpine", f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert docker.ch_running == CH_NEW and not docker.ch_guarded
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+    assert not iu.clickhouse_behind(ctx)
+
+
+def test_catch_up_pull_failure_on_guarded_data_pins_24_8(tmp_path):
+    docker, ctx = guarded_by_compose(tmp_path, ch_pull_fail={f"{CH}:25.8-alpine"})
+
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+
+    assert state.status == "failed"
+    assert f"could not pull {CH}:25.8-alpine" in state.error
+    assert f"ClickHouse stays on {CH_OLD}, pinned in docker-compose.yml" in state.error
+    # The next `docker compose up -d` starts 24.8 on the data, not 26.8.
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+
+
+def test_a_stopped_26_8_on_its_own_data_is_not_walked(tmp_path):
+    docker, ctx = guarded_by_compose(tmp_path)
+    docker.ch_guarded = False
+    docker.ch_stopped = True
+
+    assert not iu.clickhouse_behind(ctx)
+    assert any("--entrypoint" in c for c in docker.calls)
+
+
+def test_a_recorded_walk_is_not_overridden_by_the_data_probe(tmp_path):
+    docker, ctx = guarded_by_compose(tmp_path)
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("25.8\n")
+
+    assert iu._clickhouse_state(ctx)[2] == (26, 8)
+    assert not any("--entrypoint" in c for c in docker.calls)
+
+
+def test_an_unreadable_data_directory_refuses_instead_of_guessing(tmp_path):
+    docker, ctx = guarded_by_compose(tmp_path)
+    real = docker._clickhouse
+
+    def probe_fails(argv):
+        if argv[:2] == ["docker", "run"] and "--entrypoint" in argv:
+            return CmdResult(125, "", "Error response from daemon: no such image")
+        return real(argv)
+
+    docker._clickhouse = probe_fails
+
+    assert not iu.clickhouse_behind(ctx)
+    state = run_update(ctx, steps=iu.CATCH_UP_STEPS)
+    assert state.status == "failed"
+    assert "its data cannot be looked into" in state.error
+    assert not any(c[:2] == ["docker", "stop"] for c in docker.calls)
 
 
 def test_clickhouse_step_containers_have_no_network(tmp_path):

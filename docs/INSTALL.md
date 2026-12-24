@@ -411,13 +411,38 @@ an older Nodeglow, keep the ClickHouse image the data is on, see
 [Upgrade policy](OPERATIONS.md#upgrade-policy).
 
 **If `install.sh` in the installation directory is still the one from
-2.0.0:** that copy overwrites itself while it runs. Updates through the UI do
-not replace `install.sh`, so this also applies after any number of UI updates
-since 2.0.0. The first upgrade with that copy prints one syntax error after it
-has finished and exits with status 2. The error is harmless: check with
-`docker compose ps` that the containers are up and `cat VERSION` that the new
-version is in place. That upgrade puts the current `install.sh` in place,
-which replaces itself by rename, so later upgrades with it exit with status 0.
+2.0.0** (updates through the UI do not replace it, so this also applies after
+any number of UI updates since 2.0.0), do not run it for an upgrade to a
+release with ClickHouse 26.8. That copy knows nothing of the move: it puts the
+new compose file in place and runs `docker compose up -d`. Fetch the current
+`install.sh` first and run it from outside the installation directory; it
+finds the installation in `/opt/nodeglow` (or give `--dir`):
+
+```sh
+curl -fsSLo /tmp/install.sh https://github.com/jubacCH/Nodeglow/releases/latest/download/install.sh
+sudo sh /tmp/install.sh
+```
+
+If 2.0.0's copy (or a plain `docker compose up -d`) has started ClickHouse
+26.8 on data that no 26.3 or newer has opened, the compose file refuses it:
+a check in front of the ClickHouse entrypoint looks for
+`access/masking_policies.list` in the data directory, which 26.3 and newer
+create and 24.8 to 25.8 do not. ClickHouse then does not open the data, the
+stack stays down, and `docker compose logs clickhouse` shows, once a minute:
+
+```
+nodeglow: not starting. ClickHouse 26.8 cannot open this data directly: it was last opened by a version older than 26.3. ...
+```
+
+Nothing is lost. Run the current `install.sh` as above, or recreate the
+updater (`docker compose up -d --no-deps --force-recreate updater`), whose
+start-up check does the same: both see that ClickHouse 26.8 has not opened
+the data, take it for 2.0.0's 24.8 and move it 25.3 → 25.8 → 26.3 → 26.8. If
+you set ClickHouse to a 25.x version by hand without either tool, set the
+image back to that version first, since the data cannot tell 24.8 and 25.x
+apart. 2.0.0's copy also overwrites itself while it runs and ends with one
+syntax error and exit status 2; the current `install.sh` replaces itself by
+rename.
 
 ### Customising the compose file
 

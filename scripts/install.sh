@@ -224,7 +224,9 @@ CH_HELD=""            # during the walk: image of the newest version started on 
 # Removed when ClickHouse answers on the new version.
 CH_MARKER=".clickhouse-data-version"
 CH_STEP_LABEL="org.nodeglow.clickhouse-step-of"
-CH_WAIT_TRIES=450     # 2 s apart: how long a ClickHouse server may take to answer
+CH_FROM_26_3_FILE="access/masking_policies.list"
+CH_GUARDED_FROM="24.8"  # the version 2.0.0 ran: data no 26.3 has opened is moved from there
+CH_WAIT_TRIES=450    # 2 s apart: how long a ClickHouse server may take to answer
 
 ch_version() {
     # ch_version IMAGE → "26.8" for ...clickhouse-server:26.8-alpine, else empty
@@ -345,6 +347,21 @@ clickhouse_no_container() {
     die "there is no ClickHouse container, but its data is kept ($data), so install.sh cannot tell which version last opened it. Start ClickHouse on the version the data is on$hint: cd $INSTALL_DIR && docker compose up -d --no-deps clickhouse. Then run install.sh again to move it to $CH_TO; nothing was changed"
 }
 
+clickhouse_data_before_26_3() {
+    # True if the data of $CH_CONTAINER exists and no ClickHouse 26.3 or newer
+    # has opened it: those create $CH_FROM_26_3_FILE when they start, 24.8 to
+    # 25.8 do not (the same check as the guard in the compose files).
+    rc=0
+    docker run --rm --network none --volumes-from "$CH_CONTAINER" --entrypoint /bin/sh \
+        "$CH_FROM_IMAGE" -c "cd /var/lib/clickhouse && [ -d metadata ] || exit 11; [ -e $CH_FROM_26_3_FILE ] && exit 11; exit 10" \
+        >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+        10) return 0 ;;
+        11) return 1 ;;
+    esac
+    die "ClickHouse does not answer and its data cannot be looked into (docker run exited with $rc) to tell which version last opened it; nothing was changed"
+}
+
 clickhouse_plan() {
     # Before anything changes: which ClickHouse runs now, which the release
     # wants, and the LTS versions in between. Refuses a downgrade.
@@ -375,6 +392,13 @@ clickhouse_plan() {
                 CH_FROM=$marked
                 CH_REOPEN=1
             fi
+        elif [ -n "$CH_FROM" ] && [ "$(ch_code "$CH_FROM")" -ge 2603 ] && clickhouse_data_before_26_3; then
+            # The guard of the compose file keeps this ClickHouse off data
+            # that no 26.3 or newer has opened: 2.0.0's 24.8 data, after an
+            # older install.sh or a plain `docker compose up -d` recreated
+            # the container without the walk.
+            info "ClickHouse $CH_FROM has not opened the data, which no 26.3 or newer has opened either; moving it from $CH_GUARDED_FROM"
+            CH_FROM=$CH_GUARDED_FROM
         fi
     fi
     [ -n "$CH_FROM" ] \
