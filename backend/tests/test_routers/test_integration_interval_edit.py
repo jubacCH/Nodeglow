@@ -31,10 +31,11 @@ async def admin():
     shared_state.reset()
 
 
-async def test_edit_sets_the_poll_interval(admin):
+@pytest.mark.parametrize("value", ["60", " 60 ", 60])
+async def test_edit_sets_the_poll_interval(admin, value):
     client, sf = admin
     cfg_id = await _seed(sf)
-    resp = await client.patch(f"/api/integration/gitea/{cfg_id}", json={"poll_interval_seconds": "60"})
+    resp = await client.patch(f"/api/integration/gitea/{cfg_id}", json={"poll_interval_seconds": value})
     assert resp.status_code == 200, resp.text
     assert (await _stored(sf, cfg_id))["poll_interval_seconds"] == 60
 
@@ -55,7 +56,7 @@ async def test_empty_poll_interval_returns_to_the_default(admin):
     assert "poll_interval_seconds" not in await _stored(sf, cfg_id)
 
 
-@pytest.mark.parametrize("bad", ["abc", "0", "-5", "1.5"])
+@pytest.mark.parametrize("bad", ["abc", "0", "-5", "1.5", "²", 0, -5, 1.5, False, True])
 async def test_invalid_poll_interval_is_refused(admin, bad):
     client, sf = admin
     cfg_id = await _seed(sf, poll_interval_seconds=900)

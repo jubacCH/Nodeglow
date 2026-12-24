@@ -387,8 +387,8 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   interval set when it was created. It is now saved; an empty field returns to
   the integration's default and an invalid value is refused.
 - Integrations polled one scheduler tick later than configured: a 60 s
-  integration ran every 120 s, a 300 s one every 360 s. The time a collection
-  takes no longer pushes the next one to the following tick.
+  integration ran every 120 s, a 300 s one every 360 s. A collection that
+  takes up to half a tick no longer pushes the next one to the following tick.
 - Integration detail pages for NetBox, FortiGate, Kubernetes, Hetzner Cloud and
   Exoscale showed the notice about what could not be read twice. The NetBox
   prefix table no longer shows an always empty utilisation column (NetBox does

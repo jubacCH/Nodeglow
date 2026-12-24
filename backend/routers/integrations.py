@@ -349,13 +349,23 @@ async def api_edit_instance(
         if existing_config.get("poll_interval_seconds") not in (None, ""):
             config_dict["poll_interval_seconds"] = existing_config["poll_interval_seconds"]
     else:
-        raw_interval = str(body.get("poll_interval_seconds") or "").strip()
-        if raw_interval:
-            if not raw_interval.isdigit() or int(raw_interval) <= 0:
+        value = body.get("poll_interval_seconds")
+        raw_interval = value.strip() if isinstance(value, str) else value
+        if raw_interval not in (None, ""):
+            # Only plain ASCII digits (as a string or a JSON integer): bools,
+            # floats, signs and digits such as "²" are refused, not coerced.
+            if isinstance(raw_interval, bool) or not isinstance(raw_interval, (int, str)):
+                parsed = 0
+            elif isinstance(raw_interval, str):
+                parsed = (int(raw_interval)
+                          if raw_interval.isascii() and raw_interval.isdigit() else 0)
+            else:
+                parsed = raw_interval
+            if parsed <= 0:
                 return JSONResponse(
                     {"error": "Poll interval must be a whole number of seconds above 0"},
                     status_code=400)
-            config_dict["poll_interval_seconds"] = int(raw_interval)
+            config_dict["poll_interval_seconds"] = parsed
 
     fields = integration_cls.config_fields
     changed_endpoints = _endpoint_changed(fields, existing_config, config_dict)
