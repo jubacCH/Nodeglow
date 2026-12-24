@@ -343,6 +343,15 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - An agent's own log entries are attributed to its own host by name, no
   longer by the address the request came from (behind NAT that was the
   customer's router).
+- Nodeglow is fully open source. All of it, including the former enterprise
+  features (high availability, the AI features, multi-tenancy, single
+  sign-on), is licensed under the AGPL-3.0-only; the draft Nodeglow
+  Enterprise License no longer applies to any part of it. There is one
+  edition and nothing to buy. The license check that still gates these
+  features in the code is removed in a separate change.
+- Contributions need a DCO sign-off (`git commit -s`) instead of the
+  contributor license agreement, which is gone. A CI check ("DCO") verifies
+  the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
 - Agent logs keep the time they were logged. The server parsed an agent

@@ -20,34 +20,41 @@ Thanks for helping. Bug reports, fixes, integrations and docs are all welcome.
 
 ## Licensing of contributions
 
-Nodeglow is Open Core (see [`LICENSING.md`](LICENSING.md)): the core is
-AGPL-3.0-only, the `ee/` directory is under the commercial Nodeglow
-Enterprise License.
+Nodeglow is licensed under the AGPL-3.0-only (see
+[`LICENSING.md`](LICENSING.md)), and so is every contribution: you keep your
+copyright, and your change is licensed to everyone under the same terms as
+the rest of the project. There is no contributor license agreement to sign.
 
-To make that possible, every external contribution needs two things:
+What every commit needs is a **sign-off**, the `Signed-off-by:` line of the
+[Developer Certificate of Origin](https://developercertificate.org/) (DCO).
+With it you certify that you wrote the change, or otherwise have the right to
+submit it under the project's license:
 
-1. **The CLA, once.** Read the [Contributor License Agreement](CLA.md)
-   (currently a draft pending legal review) and accept it by posting the
-   comment shown at the end of `CLA.md` on your first pull request. A pull
-   request cannot be merged until its author — and every co-author — has
-   signed. If you contribute on behalf of your employer, make sure you are
-   allowed to (CLA §7) — ask for the corporate agreement if needed.
-2. **A sign-off on every commit** (Developer Certificate of Origin,
-   <https://developercertificate.org/>), which records that you have the
-   right to submit that commit:
+```bash
+git commit -s -m "fix: …"
+# adds: Signed-off-by: Your Name <you@example.com>
+```
 
-   ```bash
-   git commit -s -m "fix: …"
-   # adds: Signed-off-by: Your Name <you@example.com>
-   ```
+The e-mail address in it must be the commit author's (`git config
+user.email`). A CI check ("DCO") looks at every commit of a
+pull request. It runs `scripts/check-dco.sh` as it is on the target branch, so
+a change to that script takes effect once it is merged; changes to the
+checker or to `.github/workflows/dco.yml` get a careful review. Commits made in
+the GitHub web interface (for example an accepted review suggestion) need a
+sign-off too. A merge commit needs one only if it carries changes of its own
+(a resolved conflict or extra edits); a plain `git merge main` or GitHub's
+"Update branch" merge passes without. Forgot the sign-off?
+Add it to the commits of your branch and push again:
 
-   Use the same email address you listed when signing the CLA.
+```bash
+git rebase --signoff origin/main   # or: git commit --amend -s --no-edit
+git push --force-with-lease
+```
 
 Don't submit code you copied from elsewhere unless its license is compatible
-with the AGPL-3.0 *and* with commercial redistribution (MIT, BSD, Apache-2.0,
-ISC and similar), and say where it came from in the pull request. New
-dependencies need the same check — add them to
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+with the AGPL-3.0 (MIT, BSD, Apache-2.0, ISC and similar), and say where it
+came from in the pull request. New dependencies need the same check — add
+them to [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 Changes in `ee/` must not be imported from core code — enterprise features
 plug in through `backend/extensions.py`, loaded by `backend/ee_loader.py`. See

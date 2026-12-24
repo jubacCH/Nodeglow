@@ -138,6 +138,9 @@ jobs:
       - name: shellcheck (scripts)
         run: shellcheck -s sh scripts/*.sh
 
+      - name: DCO check (scripts/test-check-dco.sh)
+        run: sh scripts/test-check-dco.sh
+
   sidecar:
     name: Sidecar (pytest)
     runs-on: ubuntu-latest

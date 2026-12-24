@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "nodeglow-ee"
 version = "0.1.0"
 description = "Nodeglow Enterprise features (HA scheduler, AI features)"
-license = { text = "LicenseRef-Nodeglow-Enterprise" }
+license = { text = "AGPL-3.0-only" }
 requires-python = ">=3.12"
 # Runs inside the Nodeglow backend process and imports its modules; it has no
 # dependencies of its own beyond backend/requirements.txt.
