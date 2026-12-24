@@ -141,6 +141,9 @@ What the default does not cover:
 - [ ] TLS terminates at a reverse proxy (Caddy, nginx, Traefik, NPM) in front of
       port 8000; plain 8000 is not reachable from untrusted networks
       (`UI_BIND=127.0.0.1` or a firewall rule).
+- [ ] `TRUSTED_PROXIES` is set to the reverse proxy's own address
+      ([Client addresses](#ports-and-firewall)), so clients on the LAN cannot
+      choose the address the sign-in limits and the audit log use.
 - [ ] Syslog ports are reachable only from the networks that send logs
       (`SYSLOG_BIND` or a firewall rule); consider the syslog host allowlist in
       Settings.
@@ -1252,6 +1255,7 @@ start from `.env.example`.
 | `NODEGLOW_ALLOW_SHARED_ENROLLMENT` | unset | `1` re-enables the legacy shared agent enrollment key; leave unset | both |
 | `UI_BIND` | `0.0.0.0` | Host address for the UI port 8000 (`127.0.0.1` behind a local reverse proxy) | both |
 | `SYSLOG_BIND` | `0.0.0.0` | Host address for the syslog ports 514/udp, 1514/tcp | both |
+| `TRUSTED_PROXIES` | loopback, private ranges, `100.64.0.0/10` | Reverse proxies whose `X-Forwarded-For` the frontend believes (addresses or CIDR ranges, comma-separated); replaces the default list — see Client addresses under [Ports and firewall](#ports-and-firewall) | both |
 | `NODEGLOW_NO_NEW_PRIVILEGES` | `false` | `true` enables no-new-privileges for the backend; verify ICMP checks afterwards | both |
 | `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | both |
 | `LOG_FORMAT` | `text` | `json` for one JSON object per line | both |
