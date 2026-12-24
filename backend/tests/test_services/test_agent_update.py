@@ -230,3 +230,68 @@ async def test_a_broken_update_rule_never_costs_the_silence_incidents(db, monkey
                 select(Incident.rule).where(Incident.status == "open")
             )).scalars().all()
     assert rules == [agent_silence.RULE]
+
+
+async def test_one_cause_on_the_server_is_one_notification_not_one_per_agent(db):
+    """A broken agent binary after a server upgrade fails every agent's
+    update within one check interval, so all of them cross the day together.
+    Each keeps its incident; the channels get one message to open and one to
+    resolve, not 60 of each."""
+    from services import agent_silence
+
+    agents = [_agent(f"web{i:02d}", _status(25)) for i in range(60)]
+    db.add_all(agents)
+    await db.flush()
+
+    notes = upd.bundle(await _sync(db))
+    assert len(await _open(db)) == 60
+    assert [n.title for n in notes] == ["🔴 Incident: 60 agents cannot update themselves"]
+    assert notes[0].summary.startswith("web00, web01, ") and notes[0].summary.endswith(" and 52 more.")
+    assert notes[0].severity == "warning" and notes[0].link_path == "/incidents"
+
+    for agent in agents:
+        agent.update_status = upd.merge_status(agent.update_status, {"ok": True}, NOW)
+    notes = upd.bundle(await _sync(db))
+    assert await _open(db) == []
+    assert [n.title for n in notes] == ["✅ Resolved: 60 agents update themselves again"]
+
+    # A few stay one message each, and the silence wording is untouched.
+    few = [cond.Note(f"🔴 Incident: Self-update failing: a{i}", "s", "warning", i)
+           for i in range(agent_silence.BUNDLE_FROM - 1)]
+    assert upd.bundle(few) == few
+
+
+async def test_the_job_bundles_the_update_notifications(db, monkeypatch):
+    """The job sends the update notes through the bundler."""
+    import sys
+    from contextlib import ExitStack, asynccontextmanager
+    from unittest.mock import AsyncMock, patch
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    import scheduler
+
+    now = datetime.utcnow()
+    status = json.dumps({"error": "e", "attempts": 3, "reported_at": now.isoformat(),
+                         "failed_since": (now - timedelta(hours=25)).isoformat()})
+    db.add_all([_agent(f"web{i:02d}", status, last_seen=now) for i in range(5)])
+    await db.commit()
+    maker = async_sessionmaker(db.bind, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def factory():
+        async with maker() as session:
+            yield session
+
+    monkeypatch.setenv("NODEGLOW_START_TIME", "0")
+    holders = [m for m in list(sys.modules.values())
+               if m is not None and getattr(m, "__name__", "").startswith(
+                   ("services.", "routers.", "models", "database", "scheduler"))
+               and hasattr(m, "AsyncSessionLocal")]
+    with ExitStack() as stack:
+        for mod in holders:
+            stack.enter_context(patch.object(mod, "AsyncSessionLocal", factory))
+        notify = stack.enter_context(patch("notifications.notify", new=AsyncMock()))
+        await scheduler.check_agent_silence()
+    titles = [c.args[0] for c in notify.call_args_list]
+    assert titles == ["🔴 Incident: 5 agents cannot update themselves"]

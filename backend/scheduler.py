@@ -1077,8 +1077,8 @@ async def check_agent_silence():
         await db.commit()
     await cond.send(agent_silence.bundle(notes))
     # Its own transaction: whatever an agent reported about its updates must
-    # never cost the silence incidents above. Not bundled with the silence
-    # notes either: those read "N agents silent".
+    # never cost the silence incidents above. Bundled on their own: the
+    # silence notes read "N agents silent".
     async with AsyncSessionLocal() as db:
         update_notes = await cond.sync_rule(
             db, agent_update.RULE, await agent_update.failing_conditions(db, datetime.utcnow()),
@@ -1087,7 +1087,7 @@ async def check_agent_silence():
                              "or the agent was disabled or removed",
         )
         await db.commit()
-    await cond.send(update_notes)
+    await cond.send(agent_update.bundle(update_notes))
 
 
 @instrument_job("self_check")

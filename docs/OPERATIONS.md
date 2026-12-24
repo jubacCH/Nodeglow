@@ -428,7 +428,10 @@ hash and then requires a signature according to its **trust mode**:
   server keeps what it knew until the agent's next check. Only when the agent
   keeps sending heartbeats without a report for an hour (it was replaced by a
   build that cannot report) is the failure dropped. Agents older than this
-  change do not report failures.
+  change do not report failures. Each agent has its own incident, but when
+  three or more open or resolve in the same run (a broken agent binary on the
+  server fails all of them at once) the channels get one message, "N agents
+  cannot update themselves" or "N agents update themselves again".
 
 ---
 

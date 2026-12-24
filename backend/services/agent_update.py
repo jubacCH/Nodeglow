@@ -24,7 +24,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 
 from models.agent import Agent
-from services.condition_incidents import Condition
+from services.condition_incidents import Condition, Note
 
 RULE = "agent_update_failing"
 
@@ -196,3 +196,18 @@ async def failing_conditions(db, now: datetime) -> dict[str, Condition]:
         if cond is not None:
             wanted[f"au:{agent.id}"] = cond
     return wanted
+
+
+def bundle(notes: list[Note]) -> list[Note]:
+    """The notifications of one run, many of a kind combined into one.
+
+    The likeliest cause of a failing self-update is on the server (a broken
+    or missing agent binary after an upgrade, a stale hash, a signature the
+    agents refuse), and it fails every agent within one check interval. They
+    then cross ``FAILING_AFTER`` together and recover together once it is
+    fixed. Each keeps its own incident; the channels get one message.
+    """
+    from services.agent_silence import bundle as _bundle
+
+    return _bundle(notes, opened="cannot update themselves",
+                   resolved="update themselves again")
