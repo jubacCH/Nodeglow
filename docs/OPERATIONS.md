@@ -80,15 +80,33 @@ bind to — `UI_BIND=127.0.0.1` when a reverse proxy on the same host is the onl
 way in.
 
 **Client addresses.** The sign-in limits and the audit log use the address of
-the client. The frontend adds the address of whoever connected to it to
-`X-Forwarded-For`, and the backend takes the last address in that header that
-is not one of its trusted proxies (`FORWARDED_ALLOW_IPS`, by default the Docker
-networks `172.16.0.0/12`). A value the client sends itself does not count. A
-reverse proxy in front passes the real client on, as long as it sets or appends
-`X-Forwarded-For` (Caddy, nginx, Traefik and NPM do by default). With rootless
-Docker or Docker Desktop every client reaches the frontend from the network
-gateway, which the backend trusts; there, put the reverse proxy in front, or the
-backend cannot tell clients apart.
+the client. The frontend works it out and passes only that address on to the
+backend: it starts with the address that connected to it, and as long as that
+address is a trusted proxy, it takes the next address to the left in the
+`X-Forwarded-For` header that proxy sent. The trusted proxies are set with
+`TRUSTED_PROXIES` in `.env` (addresses or CIDR ranges, comma-separated). By
+default that is loopback and the private ranges (`127.0.0.0/8`, `10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `::1`, `fc00::/7`), so a reverse proxy on
+the LAN or on the Docker host (Caddy, nginx, Traefik and NPM append the header
+by default) passes the real client on without configuration, and a client
+reaching Nodeglow from a public address cannot choose its address.
+
+What the default does not cover:
+
+- A client on your LAN that connects to port 8000 directly, without the proxy,
+  can still send any `X-Forwarded-For` and have it believed. Set
+  `TRUSTED_PROXIES` to the proxy's own address (for example
+  `TRUSTED_PROXIES=192.168.1.10`), or keep port 8000 reachable only from the
+  proxy.
+- With rootless Docker or Docker Desktop, and for connections through
+  `docker-proxy` from the Docker host itself, every client reaches the frontend
+  from the Docker network gateway, which is a private address. There a client
+  can write any address into the header, which defeats the per-address sign-in
+  limits and puts a made-up address into the audit log. A reverse proxy is
+  required there, not just recommended: run it on the same host and set
+  `UI_BIND=127.0.0.1`, so the proxy is the only way in.
+- A proxy with a public address that is not on the list is taken as the client
+  itself: add it to `TRUSTED_PROXIES`.
 
 ### Hardening checklist
 

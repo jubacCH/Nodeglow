@@ -382,10 +382,15 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
-- The sign-in limits and the audit log use the address of the connecting
-  client also when no reverse proxy is in front: the frontend now adds it to
-  `X-Forwarded-For` instead of passing the header on as the client sent it.
-  See "Client addresses" in [docs/OPERATIONS.md](docs/OPERATIONS.md).
+- The sign-in limits and the audit log no longer believe an
+  `X-Forwarded-For` header that a client sent itself: the frontend now works
+  out the client address and passes only that on. It believes the header only
+  from trusted proxies, by default loopback and the private ranges, so a
+  reverse proxy on the LAN keeps working unchanged. Set `TRUSTED_PROXIES` in
+  `.env` to the proxy's address to close the gap for LAN clients that connect
+  directly. With rootless Docker or Docker Desktop, put a reverse proxy in
+  front and set `UI_BIND=127.0.0.1`. See "Client addresses" in
+  [docs/OPERATIONS.md](docs/OPERATIONS.md).
 - The edit dialog of an integration shows the stored settings: address,
   checkboxes such as **Verify SSL**, text and number fields and the poll
   interval were empty or unchecked although they were stored. Secrets stay

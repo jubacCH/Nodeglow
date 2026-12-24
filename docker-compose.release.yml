@@ -178,6 +178,9 @@ services:
       - "${UI_BIND:-0.0.0.0}:8000:3000"
     environment:
       HOSTNAME: "0.0.0.0"
+      # Reverse proxies whose X-Forwarded-For the frontend believes; empty means
+      # loopback and the private ranges (docs/OPERATIONS.md "Client addresses").
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
     depends_on:
       - nodeglow
     security_opt:
