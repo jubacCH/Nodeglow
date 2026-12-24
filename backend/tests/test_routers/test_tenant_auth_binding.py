@@ -338,7 +338,7 @@ async def test_websocket_events_reach_only_their_tenant():
     wa, wb, wab = _FakeWs(), _FakeWs(), _FakeWs()
     await hub.register(wa, role="admin", tenant_id=A)
     await hub.register(wb, role="admin", tenant_id=B)
-    await hub.register(wab, role="readonly", tenant_ids={A, B})  # an ee portal view
+    await hub.register(wab, role="readonly", tenant_ids={A, B})  # a multi-tenant portal view
     try:
         await hub.broadcast_ping_update(900, f"{CANARY}-host", False, None, tenant_id=B)
         await hub.broadcast("agent_metric", {"agent_name": "a"}, tenant_id=A)

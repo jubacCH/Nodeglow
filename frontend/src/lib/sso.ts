@@ -1,5 +1,5 @@
 /**
- * Single sign-on (ee): the shapes of /api/identity-providers and the pure
+ * Single sign-on: the shapes of /api/identity-providers and the pure
  * helpers of the provider form (no React, unit-tested).
  */
 

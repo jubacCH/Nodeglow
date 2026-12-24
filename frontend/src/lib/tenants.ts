@@ -1,5 +1,5 @@
 /**
- * Multi-tenancy in the UI (ee, phase 9): the tenant switcher, the operator's
+ * Multi-tenancy in the UI (phase 9): the tenant switcher, the operator's
  * Tenants page and support access. Pure helpers (no React) plus the switch
  * itself; the backend decides everything, this only presents it.
  */

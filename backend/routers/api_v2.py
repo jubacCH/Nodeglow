@@ -32,16 +32,17 @@ def _session_user_id(request: Request) -> int:
     return int(user_id)
 
 
-# ── Edition + feature flags ──────────────────────────────────────────────────
+# ── Feature flags ────────────────────────────────────────────────────────
 
 
-@router.get("/features", summary="Edition and the features this installation offers")
+@router.get("/features", summary="The features this installation offers")
 async def features():
     """``{edition, features: {name: bool}, installed: {name: bool}}``.
 
     The UI shows a feature only when its flag in ``features`` is true: it is
     part of this build. No feature needs a key. ``installed`` repeats
-    ``features`` for older clients. Whether a feature is switched on (e.g. the
+    ``features`` and ``edition`` is always ``"enterprise"``, both only for
+    clients of 2.0. Whether a feature is switched on (e.g. the
     AI opt-in) is reported by the feature's own status endpoint
     (/api/v1/ai/status).
     """

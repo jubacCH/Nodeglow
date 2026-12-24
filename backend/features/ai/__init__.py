@@ -1,9 +1,9 @@
-"""User-facing AI features (enterprise): Glow chat, postmortems, daily summary.
+"""User-facing AI features: Glow chat, postmortems, daily summary.
 
 They build on the core AI plumbing — provider abstraction
 (``services.ai_client``), opt-in/config (``services.ai_config``) and redaction
 (``services.ai_redaction``) — and honour its opt-in: with AI switched off in
-Settings > AI nothing is sent anywhere, in every edition.
+Settings > AI nothing is sent anywhere.
 """
 from extensions import Registry
 

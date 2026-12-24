@@ -313,11 +313,11 @@ async def test_syslog_insert_carries_tenant_and_site(ch):
     assert rows == [{"tenant_id": A, "site_id": 7}]
 
 
-# ── Purge of a deleted tenant (ee, phase 9) ───────────────────────────────────
+# ── Purge of a deleted tenant (phase 9) ───────────────────────────────────
 
 
 async def test_purge_deletes_every_row_of_one_tenant_and_nothing_else(ch):
-    """The ee purge: a lightweight DELETE per tenant table, confined to the
+    """The tenant purge: a lightweight DELETE per tenant table, confined to the
     tenant; another tenant's rows (same host ids) stay. Tenant ids are unique
     to this run — the tables are shared with the other live tests."""
     from features.tenancy import purge

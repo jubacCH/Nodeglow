@@ -7,7 +7,7 @@ Every entry carries (spec "Audit"):
   ``system_scope``.
 * ``provider_id`` — the provider of that tenant.
 * ``acting_via`` — how the actor had access: ``membership`` (or
-  ``provider_role`` / ``operator`` from an ee backend), ``api_key``,
+  ``provider_role`` / ``operator`` from a multi-tenant backend), ``api_key``,
   ``agent`` (an agent or install token), ``system`` (no request).
 
 Writes that happen in ``system_scope`` are audited by the session filter
@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models.audit import AuditLog
 from services import tenancy
 
-# tenant id -> provider id. Tenants never change provider in the core (an ee
+# tenant id -> provider id. Tenants never change provider (a tenant
 # move would have to clear this).
 _provider_of: dict[int, int] = {}
 

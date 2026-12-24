@@ -10,7 +10,7 @@ keeps the **current** reference apart from **historical** design records.
 
 | Document | Read it for |
 |---|---|
-| [INSTALL.md](INSTALL.md) | Installing a **release** (signed GHCR images, `install.sh`, offline bundle), editions, upgrading, backup/restore, verifying signatures, moving a git install to releases |
+| [INSTALL.md](INSTALL.md) | Installing a **release** (signed GHCR images, `install.sh`, offline bundle), upgrading, backup/restore, verifying signatures, moving a git install to releases |
 | [OPERATIONS.md](OPERATIONS.md) | Day-2 operation for **both** kinds of installation: sizing, ports, hardening, updates (incl. git mode), backups, the encryption key, former license keys, AI settings, troubleshooting |
 | [OPERATIONS.md → Configuration reference](OPERATIONS.md#configuration-reference) | **The** list of environment variables (`.env`) — other documents link here |
 | [../CHANGELOG.md](../CHANGELOG.md) | What changed per release |

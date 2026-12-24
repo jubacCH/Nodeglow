@@ -428,7 +428,7 @@ async def get_current_user_api(request: Request, db: AsyncSession = Depends(get_
     tenants = await _tenant_list(db, await tenancy.backend().list_access_for(user))
     return {
         "user": {"id": user.id, "username": user.username, "role": access.role,
-                 # Installation operator (e.g. the ee Tenants page); in the
+                 # Installation operator (e.g. the Tenants page); in the
                  # core: the admin of the default tenant.
                  "is_operator": tenancy.backend().is_operator(user, access.role, access.tenant_id,
                                                               via=access.via)},
@@ -457,7 +457,7 @@ async def switch_tenant(request: Request, db: AsyncSession = Depends(get_db)):
 
     Not a member (or the tenant is not active) → 404, like every other
     request for a foreign tenant. Audited in the tenant switched to. The
-    core has one tenant; the switcher UI is ee.
+    core has one tenant; the switcher UI belongs to multi-tenancy.
     """
     user = await get_current_user(request, db)
     if not user:
@@ -473,7 +473,7 @@ async def switch_tenant(request: Request, db: AsyncSession = Depends(get_db)):
         return JSONResponse({"error": "tenant_id required"}, status_code=400)
     token_hash = getattr(request.state, "session_token_hash", None)
     session = await db.get(Session, token_hash) if token_hash else None
-    # Whatever the backend grants (core: memberships; ee: also support access).
+    # Whatever the backend grants (core: memberships; multi-tenancy: also support access).
     access = next((a for a in await tenancy.backend().list_access_for(user)
                    if a.tenant_id == tenant_id), None)
     if session is None or access is None:

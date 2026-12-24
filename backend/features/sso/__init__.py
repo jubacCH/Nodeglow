@@ -1,4 +1,4 @@
-"""Single sign-on per tenant (enterprise): OIDC identity providers.
+"""Single sign-on per tenant: OIDC identity providers.
 
 See ``docs/specs/2026-11-14-sso-per-tenant-design.md``. The schema is core
 (``models.identity``, revision 052); this package holds the logic.

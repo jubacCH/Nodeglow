@@ -45,7 +45,7 @@ from tests.test_routers.test_tenant_isolation import (
 A, B = 1, 2
 
 
-# Every per-tenant job of scheduler.py. The ee daily AI summary has the same
+# Every per-tenant job of scheduler.py. The AI daily summary has the same
 # test in tests/test_features/test_daily_summary_isolation.py.
 JOBS = [
     "run_ping_checks", "run_integration_checks", "run_correlation", "run_alert_rules",

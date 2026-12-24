@@ -452,7 +452,7 @@ async def reveal_secret(db, stored: str | None, *, tenant_id: int | None = None)
 
 
 async def create_tenant_key(db, tenant_id: int) -> DataKey:
-    """Give a new tenant its key right away (ee tenant creation; the
+    """Give a new tenant its key right away (tenant creation; the
     default tenant gets one from revision 046 or on first use). Idempotent:
     an existing active key is returned. Not committed."""
     return await get_dek(db, tenant_id, create=True)

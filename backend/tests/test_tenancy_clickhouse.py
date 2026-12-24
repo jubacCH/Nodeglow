@@ -6,7 +6,7 @@
   user is configured).
 * Inserts take tenant_id from the row and refuse rows without one; every
   producer stamps it (syslog, agents, probes, ping job, bandwidth).
-* A static scan: every SQL string in the core and ee that reads a tenant table
+* A static scan: every SQL string in the core and features/ that reads a tenant table
   carries the predicate (the runtime guard only fires on the paths a test
   happens to execute).
 

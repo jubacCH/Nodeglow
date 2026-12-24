@@ -13,7 +13,7 @@ import { SegmentedControl } from '@/components/ui/Tabs';
 import { api, apiErrorBody, apiErrorMessage, get, post } from '@/lib/api';
 import { useToastStore } from '@/stores/toast';
 import { AI_STATUS_KEY } from '@/hooks/queries/useAiStatus';
-import { enterpriseNote, hasAnyAiFeature, hasFeature, useFeatures } from '@/hooks/queries/useFeatures';
+import { UNAVAILABLE_NOTES, hasAnyAiFeature, hasFeature, useFeatures } from '@/hooks/queries/useFeatures';
 import { describeDestination, type AiProvider as Provider } from '@/lib/ai';
 import { Code, Notice, SaveBar, SettingsSection, useSaveStatus, useSectionForm } from './formKit';
 
@@ -146,7 +146,7 @@ function AiUsageCard() {
 
 export function AiSettingsTab() {
   const { data: features } = useFeatures();
-  // Community edition: none of the AI features is installed, so there is
+  // The server offers none of the AI features, so there is
   // nothing to configure — the tab shows one calm note instead.
   const noAiFeatures = !!features && !hasAnyAiFeature(features);
   const dailyInstalled = hasFeature(features, 'ai_daily_summary');
@@ -232,7 +232,7 @@ export function AiSettingsTab() {
     return (
       <SettingsSection id="ai-optin" title="AI features">
         <Notice tone="info">
-          <span data-testid="ai-enterprise-note">{enterpriseNote(features, 'ai')}</span>
+          <span data-testid="ai-unavailable-note">{UNAVAILABLE_NOTES.ai}</span>
         </Notice>
       </SettingsSection>
     );

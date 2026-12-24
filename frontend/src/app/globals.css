@@ -365,7 +365,7 @@
     font-feature-settings: "tnum" 1;
   }
 
-  /* Enterprise table defaults (the <Table> primitives set the same values). */
+  /* Table defaults (the <Table> primitives set the same values). */
   table thead th {
     text-align: left;
     font-size: 0.8571rem;

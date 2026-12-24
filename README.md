@@ -92,8 +92,8 @@ It is free and open source: all of it is licensed under the
 - **AI (opt-in)** — off until an admin enables it; Anthropic, Azure OpenAI or
   any OpenAI-compatible endpoint including local models (Ollama, vLLM, LM
   Studio); personal data and secrets are redacted before anything is sent.
-  The AI features (Glow, postmortem drafts, the daily summary) need no
-  license key.
+  The AI features (Glow, postmortem drafts, the daily summary) are part of
+  every installation.
 - **UI** — keyboard-driven (command palette, `g …` shortcuts), light, dark or
   system theme, works on phones; fonts are self-hosted, nothing is loaded from
   third-party CDNs.

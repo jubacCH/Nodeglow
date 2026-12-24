@@ -1388,7 +1388,7 @@ async def run_correlation():
         # keep the streak counters and let the next complete cycle prune.
         _clear_cycle_hits(_hit_tenant())
 
-    # Run incident-resolved hooks (e.g. the enterprise AI postmortem) only after
+    # Run incident-resolved hooks (e.g. the AI postmortem) only after
     # the transaction has committed, so the background task (fresh session)
     # reads incidents that are durably persisted.
     if postmortem_ids:

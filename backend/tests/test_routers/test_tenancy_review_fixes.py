@@ -79,7 +79,7 @@ async def test_demoted_admin_loses_operator_rights(auth_client):
 
 
 async def test_a_stale_operator_flag_grants_nothing(auth_client):
-    """The flag is ee's; in the core only the default tenant's admin role counts."""
+    """The flag belongs to multi-tenancy; in the core only the default tenant's admin role counts."""
     client, sf = auth_client
     uid = await _user(sf, "stale", {1: "editor"}, role="editor", is_operator=True)
     client.cookies.set("nodeglow_session", await _session(sf, uid, 1))

@@ -1,4 +1,4 @@
-"""Single-holder lease used to elect one process to run scheduled jobs (enterprise).
+"""Single-holder lease used to elect one process to run scheduled jobs.
 
 Redis-backed when ``REDIS_URL`` is configured (sharing the core's lazily
 created client, ``services.shared_state.redis_client``); an in-memory backend

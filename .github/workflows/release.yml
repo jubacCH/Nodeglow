@@ -10,7 +10,7 @@ name: Release
 #   4. images   per image: merge the platform digests into one manifest list
 #               with the version tags, cosign keyless signature (recursive) and
 #               a GitHub build attestation on the manifest list digest
-#   5. bundle   offline bundle for air-gapped installs (amd64, enterprise image)
+#   5. bundle   offline bundle for air-gapped installs (amd64)
 #   6. release  GitHub Release with notes, agent binaries, compose file,
 #               install.sh, deploy archive, bundle and cosign-signed SHA256SUMS
 #

@@ -385,18 +385,18 @@ INSTALLATION_ROUTES = {
 }
 
 
-# ee tenant lifecycle (phase 9): the operator manages tenants — names, plans,
+# tenant lifecycle (phase 9): the operator manages tenants — names, plans,
 # member counts and status of every tenant, no tenant data.
 EE_INSTALLATION_ROUTES = {
-    ("GET", "/api/tenants"): "operator-only list of the installation's tenants (ee lifecycle)",
-    ("POST", "/api/tenants"): "operator-only tenant creation (ee lifecycle)",
-    ("PATCH", "/api/tenants/{tenant_id}"): "operator-only rename / plan assignment (ee lifecycle)",
-    ("POST", "/api/tenants/{tenant_id}/suspend"): "operator-only suspension (ee lifecycle)",
-    ("POST", "/api/tenants/{tenant_id}/resume"): "operator-only resumption (ee lifecycle)",
+    ("GET", "/api/tenants"): "operator-only list of the installation's tenants (tenant lifecycle)",
+    ("POST", "/api/tenants"): "operator-only tenant creation (tenant lifecycle)",
+    ("PATCH", "/api/tenants/{tenant_id}"): "operator-only rename / plan assignment (tenant lifecycle)",
+    ("POST", "/api/tenants/{tenant_id}/suspend"): "operator-only suspension (tenant lifecycle)",
+    ("POST", "/api/tenants/{tenant_id}/resume"): "operator-only resumption (tenant lifecycle)",
     ("POST", "/api/tenants/{tenant_id}/delete"):
-        "operator-only scheduled deletion, typed confirmation (ee lifecycle)",
+        "operator-only scheduled deletion, typed confirmation (tenant lifecycle)",
     ("POST", "/api/tenants/{tenant_id}/cancel-deletion"):
-        "operator-only cancellation of a scheduled deletion (ee lifecycle)",
+        "operator-only cancellation of a scheduled deletion (tenant lifecycle)",
 }
 INSTALLATION_ROUTES.update(EE_INSTALLATION_ROUTES)
 
@@ -423,7 +423,7 @@ TENANTLESS_ROUTES = {
     ("GET", "/install/windows"): "install-token auth",
     ("GET", "/agents/download/{platform}"): "public agent binaries",
 }
-# ee single sign-on: the provider sends the browser back here; the flow row
+# single sign-on: the provider sends the browser back here; the flow row
 # (found by its state, with the flow cookie) names the tenant, never the
 # request (test_sso_flow.py: a tenant header or parameter is ignored).
 EE_TENANTLESS_ROUTES = {
@@ -911,7 +911,7 @@ async def _walk(e: Env, auth: dict, *, accept_unauthenticated: bool) -> tuple[li
 
 
 def _only_lifecycle_audit(before: dict, after: dict, changed: list[str]) -> bool:
-    """The operator's lifecycle actions on B (ee: suspend, resume, …) are
+    """The operator's lifecycle actions on B (suspend, resume, …) are
     recorded in B's own audit log on purpose — B's admins see who did it.
     That, and nothing else, may change in B through an installation route."""
     if changed != ["audit_logs"]:
