@@ -112,4 +112,13 @@ describe('mutedChannels', () => {
     expect(mutedChannels(base as SettingsData, { ...notifFromSettings(base as SettingsData), notifyEnabled: false }))
       .toEqual(['telegram', 'email']);
   });
+
+  it('does not count email without SMTP user and password, like the backend', () => {
+    const s = { ...base, notify_enabled: '0', telegram_bot_token_has_value: false, smtp_user: '', smtp_has_pw: false } as SettingsData;
+    const f = notifFromSettings(s);
+    expect(mutedChannels(s, f)).toEqual([]);
+    expect(mutedChannels(s, { ...f, smtpUser: 'u' })).toEqual([]); // still no password
+    expect(mutedChannels({ ...s, smtp_has_pw: true }, { ...f, smtpUser: '' })).toEqual([]);
+    expect(mutedChannels(s, { ...f, smtpUser: 'u', smtpPassword: 'p' })).toEqual(['email']); // typed, not saved yet
+  });
 });

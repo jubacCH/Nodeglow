@@ -252,7 +252,9 @@ export function channelConfigured(ch: ChannelId, s: SettingsData, f: NotifForm):
     case 'telegram': return !!s.telegram_bot_token_has_value && !!f.telegramChat;
     case 'discord': return !!s.discord_webhook_url_has_value;
     case 'webhook': return !!s.webhook_url_has_value;
-    case 'email': return !!f.smtpHost && !!f.smtpTo;
+    // Same rule as the backend (notifications.notify, muted_channels): mail
+    // goes out only with host, user, password and recipient.
+    case 'email': return !!f.smtpHost && !!f.smtpUser && (!!s.smtp_has_pw || !!f.smtpPassword) && !!f.smtpTo;
     case 'teams': return !!s.teams_has_url;
     case 'slack': return !!s.slack_has_url;
     case 'ntfy': return !!f.ntfyTopic;
