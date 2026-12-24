@@ -410,6 +410,8 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
         from services.syslog import _udp_transport, _buffer
         syslog_status["running"] = _udp_transport is not None
         syslog_status["buffer_size"] = len(_buffer)
+        from services.syslog import socket_buffer_status
+        syslog_status.update(socket_buffer_status())
         # Messages per minute (last 10 min) — query ClickHouse, not PostgreSQL
         from services.clickhouse_client import query_scalar as ch_scalar, received_since_clause
         since_sql, since_params = received_since_clause(now - timedelta(minutes=10))

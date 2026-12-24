@@ -121,6 +121,10 @@ interface SystemStatus {
       running?: boolean;
       buffer_size?: number;
       msg_per_min?: number;
+      udp_rcvbuf?: number | null;
+      socket_buffer_drops?: number;
+      socket_buffer_drops_recent?: boolean;
+      socket_buffer_drop_counted?: boolean;
     };
     ssl_expiring: Array<{ name: string; hostname: string; days: number }>;
     notification_channels: { telegram?: boolean; discord?: boolean; webhook?: boolean; email?: boolean; teams?: boolean; slack?: boolean; ntfy?: boolean; pagerduty?: boolean; opsgenie?: boolean; jsm?: boolean };
@@ -168,7 +172,15 @@ function pingState(p: SystemStatus['operational']['ping_stats']): HealthState {
 
 function syslogState(s: SystemStatus['operational']['syslog_status']): HealthState {
   if (s.running === undefined) return 'unknown';
-  return s.running ? 'ok' : 'down';
+  if (!s.running) return 'down';
+  return s.socket_buffer_drops_recent ? 'degraded' : 'ok';
+}
+
+/** Rate, plus datagrams the kernel dropped before Nodeglow could read them. */
+function syslogDetail(s: SystemStatus['operational']['syslog_status']): string {
+  const base = s.msg_per_min !== undefined ? `${s.msg_per_min} msg/min` : s.running ? 'Running' : s.running === false ? 'Stopped' : 'Not reported';
+  if (!s.running || !s.socket_buffer_drops) return base;
+  return `${base} · ${s.socket_buffer_drops.toLocaleString()} lost in the UDP socket buffer since start`;
 }
 
 /** Who notices when Nodeglow itself stops: nobody, unless a monitor outside is requested. */
@@ -398,8 +410,8 @@ export default function SystemStatusPage() {
                     <ComponentRow
                       name="Syslog receiver"
                       state={syslogState(ops.syslog_status)}
-                      detail={ops.syslog_status.msg_per_min !== undefined ? `${ops.syslog_status.msg_per_min} msg/min` : ops.syslog_status.running ? 'Running' : ops.syslog_status.running === false ? 'Stopped' : 'Not reported'}
-                      label={ops.syslog_status.running === false ? 'Stopped' : undefined}
+                      detail={syslogDetail(ops.syslog_status)}
+                      label={ops.syslog_status.running === false ? 'Stopped' : ops.syslog_status.socket_buffer_drops_recent ? 'Losing messages' : undefined}
                     />
                     <ComponentRow
                       name="Integrations"
