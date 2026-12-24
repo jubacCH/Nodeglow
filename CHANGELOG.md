@@ -367,7 +367,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   in the docs now use `--no-deps` as well, so that they cannot recreate
   ClickHouse on a newer version than the data is on. A failed update run
   keeps the start and the end of its error message when it has to be
-  shortened.
+  shortened. Without a ClickHouse container but with its data kept (after
+  `docker compose down`), `install.sh` and the updater no longer start the
+  new version on it: if the version would change, they refuse before
+  anything changes and say to start ClickHouse on the old version first.
 - Updates wait until the new version runs and reports healthy (new step
   `health`). A release that does not come up is rolled back: the updater
   restores the previous compose file and `.env` and starts the previous

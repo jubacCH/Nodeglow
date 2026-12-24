@@ -53,6 +53,9 @@ if argv[0] == "compose":
         st["stopped"] = False
         # A real server needs a while before it answers.
         st["silent"] = st["slow_start"]
+    elif argv[-3:] == ["config", "--format", "json"]:
+        # Pretty-printed like compose v2; the project name comes first.
+        out = '{\n  "name": "nodeglow",\n  "services": {}\n}\n'
 elif argv[0] == "inspect" and argv[2] == "{{.Config.Image}}":
     out = st["running"] or ""
 elif argv[0] == "inspect" and argv[2] == "{{.State.Status}}":
@@ -103,6 +106,13 @@ elif argv[0] == "run":
             json.dump(st, fh)
         os.kill(os.getppid(), signal.SIGKILL)
         sys.exit(137)
+elif argv[0] == "volume" and argv[1] == "ls":
+    want = {f.removeprefix("label=") for f in argv[3::2]}
+    out = "".join(f"{v}\n" for v in st["volumes"]
+                  if {"com.docker.compose.project=nodeglow",
+                      "com.docker.compose.volume=" + v.removeprefix("nodeglow_")} >= want)
+elif argv[0] == "volume" and argv[1] == "inspect":
+    rc = 0 if argv[-1] in st["volumes"] else 1
 elif argv[0] == "logs":
     err = "Code: 999. DB::Exception: cannot load metadata"
 
@@ -114,14 +124,17 @@ sys.exit(rc)
 '''
 
 
-def compose(image):
-    return f"services:\n  clickhouse:\n    image: {image}\n    container_name: nodeglow-ch\n"
+def compose(image, data=None):
+    text = f"services:\n  clickhouse:\n    image: {image}\n    container_name: nodeglow-ch\n"
+    if data:
+        text += f"    volumes:\n      - {data}:/var/lib/clickhouse\n"
+    return text
 
 
 class Host:
     def __init__(self, tmp_path, running=CH_OLD, release=CH_NEW, fail=(), pull_fail=(),
                  loaded=(), bundle_images=None, kill_at=None, slow_start=0, recreate_at=None,
-                 stop_fail=(), rm_fail=()):
+                 stop_fail=(), rm_fail=(), installed=None, data=None, volumes=()):
         self.tmp = tmp_path
         self.bin = tmp_path / "bin"
         self.bin.mkdir()
@@ -135,7 +148,8 @@ class Host:
             "steps": {}, "left": {}, "started": [], "calls": [], "kill_at": kill_at,
             "id": "ch1", "slow_start": slow_start, "silent": 0, "recreate_at": recreate_at,
             "install": str(tmp_path / "install"),
-            "stop_fail": list(stop_fail), "rm_fail": list(rm_fail)}))
+            "stop_fail": list(stop_fail), "rm_fail": list(rm_fail),
+            "volumes": list(volumes)}))
         self.src = tmp_path / "src"
         self.src.mkdir()
         (self.src / "docker-compose.yml").write_text(compose(release))
@@ -144,7 +158,8 @@ class Host:
                 "".join(f"{image} sha256:{'0' * 64}\n" for image in bundle_images))
         self.install = tmp_path / "install"
         self.install.mkdir()
-        (self.install / "docker-compose.yml").write_text(compose(running or release))
+        (self.install / "docker-compose.yml").write_text(
+            compose(installed or running or release, data))
         self.work = tmp_path / "work"
         self.work.mkdir()
 
@@ -537,3 +552,83 @@ def test_step_whose_stop_fails_is_still_removed(tmp_path):
     assert "nodeglow-clickhouse-step-25.3" not in host.docker["left"]
     # 25.3 was started: ClickHouse is held there, never back on 24.8.
     assert host.compose_file() == compose(f"{CH}:25.3-alpine")
+
+
+# ── No ClickHouse container, but its data kept (`docker compose down`) ───────
+
+
+def no_container(tmp_path, **kw):
+    kw.setdefault("installed", CH_OLD)
+    kw.setdefault("data", "chdata")
+    kw.setdefault("volumes", ["nodeglow_chdata"])
+    return Host(tmp_path, running=None, **kw)
+
+
+def assert_nothing_changed(host, r, compose_image):
+    assert r.returncode != 0
+    assert "NOT_REACHED" not in r.stdout and "STACK_STARTED" not in r.stdout
+    d = host.docker
+    assert d["started"] == [] and d["running"] is None
+    assert not any(c[0] in ("pull", "stop", "run") or (c[0] == "compose" and "up" in c)
+                   for c in d["calls"])
+    assert f"image: {compose_image}" in host.compose_file()
+
+
+def test_kept_data_without_a_container_is_not_started_on_the_target(tmp_path):
+    """`docker compose down`, then install.sh: 26.8 must not open 24.8's data."""
+    host = no_container(tmp_path)
+    r = host.upgrade()
+    assert_nothing_changed(host, r, CH_OLD)
+    assert "no ClickHouse container, but its data is kept (volume nodeglow_chdata)" in r.stderr
+    assert "docker compose up -d --no-deps clickhouse" in r.stderr
+
+
+def test_kept_data_without_a_container_and_a_record_names_the_recorded_version(tmp_path):
+    """A stack taken down after a failed walk: the record says 25.8."""
+    host = no_container(tmp_path, installed=CH_NEW)
+    (host.install / ".clickhouse-data-version").write_text("25.8\n")
+    r = host.upgrade()
+    assert_nothing_changed(host, r, CH_NEW)
+    assert ("first set the clickhouse image in docker-compose.yml to "
+            f"{CH}:25.8-alpine") in r.stderr
+    assert (host.install / ".clickhouse-data-version").read_text() == "25.8\n"
+
+
+def test_kept_data_without_a_container_refuses_a_downgrade(tmp_path):
+    host = no_container(tmp_path, installed=CH_NEW, release=CH_OLD)
+    r = host.run("clickhouse_plan; echo NOT_REACHED")
+    assert_nothing_changed(host, r, CH_NEW)
+    assert "cannot go back to an older version" in r.stderr
+
+
+def test_kept_data_on_a_host_path_without_a_container_is_not_started(tmp_path):
+    host = no_container(tmp_path, data="./chdata", volumes=[])
+    (host.install / "chdata").mkdir()
+    (host.install / "chdata" / "metadata").mkdir()
+    r = host.upgrade()
+    assert_nothing_changed(host, r, CH_OLD)
+    assert "its data is kept (host path ./chdata)" in r.stderr
+
+
+def test_unreadable_compose_project_counts_as_kept_data(tmp_path):
+    host = no_container(tmp_path)
+    fake = host.bin / "docker"
+    fake.write_text(fake.read_text().replace('"name": "nodeglow"', '"nam": "x"'))
+    r = host.upgrade()
+    assert_nothing_changed(host, r, CH_OLD)
+    assert "compose project cannot be read" in r.stderr
+
+
+@pytest.mark.parametrize("case", ["fresh volume", "empty host path", "same version"])
+def test_no_container_without_old_data_starts_the_release(tmp_path, case):
+    if case == "fresh volume":
+        host = no_container(tmp_path, volumes=[])
+    elif case == "empty host path":
+        host = no_container(tmp_path, data="./chdata", volumes=[])
+        (host.install / "chdata").mkdir()
+    else:  # down and up again on the same ClickHouse version
+        host = no_container(tmp_path, installed=CH_NEW)
+    r = host.upgrade()
+    assert r.returncode == 0, r.stderr
+    assert "STACK_STARTED" in r.stdout
+    assert host.docker["started"] == [] and host.docker["running"] == CH_NEW

@@ -111,6 +111,7 @@ PULL_TIMEOUT = 1800
 # directory last opened by 24.8 must be opened by 25.3, 25.8 and 26.3 before
 # 26.8 starts on it. Releases are YY.3 and YY.8 (see ClickHouse's changelog).
 CLICKHOUSE_SERVICE = "clickhouse"
+CLICKHOUSE_DATA_PATH = "/var/lib/clickhouse"
 # How an operator recreates the updater by hand. After a failed catch-up the
 # updater's own service is unchanged, so a plain `up -d` leaves the container
 # running and the catch-up (which runs when the updater starts) never runs
@@ -735,15 +736,80 @@ def _clickhouse_container(ctx: Ctx) -> str:
     return ids[0] if ids else ""
 
 
-def _clickhouse_target_image(ctx: Ctx) -> str:
+def _compose_config(ctx: Ctx) -> dict:
     cfg = _compose(ctx, "config", "--format", "json", timeout=60)
     try:
-        services = json.loads(cfg.stdout).get("services", {}) if cfg.returncode == 0 else None
+        parsed = json.loads(cfg.stdout) if cfg.returncode == 0 else None
     except ValueError:
-        services = None
-    if services is None:
+        parsed = None
+    if not isinstance(parsed, dict):
         raise StepError(f"docker compose config failed: {(cfg.stderr or '')[-MAX_ERROR_CHARS:]}")
+    return parsed
+
+
+def _clickhouse_target_image(ctx: Ctx) -> str:
+    services = _compose_config(ctx).get("services", {})
     return (services.get(CLICKHOUSE_SERVICE) or {}).get("image", "")
+
+
+def _clickhouse_data_left(ctx: Ctx) -> str:
+    """What holds ClickHouse data although no ClickHouse container exists; "" if nothing.
+
+    `docker compose down` (or `rm clickhouse`) removes the container but
+    keeps its volume, so a missing container does not mean fresh data.
+    A bind mount is a host path the updater cannot look into: it counts as
+    data. A volume that cannot be inspected for another reason than "not
+    found" counts as data too.
+    """
+    cfg = _compose_config(ctx)
+    service = (cfg.get("services") or {}).get(CLICKHOUSE_SERVICE) or {}
+    for mount in service.get("volumes") or []:
+        if not isinstance(mount, dict) or mount.get("target") != CLICKHOUSE_DATA_PATH:
+            continue
+        source = mount.get("source") or ""
+        if mount.get("type") != "volume":
+            return f"host path {source}"
+        name = ((cfg.get("volumes") or {}).get(source) or {}).get("name") or source
+        if not name:
+            return ""
+        found = ctx.run_cmd(["docker", "volume", "inspect", "--format", "{{.Name}}", name],
+                            timeout=30)
+        if found.returncode == 0:
+            return f"volume {name}"
+        if "no such volume" in (found.stderr or "").lower():
+            return ""
+        return f"volume {name} (cannot be inspected: {(found.stderr or '').strip()[-200:]})"
+    return ""
+
+
+def _no_clickhouse_container(ctx: Ctx) -> str:
+    """The update run's ``clickhouse`` step when the ClickHouse container is missing.
+
+    Nothing tells which version last opened the data then: without a progress
+    record, or with one older than the target, the new compose file must not
+    start ClickHouse on data that is still there.
+    """
+    target_image = _clickhouse_target_image(ctx)
+    target = clickhouse_image_version(target_image)
+    marked = read_clickhouse_marker(ctx)
+    if target is not None and marked == target:
+        return "no ClickHouse container; the data was already moved to the new version"
+    data = _clickhouse_data_left(ctx)
+    if not data:
+        return "no ClickHouse container and no data yet; it starts on the new version"
+    if marked is not None and target is not None and target < marked:
+        why = (f"the new release runs ClickHouse {_fmt(target)}, but the data was last opened "
+               f"by {_fmt(marked)}. ClickHouse cannot go back to an older version")
+    else:
+        why = (f"there is no ClickHouse container, but its data is kept ({data}), so the "
+               "updater cannot tell which version last opened it")
+    hint = ""
+    if marked is not None:
+        hint = (f" (the progress record {CLICKHOUSE_MARKER} says {_fmt(marked)}: set the "
+                f"clickhouse image in docker-compose.yml to "
+                f"{clickhouse_image_at(target_image, marked) if target_image else _fmt(marked)} first)")
+    raise StepError(f"{why}. Start ClickHouse on the version the data is on with "
+                    f"`docker compose up -d --no-deps clickhouse`{hint}, then update again")
 
 
 def _clickhouse_server_version(ctx: Ctx, container: str):
@@ -1138,7 +1204,11 @@ def _step_clickhouse(ctx: Ctx) -> str:
         revert_install(ctx)
         raise StepError(f"{exc}; {MIGRATED_ONLY}") from exc
     if not container:
-        return "no ClickHouse container yet; it starts on the new version"
+        try:
+            return _no_clickhouse_container(ctx)
+        except Exception as exc:  # anything here: the new files must not stay
+            revert_install(ctx)
+            raise StepError(f"{exc}; refusing the update: {MIGRATED_ONLY}") from exc
     if target is None or current is None or not old_image:
         revert_install(ctx)
         raise StepError(f"cannot tell the ClickHouse versions (running {old_image or 'unknown'}, "

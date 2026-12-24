@@ -48,15 +48,21 @@ CH_NEW = "clickhouse/clickhouse-server:26.8-alpine"
 
 
 def compose_config(version, data="/opt/nodeglow/data", clickhouse=CH_OLD,
-                   backend="nodeglow-backend"):
+                   backend="nodeglow-backend", ch_data=None):
+    ch_service = {"image": clickhouse}
+    if ch_data is not None:
+        # The release compose file: a named volume (``chdata``) or a host path.
+        kind = "bind" if ch_data.startswith("/") else "volume"
+        ch_service["volumes"] = [{"type": kind, "source": ch_data,
+                                  "target": "/var/lib/clickhouse"}]
     return json.dumps({"services": {
-        "clickhouse": {"image": clickhouse},
+        "clickhouse": ch_service,
         "nodeglow": {"image": f"{REG}/{backend}:{version}",
                      "volumes": [{"type": "bind", "source": data, "target": "/data"}]},
         "frontend": {"image": f"{REG}/nodeglow-frontend:{version}"},
         "updater": {"image": f"{REG}/nodeglow-updater:{version}"},
         "db": {"image": "postgres:16-alpine"},
-    }})
+    }, "volumes": {"chdata": {"name": "nodeglow_chdata"}}})
 
 
 DIGESTS = {"nodeglow-backend": DIGEST_B, "nodeglow-frontend": DIGEST_F,
@@ -87,8 +93,13 @@ class Docker:
     def __init__(self, target="1.1.0", cosign_rc=0, pull_digest_override=None,
                  running_data="/opt/nodeglow/data", deploy_files=None, migrate_rc=0,
                  health=None, ch_running=None, ch_target=CH_OLD, ch_fail=(),
-                 ch_pull_fail=(), ch_kill_at=None, ch_recreated_at_stop=False):
+                 ch_pull_fail=(), ch_kill_at=None, ch_recreated_at_stop=False,
+                 ch_data=None, ch_volumes=()):
         self.calls = []
+        # Where the compose file keeps ClickHouse's data (None: not listed)
+        # and the docker volumes that exist.
+        self.ch_data = ch_data
+        self.ch_volumes = set(ch_volumes)
         # ClickHouse: the image the container runs (None: no container), the
         # image the new compose file names, versions that fail to start on the
         # data and images that cannot be pulled.
@@ -187,6 +198,10 @@ class Docker:
         if argv[:4] == ["docker", "inspect", "-f", "{{.State.Status}}"]:
             image = self.ch_steps.get(argv[-1])
             return CmdResult(0, "exited" if image in self.ch_fail else "running", "")
+        if argv[:3] == ["docker", "volume", "inspect"]:
+            if argv[-1] in self.ch_volumes:
+                return CmdResult(0, f"{argv[-1]}\n", "")
+            return CmdResult(1, "", f"Error response from daemon: get {argv[-1]}: no such volume")
         if argv[:2] == ["docker", "logs"]:
             return CmdResult(0, "", "Code: 999. DB::Exception: cannot load metadata")
         return None
@@ -217,7 +232,8 @@ class Docker:
         if "config" in argv and "json" in argv:
             return CmdResult(0, compose_config(self._version_from(argv),
                                                clickhouse=self.ch_target,
-                                               backend=self._backend_from(argv)), "")
+                                               backend=self._backend_from(argv),
+                                               ch_data=self.ch_data), "")
         if argv[:3] == ["docker", "inspect", "-f"] and argv[3] == "{{.State.Running}}":
             return CmdResult(0, "true", "")
         if argv[:3] == ["docker", "inspect", "-f"] and argv[3] == "{{json .Mounts}}":
@@ -775,6 +791,96 @@ def test_failed_clickhouse_step_holds_the_version_it_started(tmp_path):
     # the throwaway step containers are removed
     assert ["docker", "rm", "-f", "nodeglow-clickhouse-step-25.8"] in docker.calls
     assert state.by_name("restart").status == "pending"
+
+
+def test_missing_clickhouse_container_with_kept_data_refuses_the_update(tmp_path):
+    """`docker compose down` keeps the volume: 26.8 must not start on 24.8's data."""
+    docker = Docker(ch_running=None, ch_target=CH_NEW, ch_data="chdata",
+                    ch_volumes={"nodeglow_chdata"})
+    ctx = ch_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert state.by_name("clickhouse").status == "failed"
+    assert "no ClickHouse container, but its data is kept (volume nodeglow_chdata)" in state.error
+    assert "docker compose up -d --no-deps clickhouse" in state.error
+    assert iu.MIGRATED_ONLY in state.error
+    # the previous release files are back: their compose file names 24.8
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+    assert iu.read_env_value(os.path.join(ctx.repo_path, ".env"), "NODEGLOW_VERSION") == "1.0.0"
+    assert docker.ch_running is None
+    assert not any("up" in c and c[-1] == "clickhouse" for c in docker.calls)
+    assert state.by_name("restart").status == "pending"
+
+
+def test_missing_clickhouse_container_with_a_record_names_the_recorded_version(tmp_path):
+    docker = Docker(ch_running=None, ch_target=CH_NEW, ch_data="chdata",
+                    ch_volumes={"nodeglow_chdata"})
+    ctx = ch_ctx(tmp_path, docker, old_image=f"{CH}:25.8-alpine")
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("25.8\n")
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert f"set the clickhouse image in docker-compose.yml to {CH}:25.8-alpine first" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(f"{CH}:25.8-alpine")
+    assert read(ctx.repo_path, iu.CLICKHOUSE_MARKER) == "25.8\n"
+
+
+def test_missing_clickhouse_container_with_a_newer_record_refuses_a_downgrade(tmp_path):
+    docker = Docker(ch_running=None, ch_target=CH_OLD, ch_data="chdata",
+                    ch_volumes={"nodeglow_chdata"})
+    ctx = ch_ctx(tmp_path, docker, old_image=CH_NEW, new_image=CH_OLD)
+    with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+        fh.write("26.8\n")
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "cannot go back to an older version" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+
+
+def test_missing_clickhouse_container_with_data_on_a_host_path_refuses_the_update(tmp_path):
+    docker = Docker(ch_running=None, ch_target=CH_NEW, ch_data="/srv/clickhouse")
+    ctx = ch_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "its data is kept (host path /srv/clickhouse)" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
+
+
+@pytest.mark.parametrize("marker", [None, "26.8\n"])
+def test_missing_clickhouse_container_without_old_data_starts_the_target(tmp_path, marker):
+    """No volume yet (fresh), or the walk already started the target: nothing to protect."""
+    docker = Docker(ch_running=None, ch_target=CH_NEW, ch_data="chdata",
+                    ch_volumes=() if marker is None else {"nodeglow_chdata"})
+    ctx = ch_ctx(tmp_path, docker)
+    if marker:
+        with open(os.path.join(ctx.repo_path, iu.CLICKHOUSE_MARKER), "w") as fh:
+            fh.write(marker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "done", state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_NEW)
+
+
+def test_missing_clickhouse_container_volume_check_timeout_refuses_the_update(tmp_path):
+    docker = Docker(ch_running=None, ch_target=CH_NEW, ch_data="chdata",
+                    ch_volumes={"nodeglow_chdata"})
+    times_out(docker, lambda argv: argv[:3] == ["docker", "volume", "inspect"])
+    ctx = ch_ctx(tmp_path, docker)
+
+    state = run_update(ctx, steps=steps())
+
+    assert state.status == "failed"
+    assert "cannot be inspected" in state.error
+    assert read(ctx.repo_path, "docker-compose.yml") == ch_compose(CH_OLD)
 
 
 def times_out(docker, match):

@@ -376,6 +376,15 @@ starts the recorded version once more, since nothing confirms that it
 finished, and goes on from there, never with an older one. The updater reads and writes the same file.
 The file is removed when ClickHouse runs on the new version.
 
+Without a ClickHouse container (after `docker compose down`, which keeps the
+data volume) nothing tells which version last opened the data. If the
+release names another ClickHouse version than the compose file in place (or
+than `.clickhouse-data-version`) and the data is still there, `install.sh`
+and the updater refuse before anything changes and ask you to start
+ClickHouse on the old version first:
+`docker compose up -d --no-deps clickhouse`, then run the upgrade again. A
+fresh, empty volume starts on the new version directly.
+
 **If `install.sh` in the installation directory is still the one from
 2.0.0:** that copy overwrites itself while it runs. Updates through the UI do
 not replace `install.sh`, so this also applies after any number of UI updates

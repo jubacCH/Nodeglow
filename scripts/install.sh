@@ -271,14 +271,88 @@ ch_lts_between() {
     done
 }
 
+ch_compose_image() {
+    # ch_compose_image FILE → the clickhouse-server image the file names
+    sed -n 's/^[[:space:]]*image:[[:space:]]*["'\'']\{0,1\}\([^"'\''[:space:]]*clickhouse-server:[^"'\''[:space:]]*\).*/\1/p' \
+        "$1" 2>/dev/null | head -n1
+}
+
+clickhouse_data_left() {
+    # What holds ClickHouse data although there is no ClickHouse container,
+    # e.g. after `docker compose down`, which keeps the volume. Empty if
+    # nothing; anything it cannot rule out counts as data.
+    src=$(sed -n 's|^[[:space:]]*-[[:space:]]*["'\'']\{0,1\}\([^:"'\''[:space:]]*\):/var/lib/clickhouse.*|\1|p' \
+        "$INSTALL_DIR/docker-compose.yml" 2>/dev/null | head -n1)
+    [ -n "$src" ] || return 0
+    case "$src" in
+        /*|.*|~*)
+            dir=$src
+            case "$dir" in /*) ;; *) dir="$INSTALL_DIR/$dir" ;; esac
+            if [ -e "$dir" ]; then
+                if ! entries=$(ls -A "$dir" 2>/dev/null) || [ -n "$entries" ]; then
+                    printf 'host path %s\n' "$src"
+                fi
+            fi
+            return 0 ;;
+    esac
+    # The project name compose gives the volume; the first "name" of the
+    # rendered file, pretty-printed or not.
+    project=$(dc config --format json 2>/dev/null | tr -d '\n' \
+        | sed -n 's/^[[:space:]]*{[[:space:]]*"name":[[:space:]]*"\([^"]*\)".*/\1/p')
+    if [ -z "$project" ]; then
+        printf 'volume %s, whose compose project cannot be read\n' "$src"
+        return 0
+    fi
+    if ! vols=$(docker volume ls -q --filter "label=com.docker.compose.project=$project" \
+            --filter "label=com.docker.compose.volume=$src" 2>/dev/null); then
+        printf 'volume %s_%s, which docker cannot list\n' "$project" "$src"
+        return 0
+    fi
+    if [ -n "$vols" ]; then
+        printf 'volume %s\n' "$(printf '%s\n' "$vols" | head -n1)"
+    elif docker volume inspect "${project}_$src" >/dev/null 2>&1; then
+        printf 'volume %s_%s\n' "$project" "$src"
+    fi
+}
+
+clickhouse_no_container() {
+    # No ClickHouse container, so nothing answers which version last opened
+    # the data: the record of a walk says it, else the compose file in place.
+    # If that is not the release's version and the data is still there,
+    # refuse before anything changes; a fresh volume starts on CH_TO.
+    installed_image=$(ch_compose_image "$INSTALL_DIR/docker-compose.yml")
+    data_version=$(ch_version "$installed_image")
+    marked=""
+    if [ -f "$INSTALL_DIR/$CH_MARKER" ]; then
+        marked=$(sed -n '1s/^\([0-9][0-9]*\.[0-9][0-9]*\)[[:space:]]*$/\1/p' "$INSTALL_DIR/$CH_MARKER")
+        [ -n "$marked" ] \
+            || die "$INSTALL_DIR/$CH_MARKER does not hold a ClickHouse version; nothing was changed"
+        data_version=$marked
+    fi
+    [ "$data_version" != "$CH_TO" ] || return 0
+    data=$(clickhouse_data_left)
+    [ -n "$data" ] || return 0
+    if [ -n "$data_version" ] && [ "$(ch_code "$CH_TO")" -lt "$(ch_code "$data_version")" ]; then
+        die "this release runs ClickHouse $CH_TO, but the data ($data) was last opened by $data_version. ClickHouse cannot go back to an older version; nothing was changed"
+    fi
+    hint=""
+    if [ -n "$marked" ] && [ "$(ch_version "$installed_image")" != "$marked" ]; then
+        hint=" (the record $CH_MARKER says $marked: first set the clickhouse image in docker-compose.yml to $(ch_image_at "$CH_TO_IMAGE" "$marked"))"
+    fi
+    die "there is no ClickHouse container, but its data is kept ($data), so install.sh cannot tell which version last opened it. Start ClickHouse on the version the data is on$hint: cd $INSTALL_DIR && docker compose up -d --no-deps clickhouse. Then run install.sh again to move it to $CH_TO; nothing was changed"
+}
+
 clickhouse_plan() {
     # Before anything changes: which ClickHouse runs now, which the release
     # wants, and the LTS versions in between. Refuses a downgrade.
-    CH_TO_IMAGE=$(sed -n 's/^[[:space:]]*image:[[:space:]]*["'\'']\{0,1\}\([^"'\''[:space:]]*clickhouse-server:[^"'\''[:space:]]*\).*/\1/p' \
-        "$SRC_DIR/docker-compose.yml" | head -n1)
+    CH_TO_IMAGE=$(ch_compose_image "$SRC_DIR/docker-compose.yml")
     CH_TO=$(ch_version "$CH_TO_IMAGE")
     CH_CONTAINER=$(dc ps -a -q clickhouse 2>/dev/null | head -n1 || true)
-    [ -n "$CH_CONTAINER" ] && [ -n "$CH_TO" ] || return 0
+    [ -n "$CH_TO" ] || return 0
+    if [ -z "$CH_CONTAINER" ]; then
+        clickhouse_no_container
+        return 0
+    fi
     CH_FROM_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$CH_CONTAINER" 2>/dev/null || true)
     CH_FROM=$(docker exec "$CH_CONTAINER" clickhouse-client --query 'SELECT version()' 2>/dev/null \
         | sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' || true)
