@@ -55,9 +55,9 @@ AGPL; it asks `GET /api/v2/features` which features are installed and shows
 only those. The commercial part is the backend logic in `ee/`. See
 [`ee/README.md`](ee/README.md) for the structure and the reasons.
 
-The source is visible, and you may use it for development and testing.
-Running it in production requires a valid Nodeglow Enterprise subscription or
-license key. See [`ee/LICENSE`](ee/LICENSE).
+The license text in [`ee/LICENSE`](ee/LICENSE) still describes the former
+subscription terms; it is being replaced by AGPL-3.0-only. No key or
+subscription is needed to run any of it.
 
 **No license keys.** Since 2.1 the code contains no license check and no
 key: every feature in `ee/` is usable without one and stays off until it is
