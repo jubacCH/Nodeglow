@@ -257,25 +257,45 @@ def test_offline_images_from_the_bundle_or_the_host_are_enough(tmp_path):
     assert not any(c[0] == "pull" for c in host.docker["calls"])
 
 
-def test_failed_step_pins_the_last_version_that_opened_the_data(tmp_path):
+def test_failed_step_holds_the_version_it_started(tmp_path):
+    """25.8 crashes after it was started: nothing older may run on the data again."""
     host = Host(tmp_path, fail={f"{CH}:25.8-alpine"})
     r = host.upgrade()
     assert r.returncode != 0
     assert "ClickHouse 25.8 did not come up on the data" in r.stderr
     assert "cannot load metadata" in r.stderr
-    assert host.compose_file() == compose(f"{CH}:25.3-alpine")
+    assert f"ClickHouse is starting on {CH}:25.8-alpine" in r.stderr
+    assert host.compose_file() == compose(f"{CH}:25.8-alpine")
     d = host.docker
-    assert d["running"] == f"{CH}:25.3-alpine" and not d["stopped"]
+    assert d["running"] == f"{CH}:25.8-alpine" and not d["stopped"]
+    assert (host.install / ".clickhouse-data-version").read_text() == "25.8\n"
     assert "STACK_STARTED" not in r.stdout
 
 
-def test_failed_first_step_pins_the_running_version(tmp_path):
+def test_rerun_after_a_failed_step_starts_that_version_again(tmp_path):
+    host = Host(tmp_path, fail={f"{CH}:25.8-alpine"})
+    host.upgrade()
+    st = host.docker
+    st["fail"] = []
+    st["started"] = []
+    # ClickHouse crash-loops on 25.8: it does not answer.
+    st["stopped"] = True
+    host.state.write_text(json.dumps(st))
+
+    r = host.upgrade()
+
+    assert r.returncode == 0, r.stderr
+    assert host.docker["started"] == [f"{CH}:25.8-alpine", f"{CH}:26.3-alpine"]
+    assert host.docker["running"] == CH_NEW
+
+
+def test_failed_first_step_pins_that_step(tmp_path):
     """The new compose file is in place already: it must not keep naming 26.8."""
     host = Host(tmp_path, fail={f"{CH}:25.3-alpine"})
     r = host.upgrade(no_start=1)
     assert r.returncode != 0
-    assert host.compose_file() == compose(CH_OLD)
-    assert host.docker["running"] == CH_OLD and not host.docker["stopped"]
+    assert host.compose_file() == compose(f"{CH}:25.3-alpine")
+    assert host.docker["running"] == f"{CH}:25.3-alpine" and not host.docker["stopped"]
 
 
 def test_offline_bundle_lists_the_lts_images(tmp_path):
@@ -293,11 +313,11 @@ def test_offline_bundle_lists_the_lts_images(tmp_path):
 
 # ── Walk interrupted (SSH session dropped, host restarted) ───────────────────
 
-def test_interrupted_walk_resumes_after_the_last_version_that_opened_the_data(tmp_path):
+def test_interrupted_walk_starts_the_recorded_version_once_more(tmp_path):
     host = Host(tmp_path, kill_at=f"{CH}:26.3-alpine")
     r = host.upgrade()
     assert r.returncode != 0 and "STACK_STARTED" not in r.stdout
-    assert (host.install / ".clickhouse-data-version").read_text() == "25.8\n"
+    assert (host.install / ".clickhouse-data-version").read_text() == "26.3\n"
     d = host.docker
     assert d["stopped"] and d["running"] == CH_OLD
     assert "nodeglow-clickhouse-step-26.3" in d["left"]
@@ -308,8 +328,9 @@ def test_interrupted_walk_resumes_after_the_last_version_that_opened_the_data(tm
     assert r.returncode == 0, r.stderr
     d = host.docker
     assert d["started"][-1:] == [f"{CH}:26.3-alpine"]
+    assert d["started"].count(f"{CH}:26.3-alpine") == 2
     assert d["started"].count(f"{CH}:25.3-alpine") == 1
-    assert "ClickHouse 25.8 -> 26.8" in r.stdout
+    assert "ClickHouse 26.3 -> 26.8" in r.stdout
     assert not d["left"]
     assert "STACK_STARTED" in r.stdout
 
@@ -325,15 +346,15 @@ def test_interrupted_walk_never_goes_back_when_the_resumed_step_fails(tmp_path):
 
     assert r.returncode != 0
     assert "ClickHouse 26.3 did not come up on the data" in r.stderr
-    assert f"last opened by {CH}:25.8-alpine" in r.stderr
-    assert host.compose_file() == compose(f"{CH}:25.8-alpine")
-    assert host.docker["running"] == f"{CH}:25.8-alpine"
+    assert f"ClickHouse is starting on {CH}:26.3-alpine" in r.stderr
+    assert host.compose_file() == compose(f"{CH}:26.3-alpine")
+    assert host.docker["running"] == f"{CH}:26.3-alpine"
 
 
 def test_interrupted_walk_with_every_step_done_starts_the_target(tmp_path):
     host = Host(tmp_path)
     (host.install / "docker-compose.yml").write_text(compose(CH_NEW))
-    (host.install / ".clickhouse-data-version").write_text("26.3\n")
+    (host.install / ".clickhouse-data-version").write_text("26.8\n")
     st = host.docker
     st["stopped"] = True
     host.state.write_text(json.dumps(st))
@@ -382,7 +403,7 @@ def test_no_start_fails_when_clickhouse_never_answers(tmp_path):
     assert "does not answer" in r.stderr
     assert "prepared; start with" not in r.stdout
     # the record stays: it still says how far the data got
-    assert (host.install / ".clickhouse-data-version").read_text() == "26.3\n"
+    assert (host.install / ".clickhouse-data-version").read_text() == "26.8\n"
 
 
 def test_failed_step_never_pins_below_a_clickhouse_started_meanwhile(tmp_path):
@@ -392,8 +413,9 @@ def test_failed_step_never_pins_below_a_clickhouse_started_meanwhile(tmp_path):
                  'cp "$SRC_DIR/docker-compose.yml" "$INSTALL_DIR/docker-compose.yml"\n'
                  'start_or_prepare\n')
     assert r.returncode != 0
-    assert "ClickHouse 26.8 was started on it in the meantime" in r.stderr
+    assert "recreated meanwhile" in r.stderr
     assert host.compose_file() == compose(CH_NEW)
+    assert host.docker["running"] == CH_NEW
 
 
 def test_step_containers_have_no_network(tmp_path):
@@ -433,4 +455,4 @@ def test_moving_upgrade_does_not_start_the_stack_when_clickhouse_never_answers(t
     assert r.returncode != 0
     assert "does not answer" in r.stderr
     assert "STACK_STARTED" not in r.stdout
-    assert (host.install / ".clickhouse-data-version").read_text() == "26.3\n"
+    assert (host.install / ".clickhouse-data-version").read_text() == "26.8\n"
