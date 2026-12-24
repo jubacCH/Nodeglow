@@ -23,7 +23,7 @@ EXPORT_TABLES: list[str] = [
     "tenant_keys",
     "tenant_settings",
     "user_preferences",
-    # Single sign-on (ee): the client secret stays under the tenant's data
+    # Single sign-on: the client secret stays under the tenant's data
     # key above. Flow state (sso_flows) and sessions are not exported.
     "identity_providers",
     "user_identities",
@@ -254,7 +254,7 @@ async def import_backup(db: AsyncSession, data: dict) -> dict:
         await db.commit()
 
     # Plugins bring restored rows in line with what this version allows
-    # (ee: identity providers stay off while sign-in is not released).
+    # (identity providers stay off while sign-in is not released).
     import extensions
 
     if extensions.registry.restore_hooks:

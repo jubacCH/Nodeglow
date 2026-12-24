@@ -48,7 +48,7 @@ export function GlowPanel() {
   const qc = useQueryClient();
   const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
   const { data: features } = useFeatures(isOpen);
-  // Glow is an enterprise feature (/api/v1/glow/chat only exists there).
+  // Glow needs a server that offers it (/api/v1/glow/chat).
   const installed = hasFeature(features, 'ai_assistant');
   const { data: aiStatus } = useAiStatus(isOpen && installed);
   // Unknown status (still loading / old backend) does not block the chat;

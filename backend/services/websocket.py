@@ -3,7 +3,7 @@ Global WebSocket hub — pushes live events to connected clients.
 Used by dashboard, agents page, and any future live views.
 
 Each connection is registered with its user's role and the tenant(s) it may
-see (multi-tenancy: the active tenant; an MSP portal view in ee may register
+see (multi-tenancy: the active tenant; an MSP portal view with multi-tenancy may register
 several). Every event belongs to exactly one tenant and is only sent to
 clients of that tenant — ``broadcast`` has no default for it, so each call
 site has to say whose event it is.

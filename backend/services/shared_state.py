@@ -90,7 +90,7 @@ def _get_redis():
 def redis_url() -> str:
     """Public: the configured Redis URL, or "" when Redis is not in use.
 
-    Other modules that share this Redis connection (e.g. the enterprise
+    Other modules that share this Redis connection (e.g. the HA
     scheduler leader lock) use this and :func:`redis_client` rather than
     creating their own client.
     """

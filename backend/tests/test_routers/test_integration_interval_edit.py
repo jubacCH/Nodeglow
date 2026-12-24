@@ -64,3 +64,35 @@ async def test_invalid_poll_interval_is_refused(admin, bad):
     assert resp.status_code == 400
     assert "Poll interval" in resp.json()["error"]
     assert (await _stored(sf, cfg_id))["poll_interval_seconds"] == 900
+
+
+@pytest.mark.parametrize("value", ["300", 300])
+async def test_create_stores_the_poll_interval(admin, value):
+    """The create endpoint copied only the declared fields: an interval given
+    when creating an instance was dropped without a word."""
+    client, sf = admin
+    resp = await client.post("/api/integration/gitea/create", json={
+        "name": "git", "host": "https://10.0.0.7:3000", "token": "tok",
+        "poll_interval_seconds": value,
+    })
+    assert resp.status_code == 200, resp.text
+    assert (await _stored(sf, resp.json()["id"]))["poll_interval_seconds"] == 300
+
+
+async def test_create_without_interval_uses_the_default(admin):
+    client, sf = admin
+    resp = await client.post("/api/integration/gitea/create", json={
+        "name": "git", "host": "https://10.0.0.7:3000", "token": "tok", "poll_interval_seconds": "",
+    })
+    assert resp.status_code == 200, resp.text
+    assert "poll_interval_seconds" not in await _stored(sf, resp.json()["id"])
+
+
+@pytest.mark.parametrize("bad", ["abc", "0", "-5", 1.5, True])
+async def test_create_refuses_an_invalid_poll_interval(admin, bad):
+    client, _sf = admin
+    resp = await client.post("/api/integration/gitea/create", json={
+        "name": "git", "host": "https://10.0.0.7:3000", "token": "tok", "poll_interval_seconds": bad,
+    })
+    assert resp.status_code == 400
+    assert "Poll interval" in resp.json()["error"]

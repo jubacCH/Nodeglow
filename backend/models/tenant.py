@@ -38,7 +38,7 @@ GLOBAL_TABLES: dict[str, str] = {
     "providers": "tenancy root: providers group tenants",
     "tenants": "the isolation boundary itself",
     "tenant_memberships": "maps users to tenants; read to resolve the tenant",
-    "provider_memberships": "maps users to providers (ee); read before a tenant is known",
+    "provider_memberships": "maps users to providers; read before a tenant is known",
 }
 
 # Unique constraints on tenant-owned tables that stay installation-wide on
@@ -138,7 +138,7 @@ class Tenant(Base):
     # Retention plan tier (features.tenancy.plans); NULL = no plan cap.
     plan = Column(String(32), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    # Lifecycle (ee, revision 045). A tenant is suspended (status
+    # Lifecycle (revision 045). A tenant is suspended (status
     # suspended | deleting) since ``suspended_at``; a scheduled deletion
     # (status deleting) is purged once ``delete_after`` has passed.
     # ``purge_started_at`` / ``purge_state`` (JSON) record a purge in
@@ -196,8 +196,7 @@ class TenantMembership(Base):
 class ProviderMembership(Base):
     """A user's role across a provider's tenants (msp_admin | msp_operator | msp_readonly).
 
-    Schema only: provider roles are an ``ee`` feature and nothing in the core
-    reads this table.
+    Schema only: nothing in the core reads this table.
     """
 
     __tablename__ = "provider_memberships"
@@ -217,10 +216,10 @@ class ProviderMembership(Base):
 
 class SupportGrant(TenantScoped, Base):
     """Time-limited support access a tenant admin grants to the installation
-    operators (owner decision 8, ee). Without an active grant an operator
+    operators (owner decision 8). Without an active grant an operator
     has no access to the tenant's data.
 
-    Schema only in the core (like ``provider_memberships``); the ee tenancy
+    Schema only in the core (like ``provider_memberships``); the tenancy
     backend reads it to resolve access ``via = support``.
     """
 

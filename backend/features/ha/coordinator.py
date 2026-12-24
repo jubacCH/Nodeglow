@@ -1,4 +1,4 @@
-"""Scheduler leader election across workers / replicas (enterprise).
+"""Scheduler leader election across workers / replicas.
 
 Without a leader lock every uvicorn worker / replica would start its own
 scheduler and run correlation, ping, etc. concurrently → duplicate incidents

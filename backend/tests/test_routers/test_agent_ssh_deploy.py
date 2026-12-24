@@ -11,7 +11,7 @@ import services.shared_state as ss
 
 @pytest.fixture(autouse=True)
 def _reset_limits(monkeypatch):
-    # The test app loads ee (multi-tenant build), where "auto" is off.
+    # The test app registers multi-tenancy (multi-tenant build), where "auto" is off.
     monkeypatch.setenv("NODEGLOW_SSH_DEPLOY", "on")
     ss.reset()
     yield

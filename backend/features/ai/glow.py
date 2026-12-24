@@ -1,4 +1,4 @@
-"""Glow, the AI assistant chat (enterprise): POST /api/v1/glow/chat."""
+"""Glow, the AI assistant chat: POST /api/v1/glow/chat."""
 import json
 import logging
 

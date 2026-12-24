@@ -42,7 +42,7 @@ export function AuthTab({
   const [warnings, setWarnings] = useState<string[]>([]);
   const { data: features } = useFeatures();
   const isAdmin = useIsAdmin();
-  // Single sign-on per tenant is ee: its routes exist only where it is installed.
+  // Single sign-on per tenant: its routes exist only where the server offers it.
   const ssoInstalled = features?.features?.sso === true;
 
   async function handleSave() {
@@ -82,7 +82,7 @@ export function AuthTab({
       {ssoInstalled && isAdmin && <SsoSection />}
       {features && !ssoInstalled && (
         <SettingsSection id="sso" title="Single sign-on (OpenID Connect)">
-          <p className="text-ui text-fg-2">Single sign-on with OpenID Connect per tenant is part of Nodeglow Enterprise.</p>
+          <p className="text-ui text-fg-2">This server does not offer single sign-on with OpenID Connect. Update the backend to the version of this interface.</p>
         </SettingsSection>
       )}
       <SettingsSection

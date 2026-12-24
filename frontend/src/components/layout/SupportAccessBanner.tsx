@@ -10,7 +10,7 @@ import { useIsAdmin } from '@/stores/auth';
  * One line under the top bar while support access to this tenant is active
  * (owner decision 8): every member sees that the operators can look in, and
  * the operator working through it sees that too. Admins get the link to end
- * it. Only in an installation with the multi-tenancy feature (ee).
+ * it. Only in an installation with the multi-tenancy feature.
  */
 export function SupportAccessBanner() {
   const isAdmin = useIsAdmin();

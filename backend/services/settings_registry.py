@@ -83,7 +83,7 @@ _DEFS: tuple[SettingDef, ...] = (
     _i("nodeglow_ip", note="Proxmox helper; revisit with probe-side integrations"),
     _i("public_url", note="external URL of this installation, used for links"),
     _i("sso_private_issuers", "bool", "0",
-       note="identity providers of other tenants than the default may use private addresses (ee)"),
+       note="identity providers of other tenants than the default may use private addresses"),
     _i("heartbeat_url", secret=True,
        note="check URL of the external monitor, or 'off'; wins over NODEGLOW_HEARTBEAT_URL"),
     _i("geoip_enabled", "bool", "0"),
@@ -95,7 +95,7 @@ _DEFS: tuple[SettingDef, ...] = (
     _i("agent_enrollment_key", secret=True,
        note="legacy shared enrolment key; cannot carry a tenant"),
     # LDAP: installation-level in core (maps to the default tenant); per
-    # tenant/provider identity providers are ee.
+    # tenant/provider identity providers belong to features/sso.
     _i("ldap_enabled", "bool", "0"),
     _i("ldap_server"),
     _i("ldap_bind_dn"),
@@ -110,7 +110,7 @@ _DEFS: tuple[SettingDef, ...] = (
     _i("ldap_start_tls", "bool", "0"),
     _i("ldap_tls_verify", "bool", "1"),
     # AI provider: the installation's (SaaS: the operator's) key and endpoint.
-    # A per-tenant key override is ee. The opt-in itself is a tenant key.
+    # A per-tenant key override belongs to features/ai. The opt-in itself is a tenant key.
     _i("claude_api_key", secret=True),
     _i("ai_provider", default="anthropic"),
     _i("ai_anthropic_model"),
@@ -126,7 +126,7 @@ _DEFS: tuple[SettingDef, ...] = (
     _i("ee_license", note="obsolete since 2.1: licence key of 2.0, ignored"),
     _i("ee_install_id", note="obsolete since 2.1: installation id of 2.0, ignored"),
     # Limits on what a tenant may configure (phase 5): interval floors and
-    # retention caps. Empty cap = no cap. A plan (ee) may set them lower.
+    # retention caps. Empty cap = no cap. A plan may set them lower.
     _i("ping_interval_min", "int", "10", note="floor of every tenant's ping_interval"),
     _i("proxmox_interval_min", "int", "10", note="floor of every tenant's proxmox_interval"),
     *(_i(f"{k}_max", "int", note=f"cap of every tenant's {k}") for k in RETENTION_KEYS),
@@ -199,7 +199,7 @@ _DEFS: tuple[SettingDef, ...] = (
     _t("smtp_password", secret=True, fallback=True),
     _t("smtp_from", fallback=True),
     _t("smtp_to"),
-    # Digest and the (ee) daily AI summary
+    # Digest and the daily AI summary
     _t("digest_enabled", "bool", "0"),
     _t("digest_day", "int", "0", note="Monday = 0, in the tenant's time zone"),
     _t("digest_hour", "int", "9", note="in the tenant's time zone"),

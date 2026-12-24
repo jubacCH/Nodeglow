@@ -267,6 +267,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   warning. Installations that pull from their own mirror and ran the
   community image need both names in the mirror until they are switched. See
   [docs/INSTALL.md](docs/INSTALL.md#backend-image).
+- No more edition wording. The About panel shows the license (AGPL-3.0-only)
+  instead of "Edition: Enterprise/Community", and the notes for a feature the
+  backend does not report no longer mention Nodeglow Enterprise. The
+  `edition` field of `GET /api/v2/features` is deprecated: it stays
+  `"enterprise"` for clients of 2.0 (#162).
 - No license keys any more. HA scheduler leader election, Glow, AI
   postmortems, the AI daily summary, multi-tenancy and single sign-on work
   without a key and stay off until they are configured (AI: opt-in and a
@@ -447,6 +452,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- The edit dialog of an integration shows the stored settings: address,
+  checkboxes such as **Verify SSL**, text and number fields and the poll
+  interval were empty or unchecked although they were stored. Secrets stay
+  hidden ("unchanged"); saving sends only what was changed. A poll interval
+  entered when creating an instance was dropped; it is now stored, and an
+  invalid one is refused. New admin-only route
+  `GET /api/integration/{type}/{id}/config` returns the stored values without
+  secrets (#173).
 - Nginx Proxy Manager: a proxy host, redirection, stream or 404 host whose
   nginx configuration NPM could not load (NPM shows it as "Offline") was
   listed as enabled. It is now shown as offline with nginx's error, and a

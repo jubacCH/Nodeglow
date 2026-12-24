@@ -18,9 +18,9 @@ places where it can be extended:
   plugin can bring restored rows in line with what this version allows;
 * the retention settings (form and nightly cleanup) ask the **retention
   policy** for a tenant's cap on top of the installation's ``<key>_max``
-  (ee: the tenant's plan tier) — without one only the installation caps;
-* ``GET /api/v2/features`` reports the **edition** and **feature flags** so
-  the UI shows only what this build contains. No feature needs a key.
+  (``features/tenancy``: the tenant's plan tier) — without one only the installation caps;
+* ``GET /api/v2/features`` reports the **feature flags** so the UI shows
+  only what this build contains. No feature needs a key.
 
 With nothing registered (some tests) every list is empty, every flag keeps
 its default and every call site behaves as a single-tenant core.
@@ -34,10 +34,12 @@ from typing import Any, Awaitable, Callable, Protocol
 
 log = logging.getLogger("nodeglow.extensions")
 
-EDITION_COMMUNITY = "community"
-EDITION_ENTERPRISE = "enterprise"
+# ``edition`` in GET /api/v2/features: there is only one build. The field and
+# its 2.0 value stay so that clients of 2.0 that read it keep working.
+LEGACY_EDITION = "enterprise"
 
-# Every flag the UI may ask about, with its community value. Plugins switch
+# Every flag the UI may ask about, with its value before the features in
+# ``features/`` register (some tests use such a bare registry). They switch
 # flags on; they may also add new ones. Keys are stable API: the frontend
 # reads them from GET /api/v2/features.
 DEFAULT_FEATURES: dict[str, bool] = {
@@ -142,7 +144,6 @@ class Registry:
     tenancy_backend: TenancyBackend | None = None
     retention_policy: RetentionPolicy | None = None
     features: dict[str, bool] = field(default_factory=lambda: dict(DEFAULT_FEATURES))
-    edition: str = EDITION_COMMUNITY
 
     # ── registration API (used by plugins) ──────────────────────────────────
 
@@ -189,9 +190,10 @@ class Registry:
 
         ``features``: present in this build and usable (no key needed).
         ``installed``: the same, kept for clients of 2.0 that read it.
+        ``edition``: always the same value, kept for clients of 2.0 (deprecated).
         """
         features = dict(sorted(self.features.items()))
-        return {"edition": self.edition, "features": features, "installed": dict(features)}
+        return {"edition": LEGACY_EDITION, "features": features, "installed": dict(features)}
 
     def reset(self) -> None:
         """Back to the plain core (test helper)."""

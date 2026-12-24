@@ -6,7 +6,7 @@ import logging
 import pytest
 
 import extensions
-from extensions import DEFAULT_FEATURES, EDITION_ENTERPRISE, Registry
+from extensions import DEFAULT_FEATURES, LEGACY_EDITION, Registry
 
 
 async def test_fire_incident_resolved_without_hooks_is_a_noop(monkeypatch):
@@ -56,7 +56,7 @@ async def test_features_endpoint_matches_the_registry():
     assert data == extensions.registry.feature_payload()
     assert data["installed"] == data["features"]
     assert "license" not in data
-    assert data["edition"] == EDITION_ENTERPRISE
+    assert data["edition"] == LEGACY_EDITION == "enterprise"
     assert set(DEFAULT_FEATURES) <= set(data["features"])
 
 

@@ -2,7 +2,7 @@
 
 * ``sessions.active_tenant_id`` — the tenant a browser session works in.
 * ``users.is_operator`` — installation operator (manages installation
-  settings and, in ee, providers). Every existing admin becomes one: in the
+  settings and, with multi-tenancy, providers). Every existing admin becomes one: in the
   core the admin of the one tenant administers the installation.
 * ``audit_logs.provider_id`` / ``acting_via`` — the provider of the tenant
   and how the actor had access. Existing rows get the provider of their
