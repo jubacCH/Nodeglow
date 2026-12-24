@@ -146,6 +146,25 @@ async def settings_json(request: Request, db: AsyncSession = Depends(get_db)):
     return JSONResponse(result)
 
 
+def _blacklist_refused(raw: str) -> JSONResponse | None:
+    """400 naming the first blacklist pattern RE2 cannot use (utils.user_regex).
+    Checked before anything is saved, so the save is all or nothing."""
+    if not raw:
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return None  # ignored below, as before
+    if not isinstance(parsed, list):
+        return None
+    from utils import user_regex
+    for pattern in parsed:
+        if isinstance(pattern, str) and (err := user_regex.problem(pattern, ignore_case=True)):
+            return JSONResponse({"error": f"Blacklist pattern {pattern!r}: {err}. Nothing was saved.",
+                                 "code": "invalid_regex"}, status_code=400)
+    return None
+
+
 @router.post("/save")
 @rate_limit(max_requests=10, window_seconds=60)
 async def save_settings(
@@ -184,6 +203,8 @@ async def save_settings(
         return JSONResponse({"error": "The retention plan of this tenant could not be read; "
                                       "nothing was saved. Try again later.",
                              "code": "retention_policy_unavailable"}, status_code=503)
+    if refused := _blacklist_refused(predictor_template_blacklist):
+        return refused
     await set_setting(db, "site_name", site_name.strip())
     # site_name is the tenant's display name.
     from models.tenant import Tenant
