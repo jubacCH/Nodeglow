@@ -1,8 +1,16 @@
 #!/bin/sh
 # Check the Developer Certificate of Origin sign-off of every commit in a
-# range: each non-merge commit needs a "Signed-off-by:" trailer with the
-# commit author's e-mail address. Commits by the Dependabot and github-actions
-# bot accounts (exact addresses below) are exempt; they cannot sign off.
+# range: each commit needs a "Signed-off-by:" trailer with the commit
+# author's e-mail address. Commits by the Dependabot and github-actions bot
+# accounts (exact addresses below) are exempt; they cannot sign off. The
+# exemption keys on the author e-mail, which git does not verify, so review
+# still has to look at commits that claim a bot author.
+#
+# A merge commit without a sign-off passes only when it adds nothing of its
+# own: it has two parents and its tree is exactly what "git merge-tree" makes
+# of them (an "Update branch" merge, or "git merge main" without conflicts).
+# Any other merge (conflict resolution, extra changes, octopus) is checked
+# like a normal commit.
 #
 #   scripts/check-dco.sh <base> <head>     # checks base..head
 #
@@ -29,12 +37,23 @@ for rev in "$base" "$head"; do
 done
 # Its own assignment, not inside the for list, so that set -e stops the
 # script when rev-list fails.
-if ! commits=$(git rev-list --no-merges --reverse "$base..$head"); then
+if ! commits=$(git rev-list --reverse "$base..$head"); then
     echo "error: git rev-list $base..$head failed" >&2
     exit 2
 fi
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# clean_merge <commit>: true when <commit> is a two-parent merge whose tree
+# equals the conflict-free automatic merge of its parents.
+clean_merge() {
+    # Word splitting is wanted: commit, then one id per parent.
+    # shellcheck disable=SC2046
+    set -- $(git rev-list --parents -n 1 "$1")
+    [ $# -eq 3 ] || return 1
+    auto=$(git merge-tree --write-tree "$2" "$3" 2>/dev/null) || return 1
+    [ "$auto" = "$(git rev-parse "$1^{tree}")" ]
+}
 
 for commit in $commits; do
     email=$(git show -s --format='%ae' "$commit")
@@ -48,6 +67,10 @@ for commit in $commits; do
             continue
             ;;
     esac
+    merge=0
+    if git rev-parse --verify --quiet "$commit^2" >/dev/null; then
+        merge=1
+    fi
     checked=$((checked + 1))
     want=$(lower "<$email>")
     found=0
@@ -62,8 +85,14 @@ $signoffs
 EOF
     if [ "$found" -eq 1 ]; then
         echo "ok    $short  $subject"
+    elif [ "$merge" -eq 1 ] && clean_merge "$commit"; then
+        echo "ok    $short  $subject (merge without changes of its own)"
     else
-        echo "FAIL  $short  $subject: no 'Signed-off-by: ... <$email>'"
+        if [ "$merge" -eq 1 ]; then
+            echo "FAIL  $short  $subject: merge with changes of its own and no 'Signed-off-by: ... <$email>'"
+        else
+            echo "FAIL  $short  $subject: no 'Signed-off-by: ... <$email>'"
+        fi
         failed=$((failed + 1))
     fi
 done

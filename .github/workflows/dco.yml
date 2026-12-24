@@ -30,6 +30,8 @@ jobs:
         # workflow file itself comes from the pull request, so changes to it
         # need a careful look in review. A base or head missing from the
         # checkout is an error, never a reason to use the head's copy.
+        # The bot exemption keys on the author e-mail, which anyone can set,
+        # so a commit that claims a bot author needs a look in review too.
         # scripts/test-check-dco.sh runs this block; keep the markers.
         run: |
           # begin dco-run

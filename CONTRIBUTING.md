@@ -36,7 +36,9 @@ pull request. It runs `scripts/check-dco.sh` as it is on the target branch, so
 a change to that script takes effect once it is merged; changes to the
 checker or to `.github/workflows/dco.yml` get a careful review. Commits made in
 the GitHub web interface (for example an accepted review suggestion) need a
-sign-off too. Forgot the sign-off?
+sign-off too. A merge commit needs one only if it carries changes of its own
+(a resolved conflict or extra edits); a plain `git merge main` or GitHub's
+"Update branch" merge passes without. Forgot the sign-off?
 Add it to the commits of your branch and push again:
 
 ```bash

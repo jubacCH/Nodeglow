@@ -31,7 +31,10 @@ AGPL-3.0, for any purpose, including commercial use.
 AGPL §13 applies: if you run a **modified** version of Nodeglow and let users
 interact with it over a network, you must offer those users the Corresponding
 Source of your modified version. Running an unmodified release, for yourself
-or for customers, needs nothing beyond keeping the license notices intact.
+or as a service for customers, needs nothing beyond keeping the license
+notices intact. Handing copies to others (for example a prepared image or
+appliance) is conveying under AGPL §6: you must offer the Corresponding Source
+with them.
 
 ## Published images
 

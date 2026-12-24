@@ -103,7 +103,53 @@ commit b "unsigned work on main"
 git checkout -q merge
 git merge -q --no-edit main
 # As in a pull request, the base is the current tip of main.
-expect "merge of main into a branch: only branch commits checked" 0 sh "$checker" main HEAD
+expect "merge of main into a branch without changes of its own passes" 0 sh "$checker" main HEAD
+
+# An unsigned merge must not carry content of its own.
+git checkout -q -b merge-extra merge~1
+git merge -q --no-commit main >/dev/null 2>&1
+echo "smuggled" >extra
+git add extra
+git -c user.name=Other -c user.email=other@example.org commit -q --no-edit
+expect "unsigned merge that adds a file fails" 1 sh "$checker" main HEAD
+
+git checkout -q -b merge-extra-signed merge~1
+git merge -q --no-commit main >/dev/null 2>&1
+echo "declared" >extra
+git add extra
+git commit -q --no-edit -s
+expect "signed merge that adds a file passes" 0 sh "$checker" main HEAD
+
+# A branch made of a single merge whose tree has a new file.
+git checkout -q main
+echo "smuggled" >extra
+git add extra
+tree=$(git write-tree)
+git rm -q --cached extra
+rm extra
+only=$(echo "merge only" | git -c user.email=other@example.org commit-tree "$tree" -p main -p main~1)
+expect "range of one unsigned merge with new content fails" 1 sh "$checker" main "$only"
+
+# A range of one clean merge (an "Update branch" merge) passes.
+clean=$(echo "update branch" | git -c user.email=other@example.org \
+    commit-tree "$(git merge-tree --write-tree main merge~1)" -p merge~1 -p main)
+expect "range of one unsigned merge without changes of its own passes" 0 sh "$checker" main "$clean"
+
+# A merge with a resolved conflict carries a decision of its own.
+git checkout -q -b conflict-a "$base"
+commit shared "side a" -s
+git checkout -q -b conflict-b "$base"
+commit shared "side b" -s
+if git merge -q --no-edit conflict-a >/dev/null 2>&1; then
+    fail "conflict setup did not conflict"
+fi
+echo "resolved" >shared
+git add shared
+git commit -q --no-edit
+expect "unsigned merge that resolves a conflict fails" 1 sh "$checker" conflict-a HEAD
+git commit -q --amend --no-edit -s
+expect "signed merge that resolves a conflict passes" 0 sh "$checker" conflict-a HEAD
+
 git checkout -q main
 git reset -q --hard "$base"
 
