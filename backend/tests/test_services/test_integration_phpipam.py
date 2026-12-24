@@ -129,8 +129,9 @@ async def test_subnet_over_its_threshold_alerts(serve):
     data = (await integ.collect()).data
     alerts = integ.parse_alerts(data)
     assert [(a.severity, a.title, a.entity) for a in alerts] == [
-        ("warning", "Subnet 10.20.0.0/24 is over its phpIPAM threshold", "subnet: 10.20.0.0/24")]
+        ("warning", "Subnet 10.20.0.0/24 is over its phpIPAM threshold", "subnet: 10.20.0.0/24 (id 7)")]
     assert "Lab servers" in alerts[0].detail
+    assert "in section Lab" in alerts[0].detail
     assert "82.7% used: 210 of 254 addresses" in alerts[0].detail
     assert "threshold of this subnet is 80%" in alerts[0].detail
 
@@ -157,6 +158,30 @@ async def test_alert_key_stays_while_usage_changes(serve):
     assert alert_key(cfg, first[0]) == alert_key(cfg, second[0])
 
 
+async def test_same_cidr_in_two_sections_alerts_twice(serve):
+    """phpIPAM allows one CIDR in several sections: each subnet over its
+    threshold gets its own incident, and a section rename keeps the key."""
+    from types import SimpleNamespace
+    from services.integration_alerts import alert_key
+
+    integ = _integration()
+    rows = phpipam.summarise_subnets([
+        {"id": sid, "subnet": "10.0.0.0", "mask": "24", "threshold": "80",
+         "_section": section, "usage": {"used": 230, "maxhosts": 254, "freehosts_percent": 9.5}}
+        for sid, section in ((11, "Customer A"), (12, "Customer B"))
+    ])
+    cfg = SimpleNamespace(id=1, type="phpipam", cluster_group=None)
+    alerts = integ.parse_alerts({"subnets": rows})
+    assert len(alerts) == 2
+    assert len({alert_key(cfg, a) for a in alerts}) == 2
+    assert {"Customer A", "Customer B"} == {
+        s for a in alerts for s in ("Customer A", "Customer B") if s in a.detail}
+
+    rows[0]["section"] = "Customer A (renamed)"
+    renamed = integ.parse_alerts({"subnets": rows})
+    assert [alert_key(cfg, a) for a in renamed] == [alert_key(cfg, a) for a in alerts]
+
+
 async def test_subnets_over_threshold_survive_the_limit(serve, monkeypatch):
     """With more subnets than kept, one over a low threshold still alerts."""
     monkeypatch.setattr(phpipam, "SUBNET_LIMIT", 2)
@@ -171,7 +196,7 @@ async def test_subnets_over_threshold_survive_the_limit(serve, monkeypatch):
     kept = phpipam._keep_subnets(rows)
     assert len(kept) == 2
     assert "10.31.0.0/24" in {s["cidr"] for s in kept}
-    assert [a.entity for a in integ.parse_alerts({"subnets": kept})] == ["subnet: 10.31.0.0/24"]
+    assert [a.entity for a in integ.parse_alerts({"subnets": kept})] == ["subnet: 10.31.0.0/24 (id 9)"]
 
 
 async def test_wrong_url_is_not_an_empty_list(serve):

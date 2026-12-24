@@ -385,14 +385,17 @@ class PhpIpamIntegration(BaseIntegration):
         for s in data.get("subnets") or []:
             if _over_threshold(s):
                 name = f" ({s['description']})" if s.get("description") else ""
+                section = f" in section {s['section']}" if s.get("section") else ""
                 # The title and entity are the incident key: they stay the
                 # same while the usage changes; the figures go into detail.
+                # The same CIDR can exist in several sections or VRFs, so the
+                # entity carries phpIPAM's subnet id, which a rename keeps.
                 alerts.append(Alert(
                     severity="warning",
                     title=f"Subnet {s['cidr']} is over its phpIPAM threshold",
-                    detail=f"Subnet {s['cidr']}{name} is {s['percent']:g}% used: {s.get('used')} "
-                           f"of {s.get('maxhosts')} addresses; the phpIPAM threshold of this "
-                           f"subnet is {s['threshold']}%.",
-                    entity=f"subnet: {s['cidr']}",
+                    detail=f"Subnet {s['cidr']}{name}{section} is {s['percent']:g}% used: "
+                           f"{s.get('used')} of {s.get('maxhosts')} addresses; the phpIPAM "
+                           f"threshold of this subnet is {s['threshold']}%.",
+                    entity=f"subnet: {s['cidr']} (id {s.get('id')})",
                 ))
         return alerts
