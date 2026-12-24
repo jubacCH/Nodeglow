@@ -580,6 +580,47 @@ async def test_check_failures_carry_no_content_of_the_target(env, issuer):
     assert r.json()["code"] == "http_status" and "418" not in r.text
 
 
+async def test_an_identity_in_another_tenant_does_not_keep_the_membership(env):
+    """Only this tenant's identities decide whether a single sign-on user
+    still has a way in here: one in another tenant keeps that tenant's
+    membership, not this one."""
+    env.login_as(env.a_session)
+    a_pid = (await env.client.post("/api/identity-providers", json={
+        "name": "Alpha", "issuer": ISSUER, "client_id": "alpha-client",
+        "client_secret": SECRET})).json()["id"]
+    env.login_as(env.b_session)
+    b_pid = (await _create(env)).json()["id"]
+    async with env.sf() as s:
+        user = User(username="both@example.ch", password_hash="x", role="readonly",
+                    auth_source="oidc")
+        s.add(user)
+        await s.flush()
+        s.add_all([TenantMembership(user_id=user.id, tenant_id=1, role="readonly"),
+                   TenantMembership(user_id=user.id, tenant_id=2, role="readonly")])
+        with tenant_scope(1):
+            s.add(UserIdentity(tenant_id=1, identity_provider_id=a_pid, user_id=user.id,
+                               external_subject="sub-a", created_via="jit"))
+            await s.flush()
+        with tenant_scope(2):
+            s.add(UserIdentity(tenant_id=2, identity_provider_id=b_pid, user_id=user.id,
+                               external_subject="sub-b", created_via="jit"))
+            await s.flush()
+        await s.commit()
+        uid = user.id
+
+    r = await env.client.delete(f"/api/identity-providers/{b_pid}")
+    assert r.status_code == 200, r.text
+    assert r.json()["memberships_revoked"] == 1 and r.json()["users_deleted"] == 0
+    async with env.sf() as s:
+        assert await s.get(User, uid) is not None
+        with system_scope("test", audit=False):
+            members = (await s.execute(select(TenantMembership.tenant_id).where(
+                TenantMembership.user_id == uid))).scalars().all()
+            identities = (await s.execute(select(UserIdentity.tenant_id).where(
+                UserIdentity.user_id == uid))).scalars().all()
+    assert members == [1] and identities == [1]
+
+
 async def _link_oidc_admin(env, pid: int, *, admin_of: int = 2) -> int:
     async with env.sf() as s:
         user = User(username=f"boss@beta.ch#{pid}", password_hash="x", role="admin", auth_source="oidc")

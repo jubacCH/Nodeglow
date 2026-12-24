@@ -500,6 +500,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   be read. Charts that need ClickHouse answer 503 with that reason, and cards
   that need it show as failed. A hanging ClickHouse holds a page for at most
   5 s instead of 30 s per read, and reads are skipped for 15 s after a failure.
+- Deleting a single sign-on provider removes the tenant membership of the
+  users who reached that tenant only through it, also when they have a
+  single sign-on identity in another tenant. That tenant's membership stays.
 - UPS / NUT: the low-battery and replace-battery alerts fire again. Only the
   first status flag was read, so `OB LB` (on battery, battery low) raised
   "on battery" only and `OL RB` raised nothing. Overloaded (`OVER`) and
