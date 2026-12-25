@@ -198,3 +198,23 @@ async def test_batch_reads_probe_and_incidents(db):
     states = await hs.host_states(db, [behind, web], now, latest=latest, topology=None)
     assert states[behind.id].state == hs.STATE_UNKNOWN
     assert states[web.id].state == hs.STATE_WARNING
+
+
+async def test_down_host_names_the_recorded_reason(db):
+    """A host whose name does not resolve says so instead of "Last check failed" (#206)."""
+    import json
+    from unittest.mock import AsyncMock, patch
+
+    from models.ping import PingHost
+
+    host = PingHost(name="nas", hostname="no-such-host.invalid",
+                    check_errors=json.dumps({"icmp": "name does not resolve"}))
+    db.add(host)
+    await db.flush()
+    now = datetime.utcnow()
+    latest = {host.id: {"success": 0, "latency_ms": None, "timestamp": now}}
+    with patch("services.clickhouse_client.get_latest_ping_per_host",
+               new=AsyncMock(return_value=latest)):
+        states = await hs.host_states(db, [host], now, topology={host.id: None})
+    assert states[host.id].state == hs.STATE_DOWN
+    assert states[host.id].reason == "Last check failed: ICMP: name does not resolve"

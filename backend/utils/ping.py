@@ -21,6 +21,9 @@ from urllib.parse import urlsplit
 import httpx
 
 from utils.http_options import BODY_LIMIT, MAX_REDIRECTS, build_url, of_host, status_matches
+from utils.net_safety import (
+    NAME_DOES_NOT_RESOLVE, cert_failure, cert_reason, connection_reason, resolution_failure,
+)
 
 if TYPE_CHECKING:
     from database import PingHost
@@ -30,22 +33,25 @@ logger = logging.getLogger(__name__)
 
 # ── ICMP ──────────────────────────────────────────────────────────────────────
 
-async def _resolve_for_ping(hostname: str) -> str | None:
+async def _resolve_for_ping(hostname: str) -> tuple[str | None, str | None]:
     """Resolve a name in-process, so the getaddrinfo cache applies.
 
     The ping binary would otherwise resolve it again in its own process on
-    every check. IP literals pass through; an unresolvable name returns None.
+    every check. IP literals pass through. Returns ``(address, None)``, or
+    ``(None, reason)`` for a name that does not resolve.
     """
     try:
         ipaddress.ip_address(hostname)
-        return hostname
+        return hostname, None
     except ValueError:
         pass
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(hostname, None, type=socket.SOCK_RAW)
-    except (socket.gaierror, UnicodeError):
-        return None
-    return infos[0][4][0] if infos else None
+    except (socket.gaierror, UnicodeError) as exc:
+        return None, resolution_failure(exc) or NAME_DOES_NOT_RESOLVE
+    if not infos:
+        return None, NAME_DOES_NOT_RESOLVE
+    return infos[0][4][0], None
 
 
 # How long a ping process may outlive its own -W reply timeout before it is
@@ -72,10 +78,14 @@ def _abandon_ping(proc: "asyncio.subprocess.Process", target: str) -> None:
 
 
 async def ping_host(hostname: str, timeout: float = 2.0) -> tuple[bool, float | None]:
-    """Ping a host using system ping binary. Returns (success, latency_ms)."""
-    target = await _resolve_for_ping(hostname)
+    """Ping a host using system ping binary. Returns (success, latency_ms).
+
+    A name that does not resolve fails with that as the reason (a
+    :class:`CheckResult`): the host may be fine, its name in Nodeglow is not.
+    """
+    target, unresolved = await _resolve_for_ping(hostname)
     if target is None:
-        return False, None
+        return CheckResult(False, None, unresolved)
     try:
         proc = await asyncio.create_subprocess_exec(
             "ping", "-c", "1", "-W", str(int(timeout)),
@@ -287,9 +297,13 @@ async def check_http(
     except httpx.TimeoutException:
         return CheckResult(False, None, f"timeout after {timeout:g}s")
     except httpx.ConnectError as exc:
+        bad_cert = cert_failure(exc)
+        if bad_cert is not None:
+            return CheckResult(False, None,
+                               f"TLS certificate verification failed: {cert_reason(bad_cert)}")
         if "certificate verify failed" in str(exc).lower():
             return CheckResult(False, None, "TLS certificate verification failed")
-        return CheckResult(False, None, "connection failed")
+        return CheckResult(False, None, connection_reason(exc) or "connection failed")
     except (httpx.HTTPError, OSError, asyncio.TimeoutError) as exc:
         return CheckResult(False, None, f"request failed ({type(exc).__name__})")
 
@@ -297,7 +311,8 @@ async def check_http(
 # ── TCP ───────────────────────────────────────────────────────────────────────
 
 async def check_tcp(hostname: str, port: int, timeout: float = 3.0) -> tuple[bool, float | None]:
-    """TCP connect check. Returns (success, latency_ms)."""
+    """TCP connect check. Returns (success, latency_ms); a name that does not
+    resolve fails with that as the reason (a :class:`CheckResult`)."""
     try:
         start = time.perf_counter()
         reader, writer = await asyncio.wait_for(
@@ -310,8 +325,8 @@ async def check_tcp(hostname: str, port: int, timeout: float = 3.0) -> tuple[boo
         except OSError:
             pass
         return True, latency
-    except (OSError, asyncio.TimeoutError):
-        return False, None
+    except (OSError, asyncio.TimeoutError) as exc:
+        return CheckResult(False, None, resolution_failure(exc))
 
 
 # ── DNS ───────────────────────────────────────────────────────────────────────
@@ -359,8 +374,10 @@ async def check_dns(server: str, qname: str, port: int = 53,
         data = await asyncio.wait_for(answer, timeout=timeout)
         latency = round((time.perf_counter() - start) * 1000, 2)
         return (True, latency) if dns_response_ok(data, qid) else (False, None)
-    except (OSError, asyncio.TimeoutError, UnicodeError):
-        return False, None
+    except (OSError, asyncio.TimeoutError, UnicodeError) as exc:
+        # The server's own name not resolving is a different fault from the
+        # server not answering for qname.
+        return CheckResult(False, None, resolution_failure(exc))
     finally:
         if transport is not None:
             transport.close()
@@ -575,12 +592,16 @@ async def _check_single(host: "PingHost", ct: str) -> tuple[bool, float | None]:
             port = int(ct.split(":")[1])
         else:
             port = host.port or 80
-        ok, lat = await check_tcp(target, port)
-        return CheckResult(ok, lat, None if ok else f"port {port} unreachable")
+        res = await check_tcp(target, port)
+        ok, lat = res
+        reason = None if ok else (getattr(res, "reason", None) or f"port {port} unreachable")
+        return CheckResult(ok, lat, reason)
     # DNS — "dns:NAME" asks the host (as a DNS server) to resolve NAME
     if ct.startswith("dns:") and ct[4:]:
-        ok, lat = await check_dns(target, ct[4:])
-        return CheckResult(ok, lat, None if ok else f"no answer for {_short(ct[4:])}")
+        res = await check_dns(target, ct[4:])
+        ok, lat = res
+        reason = None if ok else (getattr(res, "reason", None) or f"no answer for {_short(ct[4:])}")
+        return CheckResult(ok, lat, reason)
     return await ping_host(target)
 
 
@@ -613,7 +634,8 @@ async def check_host(host: "PingHost") -> HostCheck:
       - latency_ms: ICMP latency preferred, else first available
       - check_detail: per-check results dict, e.g. {"icmp": true, "https": false}
     The returned tuple's ``errors`` attribute maps failed checks to a reason
-    ({"https": "status 503"}); ICMP failures have none (the host is down).
+    ({"https": "status 503"}); ICMP failures have none (the host is down),
+    unless the host's name does not resolve.
     """
     blocked = await target_block_reason(host)
     if blocked:

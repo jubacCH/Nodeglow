@@ -245,6 +245,13 @@ def evaluate(
         if upstream_down:
             return HostState(STATE_DOWN, f"Not responding, behind {upstream_down} (down)",
                              observed_at, f"behind {upstream_down}")
+        down_errors = _json_dict(getattr(host, "check_errors", None))
+        if down_errors:
+            # E.g. "ICMP: name does not resolve": the host may be fine, its
+            # address in Nodeglow is not, and that is where to look.
+            label, why = next(iter(sorted(down_errors.items())))
+            return HostState(STATE_DOWN, f"Last check failed: {str(label).upper()}: {why}",
+                             observed_at, "check failed")
         return HostState(STATE_DOWN, "Last check failed", observed_at, "check failed")
 
     incidents = incidents or []
