@@ -530,14 +530,14 @@ async def update_discovered_port(host_id: int, port_id: int, request: Request,
     if action == "monitor_port":
         # Add this port to host monitoring (tcp check type)
         existing_types = set(t.strip() for t in (host.check_type or "").split(",") if t.strip())
-        if existing_types & {"http", "https"} and http_port(host):
-            # The port field is the web check's; a plain "tcp" would take it
-            # over, so the TCP check carries its own port.
+        if host.port and (host.port != dp.port or http_port(host)):
+            # The port field belongs to another check (the web check, or a
+            # plain tcp check on another port); taking it over would move that
+            # check, so the TCP check carries its own port.
             existing_types.add(f"tcp:{dp.port}")
         else:
             existing_types.add("tcp")
-            if host.port is None or host.port == 0:
-                host.port = dp.port
+            host.port = dp.port
         host.check_type = ",".join(sorted(existing_types))
         dp.status = "monitored"
         _reset_port_streaks(host.id)
@@ -545,10 +545,13 @@ async def update_discovered_port(host_id: int, port_id: int, request: Request,
                          host.name, details={"port": dp.port})
 
     elif action == "unmonitor_port":
-        # Remove tcp from check types
         existing_types = set(t.strip() for t in (host.check_type or "").split(",") if t.strip())
-        existing_types.discard("tcp")
         existing_types.discard(f"tcp:{dp.port}")
+        if "tcp" in existing_types and (host.port or 80) == dp.port:
+            # The plain tcp check is this port's (it uses `host.port or 80`). Its port goes with it: left
+            # behind, it would become the port of the host's web checks.
+            existing_types.discard("tcp")
+            host.port = None
         host.check_type = ",".join(sorted(existing_types)) or "icmp"
         host.port_error = False
         host.check_detail = None

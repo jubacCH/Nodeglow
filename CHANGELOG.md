@@ -513,6 +513,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   put in brackets. The certificate expiry check reads the certificate from
   the same port. Monitoring a discovered port on a host whose web check has
   a port adds a TCP check with its own port instead of taking that port.
+  Unmonitoring a discovered port removes the port it had put into the host's
+  port field, so the web check does not move onto it, and leaves a TCP check
+  on another port in place. On upgrade, ports that unmonitoring left on web
+  hosts in 2.0.0 are cleared where the audit log shows that origin; ports
+  entered by hand stay. The certificate detail and refresh, and probe agents,
+  follow the same port rule.
 - Integration detail pages: when the latest collection failed, the page said
   "No data collected yet" and hid everything collected before. It now shows
   the last successful collection under the error, with its time.

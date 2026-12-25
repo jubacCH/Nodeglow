@@ -336,7 +336,8 @@ async fn execute(
             // HTTP uses the hostname, not the IP: certificates and virtual
             // hosts are keyed on the name. Same rule as the backend.
             let host = http_target(assignment)?;
-            let url = build_http_url(ct, &host, assignment.port)?;
+            let port = http_port(&assignment.check_type, assignment.port);
+            let url = build_http_url(ct, &host, port)?;
             run_http(client, &url, timeout).await
         }
         other => bail!("unsupported check type '{other}'"),
@@ -581,6 +582,18 @@ async fn run_http(
 
 /// Build the URL for an `http`/`https` check. A hostname that is already a URL
 /// is used as-is, mirroring the backend.
+/// The port an http/https check uses: the assigned one, unless the host also
+/// has a plain `tcp` check, which the port then belongs to (port discovery
+/// sets hosts up that way, e.g. 22 next to https). `tcp:PORT` carries its own
+/// port. Same rule as the backend's `http_port()`.
+pub fn http_port(check_type: &str, port: Option<u16>) -> Option<u16> {
+    if parse_check_types(check_type).iter().any(|t| t == "tcp") {
+        None
+    } else {
+        port
+    }
+}
+
 pub fn build_http_url(scheme: &str, host: &str, port: Option<u16>) -> anyhow::Result<String> {
     let host = host.trim();
     if host.is_empty() {
@@ -1004,6 +1017,15 @@ mod tests {
         assert_eq!(tcp_port("tcp", None), DEFAULT_TCP_PORT);
         assert_eq!(tcp_port("tcp:0", Some(443)), 443);
         assert_eq!(tcp_port("tcp:notaport", None), DEFAULT_TCP_PORT);
+    }
+
+    #[test]
+    fn http_port_leaves_the_port_to_a_plain_tcp_check() {
+        assert_eq!(http_port("https", Some(8443)), Some(8443));
+        assert_eq!(http_port("https,icmp,tcp", Some(22)), None);
+        assert_eq!(http_port("http, TCP", Some(22)), None);
+        assert_eq!(http_port("http,tcp:22", Some(8080)), Some(8080));
+        assert_eq!(http_port("https", None), None);
     }
 
     #[test]

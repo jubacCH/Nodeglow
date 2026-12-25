@@ -2,9 +2,10 @@
 import pytest
 
 from tests.test_routers.conftest import make_client
+from utils.ping import http_check_url, https_target
 
 
-async def _seed(sf, check_type, port, dp_port):
+async def _seed(sf, check_type, port, dp_port, *more_ports):
     from models.discovered_port import DiscoveredPort
     from models.ping import PingHost
 
@@ -12,10 +13,12 @@ async def _seed(sf, check_type, port, dp_port):
         host = PingHost(name="web", hostname="10.0.0.90", check_type=check_type, port=port)
         db.add(host)
         await db.flush()
-        dp = DiscoveredPort(host_id=host.id, port=dp_port)
-        db.add(dp)
+        dps = [DiscoveredPort(host_id=host.id, port=p) for p in (dp_port, *more_ports)]
+        db.add_all(dps)
         await db.commit()
-        return host.id, dp.id
+        if more_ports:
+            return host.id, [d.id for d in dps]
+        return host.id, dps[0].id
 
 
 async def _host(sf, host_id):
@@ -46,4 +49,66 @@ async def test_monitor_discovered_port(check_type, port, dp_port, monitored, unm
 
         resp = await client.patch(url, json={"action": "unmonitor_port"})
         assert resp.status_code == 200, resp.text
-        assert (await _host(sf, host_id)).check_type == unmonitored
+        host = await _host(sf, host_id)
+        assert host.check_type == unmonitored
+        # Unmonitoring gives the web check back the port it had before.
+        assert host.port == port
+        if "https" in check_type:
+            assert http_check_url(host, "https") == (
+                f"https://10.0.0.90:{port}" if port else "https://10.0.0.90")
+            assert https_target(host) == ("10.0.0.90", port or 443)
+
+
+async def test_second_port_next_to_plain_tcp_gets_its_own_check():
+    """A plain tcp check on 22 keeps its port; port 80 is checked as tcp:80,
+    and unmonitoring either one leaves the other in place."""
+    async with make_client() as (client, sf):
+        host_id, (dp22, dp80) = await _seed(sf, "https", None, 22, 80)
+        base = f"/hosts/api/{host_id}/discovered-ports"
+
+        for dp in (dp22, dp80):
+            resp = await client.patch(f"{base}/{dp}", json={"action": "monitor_port"})
+            assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        assert (host.check_type, host.port) == ("https,tcp,tcp:80", 22)
+
+        resp = await client.patch(f"{base}/{dp80}", json={"action": "unmonitor_port"})
+        assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        assert (host.check_type, host.port) == ("https,tcp", 22)
+        assert http_check_url(host, "https") == "https://10.0.0.90"
+
+        resp = await client.patch(f"{base}/{dp22}", json={"action": "unmonitor_port"})
+        assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        assert (host.check_type, host.port) == ("https", None)
+        assert http_check_url(host, "https") == "https://10.0.0.90"
+
+
+@pytest.mark.parametrize("check_type,port,expected", [
+    ("https", None, ("10.0.0.90", 443)),
+    ("https", 8443, ("10.0.0.90", 8443)),
+    # The port belongs to the plain tcp check; the certificate is on 443.
+    ("https,icmp,tcp", 22, ("10.0.0.90", 443)),
+])
+@pytest.mark.parametrize("method,path", [
+    ("get", "/api/ssl/detail/{id}"),
+    ("post", "/api/ssl/refresh/{id}"),
+])
+async def test_ssl_views_read_the_https_checks_port(monkeypatch, check_type, port, expected, method, path):
+    """The certificate detail and refresh read the same host and port as the
+    https check and the expiry job."""
+    import routers.ssl_monitor as ssl_monitor
+
+    seen = []
+
+    async def fake_info(hostname, port=443):
+        seen.append((hostname, port))
+        return {"ok": False, "error": "test"}
+
+    monkeypatch.setattr(ssl_monitor, "_get_ssl_info", fake_info)
+    async with make_client() as (client, sf):
+        host_id, _ = await _seed(sf, check_type, port, 22)
+        resp = await getattr(client, method)(path.format(id=host_id))
+        assert resp.status_code == 200, resp.text
+    assert seen == [expected]
