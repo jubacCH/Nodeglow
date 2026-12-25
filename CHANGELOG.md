@@ -506,6 +506,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Self-check incidents (a job that stopped completing, stale data, a failing
+  notification channel, a quiet probe, the missing heartbeat) now resolve
+  with a "resolved" entry on their timeline and a "✅ Resolved" notification,
+  like agent and integration incidents. They used to close silently, so
+  whoever was paged never learned the problem was over. A problem whose
+  wording changes ("no data recorded" turning into "data is stale") stays
+  one incident instead of being closed and opened again.
 - HTTP and HTTPS checks ignored the host's port: a host with Port 8080 was
   checked on port 80 (or 443) and showed as down. They now use the port
   unless it belongs to a plain TCP check on the same host, as port discovery
