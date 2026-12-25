@@ -10,6 +10,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- An agent whose clock is wrong is no longer silent. Every log batch checks
+  the agent's clock against the receive time; more than 10 minutes behind or
+  5 minutes ahead, the agent list, the agent page and the host's agent card
+  show "Clock is 3 h behind the server", and the batch's log lines are stored
+  at the time they arrived instead of hours in the past, where recent log
+  views and log alert rules did not see them.
 - phpIPAM: an **Import now** button on the detail page imports that
   integration's active addresses into Hosts and shows how many were added,
   merged and skipped, and any errors. The new field **Import into Hosts every

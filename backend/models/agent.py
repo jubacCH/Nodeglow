@@ -54,6 +54,10 @@ class Agent(TenantScoped, Base):
     # attempts} from its last heartbeat (see services.agent_update). NULL
     # while updates work, and for agents that never report it.
     update_status = Column(Text, nullable=True)
+    # How far the agent's clock is off, in seconds (positive: ahead), as its
+    # last log batch showed; NULL while it is within the tolerance or no log
+    # batch came yet (see services.agent_clock).
+    clock_offset_seconds = Column(Integer, nullable=True)
     last_seen  = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     site_id    = Column(Integer, nullable=True)

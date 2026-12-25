@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from database import AsyncSessionLocal, PingHost, get_setting, set_setting
 from ratelimit import rate_limit
@@ -21,7 +21,7 @@ from models.agent import Agent
 from models.agent_install_token import AgentInstallToken
 from models.tenant import DEFAULT_TENANT_ID
 from services import agent_deploy, agent_release, agent_signing
-from services import tenancy
+from services import agent_clock, tenancy
 from services.tenancy import system_scope, tenant_scope
 from services.agent_services import watched_list
 from services.websocket import broadcast_agent_metric
@@ -828,7 +828,19 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
     count = 0
     dropped: dict[str, int] = {}
     now = datetime.utcnow()
-    for entry in logs[:syslog_svc.RELAY_MAX_ENTRIES]:
+    batch = logs[:syslog_svc.RELAY_MAX_ENTRIES]
+
+    # The agent's clock, measured on its own lines (issue #208): off by more
+    # than the tolerance, the batch is shifted onto the server's time and the
+    # offset is shown on the agent.
+    own_times = [syslog_svc.parse_agent_time(e.get("timestamp"))
+                 for e in batch if isinstance(e, dict) and "raw" not in e]
+    measured = agent_clock.batch_offset(own_times, now) if own_times else None
+    shift = measured if agent_clock.is_off(measured) else 0.0
+    if own_times and measured is not None:
+        await _store_clock_offset(agent, agent_clock.stored_offset(measured))
+
+    for entry in batch:
         if not isinstance(entry, dict):
             dropped["invalid"] = dropped.get("invalid", 0) + 1
             continue
@@ -860,7 +872,7 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
         # The time the agent logged the line (journal, syslog file or event
         # log), not the time it arrived; the receive time when it is missing
         # or the agent's clock is off.
-        ts = syslog_svc.agent_time(entry.get("timestamp"), now)
+        ts = syslog_svc.agent_time(entry.get("timestamp"), now, shift)
 
         parsed = {
             "timestamp": ts,
@@ -888,6 +900,24 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
                    agent.id, sum(dropped.values()), dropped)
     logger.debug("Agent %s sent %d log entries", hostname, count)
     return {"ok": True, "count": count, "dropped": sum(dropped.values())}
+
+
+async def _store_clock_offset(agent: Agent, offset: int | None) -> None:
+    """Keep the measured clock offset on the agent, writing only on a change;
+    a failed write costs the warning, never the batch."""
+    if not agent_clock.needs_write(agent.clock_offset_seconds, offset):
+        return
+    if offset is not None:
+        logger.warning("Agent %d: its clock is off by %+d s; its log times are "
+                       "corrected by that", agent.id, offset)
+    try:
+        async with AsyncSessionLocal() as db:
+            await db.execute(update(Agent).where(Agent.id == agent.id)
+                             .values(clock_offset_seconds=offset))
+            await db.commit()
+        agent.clock_offset_seconds = offset
+    except Exception:
+        logger.warning("Agent %d: storing its clock offset failed", agent.id, exc_info=True)
 
 
 # ── Install-token CRUD (admin) ────────────────────────────────────────────────

@@ -9,7 +9,7 @@ import os
 import re
 import socket
 from collections import OrderedDict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import select
@@ -1391,19 +1391,35 @@ _RELAY_MAX_FUTURE = 300          # seconds an agent's or probe's clock may run a
 _RELAY_MAX_AGE = 7 * 24 * 3600   # older agent/probe times are clamped to "now"
 
 
-def agent_time(value, now: datetime) -> datetime:
+def parse_agent_time(value) -> Optional[datetime]:
     """A timestamp an agent or probe sent (ISO 8601: ``Z``, an offset or
-    none, any fraction), as naive UTC; ``now`` when absent, unparsable or
-    absurd — more than ``_RELAY_MAX_FUTURE`` ahead or ``_RELAY_MAX_AGE``
-    behind, so a wrong agent clock cannot place a line outside retention."""
+    none, any fraction) as naive UTC, unchecked; None when absent or
+    unparsable."""
     if not isinstance(value, str) or not value:
-        return now
+        return None
     try:
         ts = datetime.fromisoformat(value.replace("Z", "+00:00"))
         if ts.tzinfo is not None:
             ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
     except (ValueError, OverflowError):
+        return None
+    return ts
+
+
+def agent_time(value, now: datetime, offset_seconds: float = 0.0) -> datetime:
+    """A timestamp an agent or probe sent, as naive UTC (see
+    ``parse_agent_time``), less ``offset_seconds`` (how far the sender's clock
+    is ahead, see ``services.agent_clock``); ``now`` when absent, unparsable
+    or absurd — more than ``_RELAY_MAX_FUTURE`` ahead or ``_RELAY_MAX_AGE``
+    behind, so a wrong agent clock cannot place a line outside retention."""
+    ts = parse_agent_time(value) if not isinstance(value, datetime) else value
+    if ts is None:
         return now
+    if offset_seconds:
+        try:
+            ts = ts - timedelta(seconds=offset_seconds)
+        except OverflowError:
+            return now
     delta = (ts - now).total_seconds()
     if delta > _RELAY_MAX_FUTURE or -delta > _RELAY_MAX_AGE:
         return now

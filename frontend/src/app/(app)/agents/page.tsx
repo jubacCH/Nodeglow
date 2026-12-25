@@ -24,6 +24,7 @@ import { useToastStore } from '@/stores/toast';
 import { useConfirm } from '@/hooks/useConfirm';
 import { timeAgo } from '@/lib/utils';
 import { updateErrorText } from '@/lib/agentUpdate';
+import { clockText } from '@/lib/agentClock';
 import type { Agent } from '@/types';
 import { UsageBar, agentState } from './_components/agentStatus';
 import { AddAgentDialog } from './_components/AddAgentDialog';
@@ -189,6 +190,13 @@ export default function AgentsPage() {
                                 <AlertTriangle size={11} aria-hidden="true" />
                                 Update failing
                                 <span className="sr-only">: {updateErrorText(agent.update_error)}</span>
+                              </Badge>
+                            )}
+                            {agent.clock && (
+                              <Badge tone="warning" title={clockText(agent.clock)}>
+                                <AlertTriangle size={11} aria-hidden="true" />
+                                Clock off
+                                <span className="sr-only">: {clockText(agent.clock)}</span>
                               </Badge>
                             )}
                           </div>

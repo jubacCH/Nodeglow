@@ -447,6 +447,27 @@ hash and then requires a signature according to its **trust mode**:
   server fails all of them at once) the channels get one message, "N agents
   cannot update themselves" or "N agents update themselves again".
 
+### Agent clocks
+
+Agent metrics are stamped with the server's time. Agent log lines keep the
+time the agent logged them, so the server checks the agent's clock on every
+log batch: the newest line of a batch is at most one report interval old when
+the clock is right. When it is more than **10 minutes behind** or **5 minutes
+ahead** of the time the batch arrived, the agent's clock is taken as off by
+that much:
+
+- the agent list shows **Clock off**, the agent page and the host's agent card
+  "Clock is 3 h behind the server" (also `clock.offset_seconds` in
+  `GET /api/v1/agents/{id}`), and the backend log a warning;
+- the lines of that batch are shifted by the offset, so they land at the time
+  they arrived, in their order and spacing, and show up in recent log views
+  and log alert rules. The agent's own times are not kept.
+
+The next batch within the tolerance clears the warning. An agent that sends no
+logs is not checked. The fix is time sync (NTP, `systemd-timesyncd`, Windows
+Time) on the agent's host. Lines a probe relays for other devices are not
+affected: their times are the devices', not the probe's.
+
 ---
 
 ## Backups
