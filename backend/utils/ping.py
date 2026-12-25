@@ -415,13 +415,14 @@ def http_port(host: "PingHost", scheme: str | None = None) -> int | None:
     adds an https check next to it, and that check reads 443.
 
     ``scheme`` asks for one check ("http" or "https"); without it, the port
-    is returned if any web check of the host uses it.
+    is returned if any web check of the host uses it. A host without an
+    ``http`` or ``https`` check gives None either way.
     """
     port = getattr(host, "port", None)
     if not port:
         return None
     types = {t.strip().lower() for t in (host.check_type or "").split(",")}
-    if "tcp" in types:
+    if "tcp" in types or not types & {"http", "https"}:
         return None
     port = int(port)
     if scheme is None or not {"http", "https"} <= types:

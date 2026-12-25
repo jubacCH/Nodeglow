@@ -282,6 +282,9 @@ def test_http_check_url_port_keeps_path_option():
     ("https", None, None),
     ("https,icmp,tcp", 22, None),
     ("https,tcp:22", 8443, 8443),
+    # No web check: the field is not a web port.
+    ("icmp", 22, None),
+    ("icmp,tcp:22", 8080, None),
 ])
 def test_http_port(check_type, port, expected):
     assert ping.http_port(FakeHost(check_type=check_type, port=port)) == expected

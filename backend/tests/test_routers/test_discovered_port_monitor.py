@@ -59,6 +59,22 @@ async def test_monitor_discovered_port(check_type, port, dp_port, monitored, unm
             assert https_target(host) == ("10.0.0.90", port or 443)
 
 
+async def test_port_left_on_a_host_without_web_check_goes_to_a_plain_tcp():
+    # A port in the field of an icmp-only host (e.g. a 2.0.0 leftover) is no
+    # web port: monitoring that port adds a plain tcp that owns the field, so
+    # an https check added later ("monitor SSL") stays on 443.
+    async with make_client() as (client, sf):
+        host_id, dp_id = await _seed(sf, "icmp", 22, 22)
+        resp = await client.patch(f"/hosts/api/{host_id}/discovered-ports/{dp_id}",
+                                  json={"action": "monitor_port"})
+        assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        assert (host.check_type, host.port) == ("icmp,tcp", 22)
+        host.check_type = "https,icmp,tcp"
+        assert http_check_url(host, "https") == "https://10.0.0.90"
+        assert https_target(host) == ("10.0.0.90", 443)
+
+
 async def test_second_port_next_to_plain_tcp_gets_its_own_check():
     """A plain tcp check on 22 keeps its port; port 80 is checked as tcp:80,
     and unmonitoring either one leaves the other in place."""

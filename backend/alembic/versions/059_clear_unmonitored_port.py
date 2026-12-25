@@ -23,7 +23,12 @@ plain ``tcp`` check (the host page's checks card removes it, or turns it into
 web check ignored it in 2.0.0. No other check reads the field without a
 plain ``tcp`` (``tcp:PORT`` carries its own port). A later port change, a monitor, or a change
 that adds a plain ``tcp`` again ends that. Bulk edits log no previous check
-type and are not considered.
+type and are not considered. If the log shows the port at that edit and the
+field holds another one now, the port was set since through a route that logs
+none (the legacy edit form) and stays. If the log does not show it (a port
+from ``host.create``), the field is cleared, even if the legacy edit form set
+another port after that edit: the log cannot tell the two apart. The 2.0.0 UI
+does not use that form, and 2.0.0 ignored the field on web checks.
 
 Without audit entries nothing is changed; such a host's web check then
 uses the port, and a wrong one shows as a failed check with the port in the
@@ -70,6 +75,7 @@ def _left_by_unmonitor(port: int, events) -> bool:
     from_monitor = False
     undone = False
     dropped = False    # an edit took out the plain tcp check that owned the field
+    dropped_port = None  # the field at that edit, as far as known
     for action, details in events:
         if action == "host.update":
             changes = details.get("changes") or {}
@@ -84,7 +90,7 @@ def _left_by_unmonitor(port: int, events) -> bool:
                 if had and not has:
                     # The checks card (and the API) removed the plain tcp
                     # check, or turned it into tcp:PORT, and left its port.
-                    dropped = True
+                    dropped, dropped_port = True, known
                 elif has:
                     dropped = False
         elif action == "host.monitor.port":
@@ -98,6 +104,10 @@ def _left_by_unmonitor(port: int, events) -> bool:
                 from_monitor, undone, known = True, False, port
         elif action == "host.unmonitor.port" and from_monitor:
             undone = True
+    if dropped and dropped_port not in (None, 0) and dropped_port != port:
+        # The field was changed since, through a route that logs no port
+        # (the legacy edit form): that port is the operator's.
+        dropped = False
     return dropped or (from_monitor and undone)
 
 

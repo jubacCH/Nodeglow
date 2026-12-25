@@ -75,6 +75,10 @@ _HOSTS = {
     19: ("icmp", 22, [_monitor(22), _types("icmp,tcp", "icmp")], None),
     # No web check, the port entered by the operator: it stays.
     20: ("icmp", 8443, [_edit(None, 8443)], 8443),
+    # Dropped with port 22 known, later set to 8443 through the unlogged legacy edit form: it stays.
+    21: ("https", 8443, [_edit(None, 22), _types("https,tcp", "https")], 8443),
+    # Dropped with the port unknown (host.create logs none): cleared, the log cannot tell.
+    22: ("https,icmp", 8443, [_types("https,icmp,tcp", "https,icmp")], None),
 }
 
 
@@ -108,7 +112,7 @@ def test_upgrade_clears_only_ports_left_by_an_unmonitor():
         cleared = mod._clear(c)
         ports = dict(c.execute(sa.text("SELECT id, port FROM ping_hosts")).all())
     assert ports == {h: after for h, (_, _, _, after) in _HOSTS.items()}
-    assert sorted(cleared) == [1, 2, 3, 9, 11, 12, 13, 19]
+    assert sorted(cleared) == [1, 2, 3, 9, 11, 12, 13, 19, 22]
 
 
 def test_upgrade_is_idempotent():
