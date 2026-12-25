@@ -188,3 +188,5 @@ def test_failure_text_strips_url_paths_and_tokens():
         "boom for url 'https://discord.com/…'"
     assert "s3cret" not in failure_text(RuntimeError("smtp auth s3cret failed"), "s3cret")
     assert "user:pw" not in failure_text(RuntimeError("http://user:pw@ntfy.example/topic"))
+    assert failure_text(RuntimeError("GET http://user:p@ss@ntfy.example/topic failed")) == \
+        "GET http://ntfy.example/… failed"

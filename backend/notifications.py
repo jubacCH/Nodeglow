@@ -92,8 +92,9 @@ def _notify_tenant(tenant_id: int | None) -> int:
 
 # Webhook URLs carry their secret in the path or query (Discord, Slack, Teams,
 # a Telegram bot token), so a reason that is stored, shown or sent on keeps a
-# URL's scheme and host only. Userinfo goes as well.
-_URL_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)(?:[^\s/@'\"<>]*@)?([^\s/?#'\"<>]+)([^\s'\"<>]*)")
+# URL's scheme and host only. Userinfo goes as well, up to its last "@"
+# (a password may contain one).
+_URL_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)(?:[^\s/?#'\"<>]*@)?([^\s/?#'\"<>]+)([^\s'\"<>]*)")
 _TELEGRAM_TOKEN_RE = re.compile(r"\b\d{5,}:[A-Za-z0-9_-]{20,}")
 
 
@@ -320,11 +321,20 @@ async def muted_channels(db) -> list[str]:
     nothing is decrypted, so a broken secret does not hide the warning."""
     from database import get_setting
 
+    if await get_setting(db, "notify_enabled", "0") == "1":
+        return []
+    return await set_up_channels(db)
+
+
+async def set_up_channels(db) -> list[str]:
+    """Channels of the current tenant that alerts would go to while the
+    "Send notifications" switch is on. Like ``muted_channels`` it reads only
+    whether values are stored."""
+    from database import get_setting
+
     async def val(key: str) -> str:
         return ((await get_setting(db, key, "")) or "").strip()
 
-    if await get_setting(db, "notify_enabled", "0") == "1":
-        return []
     # Keys spelled out, not built: the settings registry scan resolves them.
     checks = (
         ("telegram", (await val("telegram_bot_token"), await val("telegram_chat_id"))),

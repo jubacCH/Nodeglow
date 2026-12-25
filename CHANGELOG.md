@@ -184,8 +184,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   Postgres answers. `/readyz` reports `scheduler_last_tick_seconds_ago`.
 - A failed notification is retried after 5, 30 and 120 seconds. One alert
   that is still not delivered after its retries raises a self-check incident
-  for the channel; the next successful delivery or test resolves it. A failed
-  "Send test" alone opens none.
+  for the channel. It stays open, however long ago that was, until the next
+  successful delivery or test, or until the channel is removed. A failed
+  "Send test", weekly digest or daily AI summary alone opens none.
 - The disk-space incident notifies when it opens and when it resolves.
 - Incidents link to what they are about: "Open host" (one affected host) or
   "Open integration" in the header, and a link on every affected host. The

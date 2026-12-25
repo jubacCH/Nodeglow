@@ -458,11 +458,28 @@ async def test_incident_under_the_old_shared_key_is_replaced(db):
     assert next(i for i in incidents if i.status == "open").host_ids_hash.startswith("sc:")
 
 
+async def _set_up(db, *channels):
+    """Store the settings that make each channel count as set up."""
+    from database import set_setting
+
+    keys = {
+        "telegram": {"telegram_bot_token": "123:abc", "telegram_chat_id": "42"},
+        "email": {"smtp_host": "smtp.example.com", "smtp_user": "u",
+                  "smtp_password": "p", "smtp_to": "ops@example.com"},
+        "slack": {"slack_enabled": "1", "slack_webhook_url": "https://hooks.slack.com/x"},
+        "ntfy": {"ntfy_enabled": "1", "ntfy_topic": "alerts"},
+    }
+    for channel in channels:
+        for key, value in keys[channel].items():
+            await set_setting(db, key, value, tenant_id=1)
+
+
 async def test_a_channel_that_keeps_failing_is_a_self_check_problem(db):
     """A revoked token must not silence every alert without anyone noticing."""
     from models.notification import NotificationLog
     from services.self_check import _notification_problems
 
+    await _set_up(db, "telegram", "email")
     for n in range(3):
         db.add(NotificationLog(channel="telegram", title=f"t{n}", severity="critical",
                                status="failed", error="401 Unauthorized"))
@@ -635,6 +652,7 @@ async def test_one_alert_lost_after_all_retries_flags_the_channel(db):
     from models.notification import NotificationLog
     from services.self_check import _notification_problems
 
+    await _set_up(db, "slack")
     db.add(NotificationLog(channel="slack", title="Host down", severity="critical",
                            status="sent"))
     db.add(NotificationLog(channel="slack", title="Host down", severity="critical",
@@ -655,6 +673,7 @@ async def test_a_failed_test_alone_does_not_open_the_incident(db):
     from models.notification import NotificationLog
     from services.self_check import _notification_problems
 
+    await _set_up(db, "ntfy")
     db.add(NotificationLog(channel="ntfy", title="Test Notification", severity="info",
                            status="failed", error="ntfy: HTTP 401"))
     await db.commit()
@@ -669,5 +688,63 @@ async def test_a_failed_test_alone_does_not_open_the_incident(db):
 
     db.add(NotificationLog(channel="ntfy", title="Test Notification", severity="info",
                            status="sent"))
+    await db.commit()
+    assert await _notification_problems(db) == []
+
+
+async def test_failed_reports_and_the_ai_pseudo_channel_open_nothing(db):
+    """A daily summary or weekly digest goes out once, without retries: one
+    timeout there is no lost alert. A delivered report shows the channel works."""
+    from models.notification import NotificationLog
+    from services.self_check import _notification_problems
+
+    await _set_up(db, "email", "telegram")
+    db.add(NotificationLog(channel="ai", title="Daily AI Summary", severity="info",
+                           status="failed", error="ReadTimeout"))
+    db.add(NotificationLog(channel="email", title="Weekly Digest", severity="info",
+                           status="failed", error="SMTP 421"))
+    db.add(NotificationLog(channel="telegram", title="Daily AI Summary", severity="info",
+                           status="failed", error="HTTP 502"))
+    await db.commit()
+    assert await _notification_problems(db) == []
+
+    # A lost alert is still found behind a later failed report ...
+    db.add(NotificationLog(channel="email", title="Host down", severity="critical",
+                           status="failed", error="SMTP 535 (after 4 attempts)"))
+    db.add(NotificationLog(channel="email", title="Weekly Digest", severity="info",
+                           status="failed", error="SMTP 535"))
+    await db.commit()
+    assert [p.key for p in await _notification_problems(db)] == ["notify:email"]
+
+    # ... and a delivered report resolves it.
+    db.add(NotificationLog(channel="email", title="Weekly Digest", severity="info",
+                           status="sent"))
+    await db.commit()
+    assert await _notification_problems(db) == []
+
+
+async def test_a_lost_alert_stays_a_problem_after_a_day(db):
+    """On a quiet installation the next alert may be weeks away; the problem
+    must not resolve itself when the lost one ages out."""
+    from datetime import datetime, timedelta
+
+    from models.notification import NotificationLog
+    from services.self_check import _notification_problems
+
+    await _set_up(db, "slack")
+    db.add(NotificationLog(channel="slack", title="Host down", severity="critical",
+                           status="failed", error="HTTP 404 (after 4 attempts)",
+                           timestamp=datetime.utcnow() - timedelta(days=10)))
+    await db.commit()
+    assert [p.key for p in await _notification_problems(db)] == ["notify:slack"]
+
+
+async def test_a_removed_channel_is_no_longer_a_problem(db):
+    """An old failure of a channel taken out of the settings opens nothing."""
+    from models.notification import NotificationLog
+    from services.self_check import _notification_problems
+
+    db.add(NotificationLog(channel="discord", title="Host down", severity="critical",
+                           status="failed", error="HTTP 404 (after 4 attempts)"))
     await db.commit()
     assert await _notification_problems(db) == []

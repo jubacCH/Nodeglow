@@ -322,39 +322,39 @@ async def _probe_problems(db, now: float) -> list[Problem]:
 # successful one resolves the incident.
 TEST_NOTIFICATION_TITLE = "Test Notification"
 
+# Scheduled reports go out once, without the retries of an alert, so a
+# failed one may be a single blip. Like a failed test it opens nothing; when
+# one is delivered, the channel works.
+REPORT_TITLES = ("Weekly Digest", "Daily AI Summary", "Daily AI Summary (Test)")
+
 
 async def _notification_problems(db) -> list[Problem]:
-    """A channel is failing when its newest delivery was lost.
+    """A channel is failing when its newest alert was lost.
 
-    Every failed entry is final: a delivery that can be repeated is logged
-    only after its retries (5, 30 and 120 s) failed as well, so a short blip
-    never gets here. One lost alert is enough; on a quiet installation the
-    third one could be weeks away. The next successful delivery or test
-    resolves it.
+    An alert that can be repeated is logged as failed only after its retries
+    (5, 30 and 120 s) failed as well, so a short blip never gets here. One
+    lost alert is enough; on a quiet installation the third one could be
+    weeks away. Failed tests and reports are passed over. The newest entry
+    counts however old it is: only the next successful delivery or test
+    resolves the problem, or removing the channel from the settings.
     """
-    from datetime import datetime, timedelta
-
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     from models.notification import NotificationLog
+    from notifications import set_up_channels
 
-    since = datetime.utcnow() - timedelta(hours=24)
-    rows = (await db.execute(
-        select(NotificationLog.channel, NotificationLog.title,
-               NotificationLog.status, NotificationLog.error)
-        .where(NotificationLog.timestamp >= since)
-        .order_by(NotificationLog.id.desc()).limit(500)
-    )).all()
+    passed_over = (TEST_NOTIFICATION_TITLE, *REPORT_TITLES)
     lost: dict[str, tuple[str, str | None]] = {}
-    settled: set[str] = set()
-    for channel, title, status, error in rows:
-        if channel in settled:
-            continue
-        if status != "failed":
-            settled.add(channel)
-        elif title != TEST_NOTIFICATION_TITLE:
-            lost[channel] = (title, error)
-            settled.add(channel)
+    for channel in await set_up_channels(db):
+        row = (await db.execute(
+            select(NotificationLog.title, NotificationLog.status, NotificationLog.error)
+            .where(NotificationLog.channel == channel,
+                   or_(NotificationLog.status != "failed",
+                       NotificationLog.title.not_in(passed_over)))
+            .order_by(NotificationLog.id.desc()).limit(1)
+        )).first()
+        if row is not None and row.status == "failed":
+            lost[channel] = (row.title, row.error)
 
     problems: list[Problem] = []
     for channel, (title, error) in sorted(lost.items()):
