@@ -1,4 +1,5 @@
 import type { HealthState } from '@/lib/status';
+import { timeAgo } from '@/lib/utils';
 import type { IntegrationConfig } from '@/types';
 
 /** Integrations that poll far less often than the default 60 s. */
@@ -47,4 +48,20 @@ export function formatAge(ms: number): string {
   const h = Math.round(m / 60);
   if (h < 48) return `${h} h`;
   return `${Math.round(h / 24)} d`;
+}
+
+/**
+ * The line under a failed collection. The detail endpoint sends the last
+ * successful data with its own time (data_timestamp) when the latest attempt
+ * collected nothing, so the page keeps the last known state instead of
+ * "No data collected yet".
+ */
+export function lastGoodNote(
+  snapshot: { data_json: unknown; data_timestamp?: string | null; timestamp: string | null },
+): string {
+  if (!snapshot.data_json) return 'No data was collected in this attempt, and none before.';
+  if (snapshot.data_timestamp && snapshot.data_timestamp !== snapshot.timestamp) {
+    return `Below: the last successful collection, ${new Date(snapshot.data_timestamp).toLocaleString()} (${timeAgo(snapshot.data_timestamp)}).`;
+  }
+  return 'Data below may be incomplete or outdated.';
 }

@@ -500,6 +500,17 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Integration detail pages: when the latest collection failed, the page said
+  "No data collected yet" and hid everything collected before. It now shows
+  the last successful collection under the error, with its time.
+- Speedtest: the tool ran with a fixed 180 s limit whatever
+  `NODEGLOW_SPEEDTEST_TIMEOUT` said, so a raised limit still ended runs at
+  180 s and a lowered one left the tool loading the uplink after the
+  collection had been given up. It now ends just before that limit and says
+  so. A tool that prints no result is named instead of showing
+  "Expecting value: line 1 column 1". Tested against `speedtest-cli` 2.1.3
+  and the public speedtest.net servers: values, download and upload minimum
+  alerts, an unknown server ID, no connection, and recovery.
 - Proxmox Backup Server: an API token that may not see the tasks of other
   users (no Sys.Audit on `/system/tasks`, e.g. only DatastoreAudit on
   `/datastore`) showed "0 failed tasks", because PBS answers with the token's

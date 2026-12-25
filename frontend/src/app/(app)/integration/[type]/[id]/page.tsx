@@ -48,7 +48,7 @@ import { NetboxDetail } from '@/components/integrations/NetboxDetail';
 import { HetznerDetail } from '@/components/integrations/HetznerDetail';
 import { InfomaniakDetail } from '@/components/integrations/InfomaniakDetail';
 import { ExoscaleDetail } from '@/components/integrations/ExoscaleDetail';
-import { integrationHealth } from '../../_components/health';
+import { integrationHealth, lastGoodNote } from '../../_components/health';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const detailComponents: Record<string, React.ComponentType<{ data: any; configId?: number }>> = {
@@ -179,7 +179,7 @@ export default function IntegrationDetailPage() {
                   <h2 className="mb-1 text-body font-medium text-fg">Last collection failed</h2>
                   <p className="wrap-break-word font-mono text-meta text-down">{snapshot.error}</p>
                   <p className="mt-2 text-meta text-fg-2">
-                    {snapshot.data_json ? 'Data below may be incomplete or outdated.' : 'No data was collected in this attempt.'}
+                    {lastGoodNote(snapshot)}
                   </p>
                 </div>
               </div>
