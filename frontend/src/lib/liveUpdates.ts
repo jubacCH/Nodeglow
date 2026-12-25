@@ -165,7 +165,8 @@ export function applyLiveUpdates(
       // reason and freshness are out of date, and only the server computes
       // them.
       const detail = qc.getQueryData<HostDetail & { state?: string | null }>(['host', id]);
-      const firstResult = !!detail && detail.state === 'unknown' && !detail.latest;
+      // The API sends `latest` with null fields, not null, when there is none.
+      const firstResult = !!detail && detail.state === 'unknown' && detail.latest?.online == null;
       if (firstResult || contradicts(detail?.state, u)) {
         void qc.invalidateQueries({ queryKey: ['host', id] });
       }

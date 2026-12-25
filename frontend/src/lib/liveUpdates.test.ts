@@ -70,7 +70,9 @@ describe('applyLiveUpdates on an open host page', () => {
   it('refetches the host when a result contradicts its state', () => {
     const qc = new QueryClient();
     // A host added a moment ago: no check result yet.
-    qc.setQueryData(['host', 5], { id: 5, state: 'unknown', latest: null });
+    qc.setQueryData(['host', 5], {
+      id: 5, state: 'unknown', latest: { online: null, latency_ms: null, timestamp: null },
+    });
     const spy = vi.spyOn(qc, 'invalidateQueries');
     applyLiveUpdates(qc, new Map([[5, ping(5, true)]]), new Map());
     expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toContainEqual(['host', 5]);
@@ -78,10 +80,21 @@ describe('applyLiveUpdates on an open host page', () => {
 
   it('refetches a new host when its first result is a failure', () => {
     const qc = new QueryClient();
-    qc.setQueryData(['host', 7], { id: 7, state: 'unknown', latest: null });
+    // The shape the API sends for a host without a result.
+    qc.setQueryData(['host', 7], {
+      id: 7, state: 'unknown', latest: { online: null, latency_ms: null, timestamp: null },
+    });
     const spy = vi.spyOn(qc, 'invalidateQueries');
     applyLiveUpdates(qc, new Map([[7, ping(7, false, null)]]), new Map());
     expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toContainEqual(['host', 7]);
+  });
+
+  it('refetches a new host whose cache has no latest at all', () => {
+    const qc = new QueryClient();
+    qc.setQueryData(['host', 9], { id: 9, state: 'unknown', latest: null });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    applyLiveUpdates(qc, new Map([[9, ping(9, false, null)]]), new Map());
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toContainEqual(['host', 9]);
   });
 
   it('does not refetch an unknown host with a result on every failed check', () => {
