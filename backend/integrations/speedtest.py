@@ -14,6 +14,7 @@ bandwidth in *bytes* per second, the legacy tool in *bits*.
 import asyncio
 import json
 import logging
+import os
 import shutil
 import subprocess
 
@@ -30,6 +31,22 @@ MAX_PLAUSIBLE_PING_MS = 10_000
 # point of that name, so the plain name cannot distinguish the two tools.
 OOKLA_BIN = "ookla-speedtest"
 LEGACY_BIN = "speedtest-cli"
+
+
+def run_timeout_seconds() -> float:
+    """How long the tool itself may run.
+
+    The scheduler cuts a speedtest off after NODEGLOW_SPEEDTEST_TIMEOUT. The
+    tool had its own fixed 180 s: a raised setting still ended runs at 180 s,
+    and a lowered one left the tool saturating the uplink in the background
+    after the collection had been given up. A few seconds below the
+    scheduler's limit, so the tool ends first and the error says why.
+    """
+    try:
+        limit = float(os.environ.get("NODEGLOW_SPEEDTEST_TIMEOUT", "180"))
+    except ValueError:
+        limit = 180.0
+    return max(10.0, limit - 5)
 
 
 def plausible_ping(value) -> float | None:
@@ -117,11 +134,24 @@ async def run_speedtest(server_id: str | None = None) -> dict:
         if server_id:
             cmd += ["--server", str(server_id)]
 
+    timeout = run_timeout_seconds()
+
     def _run():
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError(
+                f"{cmd[0]} did not finish within {timeout:g} s "
+                "(NODEGLOW_SPEEDTEST_TIMEOUT)") from None
         if result.returncode != 0:
             raise RuntimeError(f"{cmd[0]} failed: {result.stderr.strip()[:300]}")
-        return json.loads(result.stdout)
+        try:
+            return json.loads(result.stdout)
+        except ValueError:
+            out = result.stdout.strip()
+            raise RuntimeError(
+                f"{cmd[0]} returned no result" + (f": {out[:200]}" if out else " (empty output)")
+            ) from None
 
     raw = await asyncio.get_event_loop().run_in_executor(None, _run)
     return parse_ookla_result(raw) if use_ookla else parse_legacy_result(raw)
