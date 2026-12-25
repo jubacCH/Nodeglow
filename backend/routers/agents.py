@@ -207,9 +207,10 @@ async def _find_agent_by_token(db, token: str) -> Agent | None:
     Runs before the tenant is known — the token hash is unique across the
     installation, and the row found names the tenant the rest of the request
     runs in. A legacy plain-SHA256 hash is migrated to HMAC on the way (the
-    caller commits).
+    caller commits in the agent's tenant scope).
     """
     token_hash = _hash_agent_token(token)
+    legacy = False
     with system_scope("agent auth: look up agent by token"):
         result = await db.execute(select(Agent).where(Agent.token == token_hash, Agent.enabled == True))
         agent = result.scalar_one_or_none()
@@ -217,10 +218,18 @@ async def _find_agent_by_token(db, token: str) -> Agent | None:
             legacy_hash = _hash_agent_token_legacy(token)
             result = await db.execute(select(Agent).where(Agent.token == legacy_hash, Agent.enabled == True))
             agent = result.scalar_one_or_none()
-            if agent is not None:
-                agent.token = token_hash  # migrate to HMAC
-    if agent is not None and not await tenancy.tenant_is_active(db, agent.tenant_id):
+            legacy = agent is not None
+    if agent is None:
+        return None
+    # Check the tenant before changing the row: the check queries, and a
+    # pending change on the agent would be autoflushed here, outside any
+    # tenant context, which the tenancy guard rejects.
+    if not await tenancy.tenant_is_active(db, agent.tenant_id):
         return None  # the agent's tenant is suspended: its token stops working
+    if legacy:
+        # Flushed with the caller's next query or commit, both of which run
+        # in tenant_scope(agent.tenant_id).
+        agent.token = token_hash  # migrate to HMAC
     return agent
 
 
