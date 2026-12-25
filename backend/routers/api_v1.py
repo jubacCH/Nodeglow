@@ -1544,6 +1544,15 @@ async def get_integration(
     from scheduler import _STANDBY_MARKER
     from services.integration_alerts import explain_failure, open_incidents_for
     is_standby = bool(snap and snap.ok and snap.error == _STANDBY_MARKER)
+    # A failed collection carries no data. Show the last good one instead of
+    # "No data collected yet", with its own time, so a target that is down
+    # (or an hourly speedtest that failed once) keeps its last known state.
+    data_timestamp = snap.timestamp if data is not None else None
+    if snap and data is None and not snap.ok:
+        last_good = await snap_svc.get_latest_data(db, cfg.type, cfg.id)
+        if last_good is not None:
+            data = json.loads(last_good.data_json)
+            data_timestamp = last_good.timestamp
     incidents = sorted(await open_incidents_for(db, cfg),
                        key=lambda i: (i.severity != "critical", i.created_at or datetime.min))
     return {
@@ -1558,6 +1567,8 @@ async def get_integration(
         "timestamp": iso(snap.timestamp) if snap else None,
         "error": explain_failure(snap.error) if snap and not snap.ok and not is_standby else None,
         "data_json": data,
+        # When the data comes from an earlier collection than ``timestamp``.
+        "data_timestamp": iso(data_timestamp) if data_timestamp else None,
         "open_incidents": [
             {"id": i.id, "title": i.title, "severity": i.severity, "status": i.status,
              "rule": i.rule, "created_at": iso(i.created_at)}

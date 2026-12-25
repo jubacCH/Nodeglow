@@ -228,6 +228,8 @@ export interface IntegrationSnapshot {
   timestamp: string;
   ok: boolean;
   data_json: Record<string, unknown> | null;
+  /** Set when data_json comes from an earlier, successful collection. */
+  data_timestamp?: string | null;
   error: string | null;
   open_incidents?: IntegrationIncident[];
 }

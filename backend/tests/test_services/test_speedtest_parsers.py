@@ -95,3 +95,57 @@ def test_ookla_binary_name_cannot_collide_with_the_pip_entry_point():
 
     assert OOKLA_BIN != "speedtest"
     assert OOKLA_BIN != LEGACY_BIN
+
+
+def test_tool_timeout_follows_the_setting(monkeypatch):
+    """The tool ran with a fixed 180 s whatever NODEGLOW_SPEEDTEST_TIMEOUT said,
+    so a raised limit still ended runs at 180 s and a lowered one left the tool
+    loading the uplink after the scheduler had given up. It now ends a little
+    before the scheduler's limit."""
+    from integrations.speedtest import run_timeout_seconds
+
+    monkeypatch.delenv("NODEGLOW_SPEEDTEST_TIMEOUT", raising=False)
+    assert run_timeout_seconds() == 175
+    monkeypatch.setenv("NODEGLOW_SPEEDTEST_TIMEOUT", "300")
+    assert run_timeout_seconds() == 295
+    monkeypatch.setenv("NODEGLOW_SPEEDTEST_TIMEOUT", "5")
+    assert run_timeout_seconds() == 10
+    monkeypatch.setenv("NODEGLOW_SPEEDTEST_TIMEOUT", "soon")
+    assert run_timeout_seconds() == 175
+
+
+async def test_a_tool_that_hangs_is_named(monkeypatch):
+    import subprocess
+
+    from integrations import speedtest
+
+    calls = []
+
+    def hang(cmd, **kwargs):
+        calls.append(kwargs["timeout"])
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setenv("NODEGLOW_SPEEDTEST_TIMEOUT", "60")
+    monkeypatch.setattr(speedtest, "_available", lambda b: b == speedtest.LEGACY_BIN)
+    monkeypatch.setattr(speedtest.subprocess, "run", hang)
+    result = await speedtest.SpeedtestIntegration({}).collect()
+    assert calls == [55]
+    assert result.success is False
+    assert result.error == "speedtest-cli did not finish within 55 s (NODEGLOW_SPEEDTEST_TIMEOUT)"
+
+
+async def test_output_that_is_not_a_result_is_named(monkeypatch):
+    """A tool that exits 0 without JSON showed the parser's
+    "Expecting value: line 1 column 1 (char 0)"."""
+    import subprocess
+
+    from integrations import speedtest
+
+    monkeypatch.setattr(speedtest, "_available", lambda b: b == speedtest.LEGACY_BIN)
+    for stdout, expected in (("", "speedtest-cli returned no result (empty output)"),
+                             ("Retrieving speedtest.net configuration...\n",
+                              "speedtest-cli returned no result: Retrieving speedtest.net configuration...")):
+        monkeypatch.setattr(speedtest.subprocess, "run",
+                            lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout, ""))
+        result = await speedtest.SpeedtestIntegration({}).collect()
+        assert (result.success, result.error) == (False, expected)

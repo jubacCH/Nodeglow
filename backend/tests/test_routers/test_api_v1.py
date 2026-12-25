@@ -275,6 +275,47 @@ async def test_integration_timestamps_are_utc(client):
     assert detail["timestamp"] == "2026-10-29T11:14:05Z"
 
 
+async def test_integration_detail_keeps_last_data_after_a_failure(client):
+    """A failed collection carries no data. The detail page said "No data
+    collected yet" although earlier runs had measured: it now gets the last
+    good data together with the time it was collected."""
+    from datetime import datetime, timedelta
+    from database import AsyncSessionLocal
+    from models.integration import IntegrationConfig, Snapshot
+
+    ts = datetime(2026, 12, 25, 0, 4, 49)
+    async with AsyncSessionLocal() as s:
+        bind_session(s, 1)
+        cfg = IntegrationConfig(type="speedtest", name="uplink", config_json="{}", enabled=True)
+        never = IntegrationConfig(type="speedtest", name="never", config_json="{}", enabled=True)
+        s.add_all([cfg, never])
+        await s.flush()
+        s.add_all([
+            Snapshot(entity_type="speedtest", entity_id=cfg.id, ok=True,
+                     data_json='{"download_mbps": 500.0}', timestamp=ts - timedelta(hours=1)),
+            Snapshot(entity_type="speedtest", entity_id=cfg.id, ok=True,
+                     data_json='{"download_mbps": 595.19}', timestamp=ts),
+            Snapshot(entity_type="speedtest", entity_id=cfg.id, ok=False,
+                     error="speedtest-cli failed: ERROR: No matched servers: 1",
+                     timestamp=ts + timedelta(minutes=1)),
+            Snapshot(entity_type="speedtest", entity_id=never.id, ok=False,
+                     error="boom", timestamp=ts),
+        ])
+        await s.commit()
+        cfg_id, never_id = cfg.id, never.id
+
+    detail = (await client.get(f"/api/v1/integrations/{cfg_id}")).json()
+    assert detail["ok"] is False
+    assert detail["timestamp"] == "2026-12-25T00:05:49Z"
+    assert "No matched servers" in detail["error"]
+    assert detail["data_json"] == {"download_mbps": 595.19}
+    assert detail["data_timestamp"] == "2026-12-25T00:04:49Z"
+
+    empty = (await client.get(f"/api/v1/integrations/{never_id}")).json()
+    assert empty["data_json"] is None
+    assert empty["data_timestamp"] is None
+
+
 # ── Incidents ────────────────────────────────────────────────────────────────
 
 
