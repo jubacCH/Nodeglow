@@ -112,7 +112,7 @@ for longer but has not been through that test yet. Details are in the
 | Integration | What is monitored | Tested against |
 |---|---|---|
 | **Proxmox VE** | Nodes, VMs, LXC containers — CPU, RAM, disk, IO rates | Not yet tested here |
-| **UniFi** | APs, switches, clients, signal strength, PoE ports | Not yet tested here |
+| **UniFi** | APs, switches, clients, signal strength, PoE ports | UniFi Network Application 10.6.111, self-hosted, with an access point and a switch simulated over the inform protocol (2026-12-25); not yet: UniFi OS consoles, gateways (WAN, speed tests), clients |
 | **UniFi NAS** | Storage, volumes, RAID | Not yet tested here |
 | **Pi-hole** | Query stats, blocking %, top domains and blocked domains, local DNS records, blocking on or off | Pi-hole 6 (FTL 6.9.1) and Pi-hole 5.18.3 (2026-12-24) |
 | **AdGuard Home** | Query stats, blocking %, top domains, filtering on or off | AdGuard Home 0.107.71 (2026-12-24) |

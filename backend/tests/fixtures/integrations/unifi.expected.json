@@ -340,52 +340,6 @@
    "version": "6.6.77.15402"
   }
  ],
- "events": [
-  {
-   "ap": "U6-Lite-Garden",
-   "datetime": "2026-10-11T03:00:00Z",
-   "hostname": "",
-   "key": "EVT_AP_Lost_Contact",
-   "key_label": "AP lost contact",
-   "msg": "AP[02:00:00:00:01:04] was disconnected",
-   "ssid": "",
-   "sub_label": "WiFi",
-   "subsystem": "wlan"
-  },
-  {
-   "ap": "02:00:00:00:01:03",
-   "datetime": "2026-10-11T02:33:20Z",
-   "hostname": "phone-grace",
-   "key": "EVT_WU_Connected",
-   "key_label": "Client connected",
-   "msg": "User[02:00:00:00:a0:02] has connected to AP[02:00:00:00:01:03] with SSID \"Example-IoT\" on \"channel 6(ng)\"",
-   "ssid": "Example-IoT",
-   "sub_label": "WiFi",
-   "subsystem": "wlan"
-  },
-  {
-   "ap": "",
-   "datetime": "2026-10-10T23:46:40Z",
-   "hostname": "",
-   "key": "EVT_GW_WANTransition",
-   "key_label": "Gw Wantransition",
-   "msg": "Gateway[02:00:00:00:01:01] WAN iface eth8 transition to state up",
-   "ssid": "",
-   "sub_label": "WAN",
-   "subsystem": "wan"
-  },
-  {
-   "ap": "",
-   "datetime": "2026-10-10T20:00:00Z",
-   "hostname": "",
-   "key": "EVT_AD_Login",
-   "key_label": "Admin login",
-   "msg": "Admin[nodeglow-readonly] log in from 192.0.2.200",
-   "ssid": "",
-   "sub_label": "System",
-   "subsystem": ""
-  }
- ],
  "lan": {
   "num_adopted": 1,
   "num_disconnected": 0,

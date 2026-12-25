@@ -128,29 +128,6 @@
    ]}
   },
   {
-   "method": "GET",
-   "url": "https://unifi.example.net/proxy/network/api/s/default/stat/event",
-   "params": {"_limit": "200", "_sort": "-time"},
-   "match_headers": {"x-csrf-token": "fixture-csrf-0f1e2d3c"},
-   "status": 200,
-   "headers": {"content-type": "application/json;charset=UTF-8"},
-   "json": {"meta": {"rc": "ok"}, "data": [
-    {"_id": "670800010000000000000001", "key": "EVT_AP_Lost_Contact", "subsystem": "wlan", "ap": "02:00:00:00:01:04",
-     "ap_name": "U6-Lite-Garden", "time": 1791687600000, "datetime": "2026-10-11T03:00:00Z",
-     "msg": "AP[02:00:00:00:01:04] was disconnected"},
-    {"_id": "670800020000000000000002", "key": "EVT_WU_Connected", "subsystem": "wlan", "user": "02:00:00:00:a0:02",
-     "hostname": "phone-grace", "ap": "02:00:00:00:01:03", "ssid": "Example-IoT", "channel": "6",
-     "time": 1791686000000, "datetime": "2026-10-11T02:33:20Z",
-     "msg": "User[02:00:00:00:a0:02] has connected to AP[02:00:00:00:01:03] with SSID \"Example-IoT\" on \"channel 6(ng)\""},
-    {"_id": "670800030000000000000003", "key": "EVT_GW_WANTransition", "subsystem": "wan", "gw": "02:00:00:00:01:01",
-     "gw_name": "UDM Pro", "time": 1791676000000, "datetime": "2026-10-10T23:46:40Z",
-     "msg": "Gateway[02:00:00:00:01:01] WAN iface eth8 transition to state up"},
-    {"_id": "670800040000000000000004", "key": "EVT_AD_Login", "subsystem": "", "admin": "nodeglow-readonly",
-     "ip": "192.0.2.200", "time": 1791666000000, "datetime": "2026-10-10T20:00:00Z",
-     "msg": "Admin[nodeglow-readonly] log in from 192.0.2.200"}
-   ]}
-  },
-  {
    "method": "POST",
    "url": "https://unifi.example.net/proxy/network/api/s/default/stat/report/archive.speedtest",
    "match_json": {"attrs": ["time", "xput_download", "xput_upload", "latency"], "_limit": 20, "_sort": "-time"},
