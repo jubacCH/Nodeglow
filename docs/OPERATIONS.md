@@ -1021,9 +1021,11 @@ when Nodeglow stops working properly:
 - a data source that is in use stops receiving data
 - a scheduled job stops completing successfully
 - a probe goes quiet
-- a notification channel fails three deliveries in a row (each after its
-  retries): the incident names the channel and the error, and goes out on
-  every other channel
+- a notification channel loses an alert: still not delivered after its
+  retries (5, 30 and 120 seconds). The incident names the channel, the alert
+  and the error, goes out on every other channel and resolves with the next
+  successful delivery or "Send test". A failed test alone opens none; its
+  answer shows the reason
 
 Each problem is its own incident. Those appear in the incident list like any
 other alert. This exists because silent failure is the worst outcome for a

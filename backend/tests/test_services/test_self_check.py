@@ -628,3 +628,46 @@ async def test_an_incident_under_the_old_shared_key_closes_without_a_resolved_pa
         select(IncidentEvent.event_type).where(IncidentEvent.incident_id == legacy_id)
     )).scalars().all()
     assert "resolved" in events
+
+
+async def test_one_alert_lost_after_all_retries_flags_the_channel(db):
+    """Retries already rule out a blip: one lost alert is enough (#207)."""
+    from models.notification import NotificationLog
+    from services.self_check import _notification_problems
+
+    db.add(NotificationLog(channel="slack", title="Host down", severity="critical",
+                           status="sent"))
+    db.add(NotificationLog(channel="slack", title="Host down", severity="critical",
+                           status="failed",
+                           error="HTTP 500 Internal Server Error from hooks.slack.com "
+                                 "(after 4 attempts)"))
+    await db.commit()
+
+    problems = await _notification_problems(db)
+    assert [p.key for p in problems] == ["notify:slack"]
+    assert "HTTP 500" in problems[0].summary
+    assert "The last 3" not in problems[0].summary
+
+
+async def test_a_failed_test_alone_does_not_open_the_incident(db):
+    """The operator who pressed Send test already sees the reason; a wrong URL
+    being tried out is no alarm for every other channel. A real loss is."""
+    from models.notification import NotificationLog
+    from services.self_check import _notification_problems
+
+    db.add(NotificationLog(channel="ntfy", title="Test Notification", severity="info",
+                           status="failed", error="ntfy: HTTP 401"))
+    await db.commit()
+    assert await _notification_problems(db) == []
+
+    db.add(NotificationLog(channel="ntfy", title="Host down", severity="critical",
+                           status="failed", error="ntfy: HTTP 401 (after 4 attempts)"))
+    db.add(NotificationLog(channel="ntfy", title="Test Notification", severity="info",
+                           status="failed", error="ntfy: HTTP 401"))
+    await db.commit()
+    assert [p.key for p in await _notification_problems(db)] == ["notify:ntfy"]
+
+    db.add(NotificationLog(channel="ntfy", title="Test Notification", severity="info",
+                           status="sent"))
+    await db.commit()
+    assert await _notification_problems(db) == []

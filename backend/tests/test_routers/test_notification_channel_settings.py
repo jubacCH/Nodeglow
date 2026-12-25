@@ -152,3 +152,39 @@ async def test_muted_channels_lists_set_up_channels_only_while_the_switch_is_off
         })
         assert r.status_code == 200, r.text
         assert await muted(sf) == []
+
+
+async def test_test_endpoint_shows_the_reason_without_secrets():
+    """'Check server logs' left the operator without the reason (#207)."""
+    import httpx
+
+    _fresh_rate_limits()
+    token = "123456789:AAH-secret-token-value-abcdefghijklmn"
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    request = httpx.Request("POST", url)
+    error = httpx.HTTPStatusError(
+        f"Client error '401 Unauthorized' for url '{url}'",
+        request=request, response=httpx.Response(401, request=request))
+    async with make_client() as (client, _sf):
+        r = await client.post("/settings/notifications/save", headers=_JSON, data={
+            "telegram_bot_token": token, "telegram_chat_id": "-100",
+        })
+        assert r.status_code == 200, r.text
+        with patch("notifications._send_telegram", new=AsyncMock(side_effect=error)), \
+             patch("notifications._log_notification", new_callable=AsyncMock) as log:
+            r = await client.post("/settings/notifications/test", json={"channel": "telegram"})
+    assert r.status_code == 500
+    message = r.json()["message"]
+    assert "401" in message and "api.telegram.org" in message
+    assert "secret-token" not in message and "Check server logs" not in message
+    assert "secret-token" not in log.await_args.args[5]
+
+
+def test_failure_text_strips_url_paths_and_tokens():
+    from notifications import failure_text
+
+    assert failure_text(RuntimeError(
+        "boom for url 'https://discord.com/api/webhooks/1/SECRET?x=1'")) == \
+        "boom for url 'https://discord.com/…'"
+    assert "s3cret" not in failure_text(RuntimeError("smtp auth s3cret failed"), "s3cret")
+    assert "user:pw" not in failure_text(RuntimeError("http://user:pw@ntfy.example/topic"))

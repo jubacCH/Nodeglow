@@ -317,12 +317,21 @@ async def _probe_problems(db, now: float) -> list[Problem]:
     ]
 
 
-# A channel counts as failing when this many deliveries in a row failed
-# (each of them after its retries).
-NOTIFY_FAILURES_IN_A_ROW = 3
+# What the settings page logs for "Send test". A failed test is answered on
+# the spot to whoever pressed the button, so it opens nothing on its own; a
+# successful one resolves the incident.
+TEST_NOTIFICATION_TITLE = "Test Notification"
 
 
 async def _notification_problems(db) -> list[Problem]:
+    """A channel is failing when its newest delivery was lost.
+
+    Every failed entry is final: a delivery that can be repeated is logged
+    only after its retries (5, 30 and 120 s) failed as well, so a short blip
+    never gets here. One lost alert is enough; on a quiet installation the
+    third one could be weeks away. The next successful delivery or test
+    resolves it.
+    """
     from datetime import datetime, timedelta
 
     from sqlalchemy import select
@@ -331,27 +340,32 @@ async def _notification_problems(db) -> list[Problem]:
 
     since = datetime.utcnow() - timedelta(hours=24)
     rows = (await db.execute(
-        select(NotificationLog.channel, NotificationLog.status, NotificationLog.error)
+        select(NotificationLog.channel, NotificationLog.title,
+               NotificationLog.status, NotificationLog.error)
         .where(NotificationLog.timestamp >= since)
         .order_by(NotificationLog.id.desc()).limit(500)
     )).all()
-    newest: dict[str, list[tuple[str, str | None]]] = {}
-    for channel, status, error in rows:
-        newest.setdefault(channel, []).append((status, error))
+    lost: dict[str, tuple[str, str | None]] = {}
+    settled: set[str] = set()
+    for channel, title, status, error in rows:
+        if channel in settled:
+            continue
+        if status != "failed":
+            settled.add(channel)
+        elif title != TEST_NOTIFICATION_TITLE:
+            lost[channel] = (title, error)
+            settled.add(channel)
 
     problems: list[Problem] = []
-    for channel, entries in sorted(newest.items()):
-        head = entries[:NOTIFY_FAILURES_IN_A_ROW]
-        if len(head) < NOTIFY_FAILURES_IN_A_ROW or any(status != "failed" for status, _ in head):
-            continue
-        error = (head[0][1] or "no error text")[:300]
+    for channel, (title, error) in sorted(lost.items()):
+        reason = (error or "no error text")[:300]
         problems.append(Problem(
             key=f"notify:{channel}",
             title=f"Notifications via {channel} are failing",
             severity="critical",
-            summary=(f"The last {len(head)} notifications via {channel} could not be delivered: "
-                     f"{error}. Alerts do not reach this channel until it works again; check it "
-                     f"under Settings, Notifications and send a test."),
+            summary=(f"The notification \"{(title or '')[:120]}\" via {channel} could not be "
+                     f"delivered: {reason}. Alerts do not reach this channel until it works "
+                     f"again; check it under Settings, Notifications and send a test."),
         ))
     return problems
 
