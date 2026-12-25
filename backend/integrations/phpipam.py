@@ -235,8 +235,14 @@ def _inactive(addr: dict) -> bool:
 
 
 @backend_only
-async def apply_phpipam_hosts(db: "AsyncSession", data: dict, source_detail: str) -> dict:
-    """Import/merge the addresses of a phpIPAM snapshot as ping hosts."""
+async def apply_phpipam_hosts(db: "AsyncSession", data: dict, source_detail: str, *,
+                              commit: bool = True) -> dict:
+    """Import/merge the addresses of a phpIPAM snapshot as ping hosts.
+
+    Callers serialise it with ``integration_ingest.snapshot_write_lock()``:
+    ``ping_hosts.hostname`` is not unique, so two overlapping imports would
+    both add the same address. ``commit=False`` only flushes, for a caller
+    that runs it in a savepoint of its own transaction."""
     from models.ping import PingHost
     from sqlalchemy import select
 
@@ -285,25 +291,22 @@ async def apply_phpipam_hosts(db: "AsyncSession", data: dict, source_detail: str
             errors.append(f"{ip}: {exc}")
 
     if dirty:
-        await db.commit()
+        await (db.commit() if commit else db.flush())
 
     return {"added": added, "merged": merged, "skipped": skipped, "errors": errors}
 
 
-async def sync_phpipam_hosts(db: "AsyncSession", config: dict) -> dict:
-    """Live import for a config the core collects: fetch (collect()) + apply.
-    Not backend-only: it is a collection; for a probe's config the settings
-    route applies the latest snapshot instead (routers/settings/general.py)."""
-    url = config.get("host", "")
-    if not url or not config.get("app_id", ""):
-        return {"added": 0, "merged": 0, "skipped": 0,
-                "errors": ["phpIPAM not configured (URL or App-ID missing)"]}
-
+async def fetch_phpipam_hosts(config: dict) -> tuple[dict | None, str | None]:
+    """Live fetch for a config the core collects (collect()): ``(data, None)``
+    or ``(None, error)``. Kept apart from :func:`apply_phpipam_hosts` so the
+    slow network part runs outside the snapshot write lock."""
+    if not config.get("host", "") or not config.get("app_id", ""):
+        return None, "phpIPAM not configured (URL or App-ID missing)"
     result = await PhpIpamIntegration(config=config).collect()
     if not result.success:
         logger.error("phpIPAM fetch failed: %s", result.error)
-        return {"added": 0, "merged": 0, "skipped": 0, "errors": [str(result.error)]}
-    return await apply_phpipam_hosts(db, result.data, url)
+        return None, str(result.error)
+    return result.data, None
 
 
 # ── Integration Plugin ────────────────────────────────────────────────────────

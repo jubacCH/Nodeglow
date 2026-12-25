@@ -36,26 +36,50 @@ def import_hours(config: dict | None) -> int:
     return max(0, min(MAX_IMPORT_HOURS, hours))
 
 
-async def import_config(db: AsyncSession, cfg: IntegrationConfig) -> dict:
-    """Host import for one phpIPAM config row, on demand.
+async def import_now(db: AsyncSession, cfg: IntegrationConfig) -> dict:
+    """The "Import now" button for one phpIPAM config row: import, store the
+    record and commit. Returns the record.
 
     A config the core collects is fetched live. A probe-collected one is
     applied from its latest successful snapshot: the backend neither reaches
     the probe's network nor needs the config's secrets (probe-side
-    integrations, rule 2)."""
-    from integrations.phpipam import apply_phpipam_hosts, sync_phpipam_hosts
+    integrations, rule 2).
+
+    The fetch runs outside the lock; applying the hosts, the record and the
+    commit run under ``snapshot_write_lock()``, like the interval import in
+    ``on_snapshot``. Overlapping imports (the button during a collection,
+    two admins, scripted API calls) would otherwise add the same address
+    twice and race on inserting the record."""
+    from integrations.phpipam import apply_phpipam_hosts, fetch_phpipam_hosts
     from services import integration as int_svc
     from services import snapshot as snap_svc
+    from services.integration_ingest import snapshot_write_lock
 
+    data: dict | None = None
+    error: str | None = None
     if (cfg.collector or COLLECTOR_CORE) == COLLECTOR_CORE:
-        return await sync_phpipam_hosts(db, await int_svc.decrypt_config(db, cfg))
+        config = await int_svc.decrypt_config(db, cfg)
+        data, error = await fetch_phpipam_hosts(config)
+        source = config.get("host") or cfg.name
+    else:
+        snap = await snap_svc.get_latest_data(db, "phpipam", cfg.id)
+        if snap is None:
+            error = "No phpIPAM data from the probe yet"
+        else:
+            data = json.loads(snap.data_json)
+            source = data.get("source_url") or cfg.name
+    # End the read transaction before waiting for the lock: the import
+    # must see the hosts and the record another import committed meanwhile.
+    await db.commit()
 
-    snap = await snap_svc.get_latest_data(db, "phpipam", cfg.id)
-    if snap is None:
-        return {"added": 0, "merged": 0, "skipped": 0,
-                "errors": ["No phpIPAM data from the probe yet"]}
-    data = json.loads(snap.data_json)
-    return await apply_phpipam_hosts(db, data, data.get("source_url") or cfg.name)
+    async with snapshot_write_lock():
+        if data is None:
+            out = {"added": 0, "merged": 0, "skipped": 0, "errors": [error]}
+        else:
+            out = await apply_phpipam_hosts(db, data, str(source))
+        rec = await record_import(db, cfg, out, trigger="manual")
+        await db.commit()
+    return rec
 
 
 async def last_import(db: AsyncSession, cfg: IntegrationConfig) -> dict | None:
@@ -128,7 +152,10 @@ async def scheduled_import(db: AsyncSession, cfg_id: int, data: dict, config: di
         return None
     source = data.get("source_url") or config.get("host") or cfg.name
     try:
-        out = await apply_phpipam_hosts(db, data, str(source))
+        # A savepoint: a DB error while adding hosts must leave the session
+        # usable, so the record (and the snapshot) are still written.
+        async with db.begin_nested():
+            out = await apply_phpipam_hosts(db, data, str(source), commit=False)
     except Exception as exc:  # recorded and shown, never silent
         out = {"added": 0, "merged": 0, "skipped": 0, "errors": [f"Import failed: {exc}"]}
     if out["errors"]:

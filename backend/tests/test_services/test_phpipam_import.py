@@ -150,6 +150,26 @@ async def test_a_failing_interval_import_is_recorded_not_lost(db):
     assert snap.ok and json.loads(snap.data_json)["addresses_active"] == 2
 
 
+async def test_a_database_error_in_the_interval_import_keeps_record_and_snapshot(db):
+    """apply_phpipam_hosts runs in a savepoint: a failing flush there leaves
+    the session usable, so the error is recorded and the snapshot kept."""
+    from integrations import phpipam
+
+    async def bad_apply(db_, data, source, **kw):
+        db_.add(PingHost(name=None, hostname="192.0.2.9"))  # NOT NULL violated
+        await db_.flush()
+
+    cfg = await _cfg(db, import_hours=1)
+    with patch.object(phpipam, "apply_phpipam_hosts", bad_apply):
+        await _collect(db, cfg)
+    rec = await phpipam_import.last_import(db, cfg)
+    assert rec["error_count"] == 1 and rec["errors"][0].startswith("Import failed:")
+    from services import snapshot as snap_svc
+    snap = await snap_svc.get_latest(db, "phpipam", cfg.id)
+    assert snap.ok and json.loads(snap.data_json)["addresses_active"] == 2
+    assert (await db.execute(select(PingHost))).scalars().all() == []
+
+
 async def test_the_old_settings_routes_and_job_are_gone():
     from main import app
 

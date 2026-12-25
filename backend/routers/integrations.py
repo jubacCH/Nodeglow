@@ -605,9 +605,7 @@ async def phpipam_import_now(
     cfg = await _phpipam_config(db, config_id)
     if cfg is None:
         return JSONResponse({"error": "phpIPAM config not found"}, status_code=404)
-    out = await phpipam_import.import_config(db, cfg)
-    rec = await phpipam_import.record_import(db, cfg, out, trigger="manual")
-    await db.commit()
+    rec = await phpipam_import.import_now(db, cfg)
     await _audit(db, request, "integration.phpipam_import", cfg.id, cfg.name,
                  {"added": rec["added"], "merged": rec["merged"], "errors": rec["error_count"]})
     return JSONResponse(rec)
