@@ -612,7 +612,7 @@ async def run_ping_checks():
 @fleet_job
 async def update_ssl_expiry():
     """Update ssl_expiry_days for all HTTPS hosts."""
-    from utils.ping import get_ssl_expiry_days
+    from utils.ping import get_ssl_expiry_days, https_target
     from sqlalchemy import update as sa_update
 
     async with AsyncSessionLocal() as db:
@@ -632,13 +632,9 @@ async def update_ssl_expiry():
     expiring: dict[str, cond.Condition] = {}
     async with AsyncSessionLocal() as db:
         for host in hosts:
-            hostname = host.hostname
-            for prefix in ("https://", "http://"):
-                if hostname.startswith(prefix):
-                    hostname = hostname[len(prefix):]
-                    break
-            hostname = hostname.split("/")[0].split(":")[0]
-            days = await get_ssl_expiry_days(hostname, port=host.port or 443)
+            target = https_target(host)
+            hostname = target[0] if target else host.hostname
+            days = await get_ssl_expiry_days(*target) if target else None
             if days is not None:
                 await db.execute(
                     sa_update(PingHost).where(PingHost.id == host.id).values(ssl_expiry_days=days)

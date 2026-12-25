@@ -506,6 +506,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- HTTP and HTTPS checks ignored the host's port: a host with Port 8080 was
+  checked on port 80 (or 443) and showed as down. They now use the port
+  unless it belongs to a plain TCP check on the same host, as port discovery
+  sets it up; a full URL with its own port still wins. IPv6 addresses are
+  put in brackets. The certificate expiry check reads the certificate from
+  the same port. Monitoring a discovered port on a host whose web check has
+  a port adds a TCP check with its own port instead of taking that port.
 - Integration detail pages: when the latest collection failed, the page said
   "No data collected yet" and hid everything collected before. It now shows
   the last successful collection under the error, with its time.

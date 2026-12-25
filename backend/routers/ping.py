@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from utils.ping import check_host
+from utils.ping import check_host, http_port
 from database import PingHost, get_db
 from models.discovered_port import DiscoveredPort
 from models.agent import Agent
@@ -530,10 +530,15 @@ async def update_discovered_port(host_id: int, port_id: int, request: Request,
     if action == "monitor_port":
         # Add this port to host monitoring (tcp check type)
         existing_types = set(t.strip() for t in (host.check_type or "").split(",") if t.strip())
-        existing_types.add("tcp")
+        if existing_types & {"http", "https"} and http_port(host):
+            # The port field is the web check's; a plain "tcp" would take it
+            # over, so the TCP check carries its own port.
+            existing_types.add(f"tcp:{dp.port}")
+        else:
+            existing_types.add("tcp")
+            if host.port is None or host.port == 0:
+                host.port = dp.port
         host.check_type = ",".join(sorted(existing_types))
-        if host.port is None or host.port == 0:
-            host.port = dp.port
         dp.status = "monitored"
         _reset_port_streaks(host.id)
         await log_action(db, request, "host.monitor.port", "host", host.id,
@@ -543,6 +548,7 @@ async def update_discovered_port(host_id: int, port_id: int, request: Request,
         # Remove tcp from check types
         existing_types = set(t.strip() for t in (host.check_type or "").split(",") if t.strip())
         existing_types.discard("tcp")
+        existing_types.discard(f"tcp:{dp.port}")
         host.check_type = ",".join(sorted(existing_types)) or "icmp"
         host.port_error = False
         host.check_detail = None

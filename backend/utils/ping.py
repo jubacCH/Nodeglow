@@ -16,6 +16,7 @@ import subprocess
 import time
 from datetime import datetime
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -396,16 +397,65 @@ async def get_ssl_expiry_days(hostname: str, port: int = 443) -> int | None:
 
 # ── Dispatcher ─────────────────────────────────────────────────────────────────
 
-def http_check_url(host: "PingHost", ct: str) -> str:
-    """The URL an http/https check of this host requests."""
+def http_port(host: "PingHost") -> int | None:
+    """The host's port as far as its http/https checks use it, else None.
+
+    A host has one port field. With a plain ``tcp`` check it belongs to that
+    check (port discovery sets it so, e.g. 22 next to an https check), so the
+    web checks keep their scheme's default port then; ``tcp:PORT`` carries
+    its own port and leaves the field to the web checks.
+    """
+    port = getattr(host, "port", None)
+    if not port:
+        return None
+    types = [t.strip().lower() for t in (host.check_type or "").split(",")]
+    return None if "tcp" in types else int(port)
+
+
+def _url_host(hostname: str) -> str:
+    """The hostname as a URL netloc: IPv6 literals in brackets."""
+    if ":" in hostname and not hostname.startswith("["):
+        try:
+            if ipaddress.ip_address(hostname).version == 6:
+                return f"[{hostname}]"
+        except ValueError:
+            pass  # "name:port"
+    return hostname
+
+
+def http_base_url(host: "PingHost", ct: str) -> str:
+    """scheme://host[:port] of this host's http/https checks, before options."""
     # Use hostname (FQDN) for HTTP/HTTPS — SSL certs need the domain name
     hostname = host.hostname
     if hostname.startswith("http://") or hostname.startswith("https://"):
-        base = hostname
-    else:
-        scheme = "https" if ct == "https" else "http"
-        base = f"{scheme}://{hostname}"
-    return build_url(base, of_host(host))
+        return hostname  # a full URL brings its own port
+    scheme = "https" if ct == "https" else "http"
+    netloc = _url_host(hostname)
+    port = http_port(host)
+    try:
+        has_port = urlsplit(f"//{netloc}").port is not None
+    except ValueError:
+        has_port = True  # malformed: leave it as the operator wrote it
+    if port and not has_port and port != (443 if scheme == "https" else 80):
+        netloc = f"{netloc}:{port}"
+    return f"{scheme}://{netloc}"
+
+
+def http_check_url(host: "PingHost", ct: str) -> str:
+    """The URL an http/https check of this host requests."""
+    return build_url(http_base_url(host, ct), of_host(host))
+
+
+def https_target(host: "PingHost") -> tuple[str, int] | None:
+    """(hostname, port) whose certificate the https check of this host sees."""
+    try:
+        parts = urlsplit(http_base_url(host, "https"))
+        port = parts.port
+    except ValueError:
+        return None
+    if not parts.hostname:
+        return None
+    return parts.hostname, port or 443
 
 
 async def _check_single(host: "PingHost", ct: str) -> tuple[bool, float | None]:

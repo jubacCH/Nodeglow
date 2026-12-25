@@ -156,7 +156,7 @@ the hostname or IP address, without `http://`, and pick the check:
 | Check type | Use it for |
 |---|---|
 | Ping (ICMP) | Servers and network devices that answer ping (the default) |
-| HTTP / HTTPS | Websites and web UIs; the port is optional, the HTTP check options are below the form |
+| HTTP / HTTPS | Websites and web UIs; the port is optional (empty means 80 or 443), the HTTP check options are below the form |
 | TCP port | A service that does not answer ping, e.g. a database; the port is required |
 | DNS | A DNS server |
 
