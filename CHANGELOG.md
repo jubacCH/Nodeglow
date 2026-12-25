@@ -529,6 +529,16 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   check left behind in 2.0.0 are cleared where the audit log shows
   that origin; ports entered by hand stay. The certificate detail and
   refresh, and probe agents, follow the same port rule.
+- UniFi: a site without a UniFi gateway (the router is another make) raised a
+  critical "WAN down" incident, because the controller reports its WAN as
+  "unknown"; such a WAN is no longer shown or alerted on. A wrong password, a
+  wrong site name (the controller answers 401, which read like a wrong
+  password) and "UniFi OS (UDM/UDR)" turned on for a self-hosted Network
+  Application are now named, the wrong site with the sites the user can open.
+  The event list, which Network 10 no longer offers and Nodeglow never showed,
+  is no longer fetched, so the detail page no longer reports it as missing.
+  Tested against UniFi Network Application 10.6.111 with an access point and
+  a switch simulated over the inform protocol.
 - Domain expiry: a host name such as `www.example.com` raised a critical
   "Domain not found" incident (registries answer 404 for names below a
   domain), and for .org and .dev it was silently listed as unknown (those

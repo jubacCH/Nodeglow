@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import socket
+
+import httpx
 from datetime import datetime, timezone
 
 from utils.net_safety import safe_async_client
@@ -14,6 +16,39 @@ logger = logging.getLogger(__name__)
 
 
 # ── API Client ────────────────────────────────────────────────────────────────
+
+
+class UnifiError(Exception):
+    """A collection failure with a message an operator can act on."""
+
+
+def _api_error(resp) -> str:
+    """The controller's error code (``meta.msg``, e.g. ``api.err.Invalid``), or ""."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return ""
+    meta = body.get("meta") if isinstance(body, dict) else None
+    return str(meta.get("msg") or "") if isinstance(meta, dict) else ""
+
+
+def login_failure(status: int, code: str, is_udm: bool) -> str:
+    """Why the controller refused the login, as one sentence."""
+    detail = f"HTTP {status}" + (f" {code}" if code else "")
+    if is_udm and code == "api.err.LoginRequired":
+        # The UniFi OS login path on a standalone Network Application: it
+        # answers like any request without a session.
+        return ("This address is a UniFi Network Application, not a UniFi OS console: "
+                f"turn off \"UniFi OS (UDM/UDR)\" in the settings (/api/auth/login answered {code}).")
+    if status == 404:
+        return (f"No UniFi login at this address ({detail}). Check the controller URL and port, "
+                "and \"UniFi OS (UDM/UDR)\" for a UniFi OS console.")
+    if status in (400, 401, 403):
+        # explain_failure adds what to check for these status codes.
+        return f"The controller refused the login ({detail})."
+    if status == 429:
+        return f"The controller refused the login for too many attempts ({detail}); it retries later."
+    return f"The controller answered the login with {detail}."
 
 
 class UnifiAPI:
@@ -44,22 +79,41 @@ class UnifiAPI:
             return f"{self.base}/proxy/network/v2/api/site/{self.site}"
         return f"{self.base}/v2/api/site/{self.site}"
 
+    async def _login(self, client) -> dict:
+        resp = await client.post(
+            self._login_url,
+            json={"username": self.username, "password": self.password},
+        )
+        if resp.is_success:
+            csrf = resp.headers.get("x-csrf-token", "")
+            return {"x-csrf-token": csrf} if csrf else {}
+        raise UnifiError(login_failure(resp.status_code, _api_error(resp), self.is_udm))
+
+    async def _site_missing(self, client, hdrs: dict) -> str:
+        """The error for a site this login cannot open, naming the sites it can."""
+        prefix = f"{self.base}/proxy/network" if self.is_udm else self.base
+        names = []
+        try:
+            r = await client.get(f"{prefix}/api/self/sites", headers=hdrs)
+            if r.is_success:
+                names = [f"{s.get('name')} ({s.get('desc')})" if s.get("desc") else str(s.get("name"))
+                         for s in r.json().get("data", []) if isinstance(s, dict) and s.get("name")]
+        except (httpx.HTTPError, ValueError):
+            logger.debug("UniFi site list failed", exc_info=True)
+        known = f" Sites this user can open: {', '.join(names)}." if names else ""
+        return (f"Site '{self.site}' not found on this controller. Enter the site's short name, "
+                f"as in the controller's address …/site/<name>/, not its description.{known}")
+
     async def fetch_all(self) -> dict:
         async with safe_async_client(verify=self.verify_ssl, timeout=15.0, follow_redirects=True) as client:
-            resp = await client.post(
-                self._login_url,
-                json={"username": self.username, "password": self.password},
-            )
-            resp.raise_for_status()
-            csrf = resp.headers.get("x-csrf-token", "")
-            hdrs = {"x-csrf-token": csrf} if csrf else {}
+            hdrs = await self._login(client)
 
             base = self._api_base
             devices_r = await client.get(f"{base}/stat/device", headers=hdrs)
+            if _api_error(devices_r) == "api.err.NoSiteContext":
+                raise UnifiError(await self._site_missing(client, hdrs))
             clients_r = await client.get(f"{base}/stat/sta", headers=hdrs)
             health_r = await client.get(f"{base}/stat/health", headers=hdrs)
-            events_r = await client.get(f"{base}/stat/event", headers=hdrs,
-                                        params={"_limit": 200, "_sort": "-time"})
             speedtest_r = await client.post(f"{base}/stat/report/archive.speedtest",
                                             headers=hdrs, json={"attrs": ["time", "xput_download", "xput_upload", "latency"], "_limit": 20, "_sort": "-time"})
 
@@ -76,18 +130,14 @@ class UnifiAPI:
                     raw_speedtest = speedtests_from_v2(v2_r.json())
                     speedtest_ok = True
             unavailable = []
-            for label, ok, code in (("events", events_r.is_success, events_r.status_code),
-                                    ("gateway speedtest", speedtest_ok, speedtest_r.status_code)):
-                if not ok:
-                    logger.warning("UniFi %s unavailable: HTTP %s", label, code)
-                    unavailable.append(label)
-            raw_events = events_r.json().get("data", []) if events_r.is_success else []
+            if not speedtest_ok:
+                logger.warning("UniFi gateway speedtest unavailable: HTTP %s", speedtest_r.status_code)
+                unavailable.append("gateway speedtest")
 
             data = parse_unifi_data(
                 devices_r.json().get("data", []),
                 clients_r.json().get("data", []),
                 health_r.json().get("data", []),
-                raw_events,
                 raw_speedtest,
             )
             data["unavailable"] = unavailable
@@ -110,24 +160,6 @@ _DEVICE_TYPE_LABELS = {
     "uxg": "Express GW",
 }
 
-_EVENT_SUBSYSTEM_LABELS = {
-    "wlan": "WiFi", "lan": "LAN", "wan": "WAN", "gw": "Gateway", "vpn": "VPN",
-}
-
-_EVENT_KEY_LABELS = {
-    "EVT_WU_Connected": "Client connected", "EVT_WU_Disconnected": "Client disconnected",
-    "EVT_WU_Roam": "Client roamed", "EVT_LU_Connected": "Wired client connected",
-    "EVT_LU_Disconnected": "Wired client disconnected", "EVT_AP_Lost_Contact": "AP lost contact",
-    "EVT_AP_Adopted": "AP adopted", "EVT_AP_Connected": "AP connected",
-    "EVT_AP_Deleted": "AP removed", "EVT_AP_Restarted": "AP restarted",
-    "EVT_AP_Upgraded": "AP firmware upgraded", "EVT_SW_Lost_Contact": "Switch lost contact",
-    "EVT_SW_Connected": "Switch connected", "EVT_SW_Adopted": "Switch adopted",
-    "EVT_GW_Lost_Contact": "Gateway lost contact", "EVT_GW_Connected": "Gateway connected",
-    "EVT_GW_WAN_Transition": "WAN status changed", "EVT_GW_Failover": "WAN failover",
-    "EVT_AD_Login": "Admin login", "EVT_AD_Logout": "Admin logout",
-}
-
-
 # Gateway speed tests kept in a snapshot; the dashboard shows 24.
 SPEEDTEST_KEEP = 30
 
@@ -147,7 +179,6 @@ def speedtests_from_v2(payload) -> list[dict]:
 
 
 def parse_unifi_data(raw_devices: list, raw_clients: list, raw_health: list,
-                     raw_events: list | None = None,
                      raw_speedtest: list | None = None) -> dict:
     devices = []
     for d in raw_devices:
@@ -227,6 +258,11 @@ def parse_unifi_data(raw_devices: list, raw_clients: list, raw_health: list,
     for h in raw_health:
         sub = h.get("subsystem", "")
         if sub == "wan":
+            if h.get("num_gw") == 0:
+                # No UniFi gateway on this site (the router is another
+                # make): the controller knows nothing about the WAN and says
+                # "unknown". Not a WAN to show or to alert on.
+                continue
             wan = {"status": h.get("status", "unknown"), "ip": h.get("wan_ip", ""),
                    "latency": h.get("latency_average", 0),
                    "rx_bytes_r": h.get("rx_bytes-r", 0) or 0, "tx_bytes_r": h.get("tx_bytes-r", 0) or 0}
@@ -239,18 +275,6 @@ def parse_unifi_data(raw_devices: list, raw_clients: list, raw_health: list,
                     "num_disconnected": h.get("num_disconnected", 0), "num_user": h.get("num_user", 0),
                     "satisfaction": h.get("satisfaction", -1),
                     "rx_bytes_r": h.get("rx_bytes-r", 0) or 0, "tx_bytes_r": h.get("tx_bytes-r", 0) or 0}
-
-    events = []
-    for e in (raw_events or [])[:200]:
-        key = e.get("key", "")
-        sub = e.get("subsystem", "")
-        events.append({
-            "datetime": e.get("datetime", ""), "msg": e.get("msg", ""),
-            "key": key, "key_label": _EVENT_KEY_LABELS.get(key, key.replace("EVT_", "").replace("_", " ").title()),
-            "subsystem": sub, "sub_label": _EVENT_SUBSYSTEM_LABELS.get(sub, sub.upper() or "System"),
-            "ap": e.get("ap_name") or e.get("ap", ""),
-            "hostname": e.get("hostname", ""), "ssid": e.get("ssid", ""),
-        })
 
     devices_online = sum(1 for d in devices if d["state"] == 1)
     clients_wifi = sum(1 for c in clients if c["is_wireless"])
@@ -303,7 +327,7 @@ def parse_unifi_data(raw_devices: list, raw_clients: list, raw_health: list,
     access_points = sum(1 for d in devices if d.get("type") == "uap")
 
     return {
-        "devices": devices, "clients": clients, "events": events,
+        "devices": devices, "clients": clients,
         "wan": wan, "lan": lan, "wlan": wlan,
         "speedtest": speedtest_results, "speedtest_latest": speedtest_latest,
         "totals": {
@@ -473,7 +497,7 @@ class UnifiIntegration(BaseIntegration):
     def parse_alerts(self, data: dict) -> list[Alert]:
         alerts: list[Alert] = []
         wan = data.get("wan") or {}
-        if wan.get("status") and wan["status"] != "ok":
+        if wan.get("status") and wan["status"] not in ("ok", "unknown"):
             alerts.append(Alert(severity="critical", title="WAN down",
                                 detail=f"WAN status: {wan['status']}", entity="wan"))
         for dev in data.get("devices", []):
