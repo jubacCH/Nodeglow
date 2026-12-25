@@ -529,3 +529,102 @@ async def test_postgres_check_of_the_heartbeat_really_asks_the_database(db):
         assert await scheduler._postgres_answers() is True
     with patch.object(scheduler, "AsyncSessionLocal", broken):
         assert await scheduler._postgres_answers() is False
+
+
+async def test_resolving_a_self_check_incident_is_on_the_timeline_and_notified(db):
+    """Whoever got the page for a self-check problem learns that it is over.
+
+    The incident used to be set to resolved directly: no "resolved" event on
+    its timeline and no "Resolved" notification, unlike agent and
+    integration incidents.
+    """
+    from sqlalchemy import select
+
+    from models.incident import Incident, IncidentEvent
+    from services.self_check import SELF_CHECK_RULE, Problem, run_self_check
+
+    problem = Problem(key="job:ping_checks", title="Scheduled job not completing: ping_checks",
+                      severity="critical", summary="no successful run")
+    notify = AsyncMock()
+    with patch("services.self_check.collect_problems", new=AsyncMock(return_value=[problem])), \
+         patch("notifications.notify", new=notify):
+        await run_self_check(db, FakeScheduler([]), NOW, NOW - 10_000)
+    assert [c.args[0] for c in notify.await_args_list] == [f"🔴 Incident: {problem.title}"]
+
+    notify.reset_mock()
+    with patch("services.self_check.collect_problems", new=AsyncMock(return_value=[])), \
+         patch("notifications.notify", new=notify):
+        await run_self_check(db, FakeScheduler([]), NOW + 300, NOW - 10_000)
+
+    incident = (await db.execute(
+        select(Incident).where(Incident.rule == SELF_CHECK_RULE)
+    )).scalars().one()
+    assert incident.status == "resolved"
+    events = (await db.execute(
+        select(IncidentEvent.event_type).where(IncidentEvent.incident_id == incident.id)
+    )).scalars().all()
+    assert "resolved" in events
+    assert [c.args[0] for c in notify.await_args_list] == [f"✅ Resolved: {problem.title}"]
+    assert notify.await_args.kwargs["link_path"] == f"/incidents/{incident.id}"
+
+
+async def test_a_problem_whose_wording_changes_stays_one_incident(db):
+    """"No data recorded" turning into "data is stale" is the same problem.
+
+    Incidents were resolved by title, so the new wording closed the open
+    incident and opened another one on the next pass.
+    """
+    from sqlalchemy import select
+
+    from models.incident import Incident
+    from services.self_check import SELF_CHECK_RULE, Problem, run_self_check
+
+    never = Problem(key="ping_checks", title="Ping checks: no data recorded",
+                    severity="critical", summary="nothing arriving")
+    stale = Problem(key="ping_checks", title="Ping checks: data is stale",
+                    severity="critical", summary="last datapoint 20m old")
+    notify = AsyncMock()
+    for at, problem in ((NOW, never), (NOW + 300, stale), (NOW + 600, stale)):
+        with patch("services.self_check.collect_problems",
+                   new=AsyncMock(return_value=[problem])), \
+             patch("notifications.notify", new=notify):
+            await run_self_check(db, FakeScheduler([]), at, NOW - 10_000)
+
+    incident = (await db.execute(
+        select(Incident).where(Incident.rule == SELF_CHECK_RULE)
+    )).scalars().one()
+    assert incident.status == "open"
+    assert incident.title == stale.title
+    assert notify.await_count == 1
+
+
+async def test_an_incident_under_the_old_shared_key_closes_without_a_resolved_page(db):
+    """The successor carries the problem on, so "Resolved" would be wrong."""
+    from sqlalchemy import select
+
+    from models.incident import Incident, IncidentEvent
+    from services.correlation import _find_or_create_incident
+    from services.self_check import SELF_CHECK_RULE, Problem, run_self_check
+
+    problem = Problem(key="ping_checks", title="Ping checks: no data recorded",
+                      severity="critical", summary="nothing arriving")
+    with patch("notifications.notify", new=AsyncMock()):
+        legacy = await _find_or_create_incident(
+            db, rule=SELF_CHECK_RULE, title=problem.title, severity="critical",
+            host_ids=[], event_type="self_check", summary="old",
+        )
+        await db.commit()
+    legacy_id = legacy.id
+
+    notify = AsyncMock()
+    with patch("services.self_check.collect_problems", new=AsyncMock(return_value=[problem])), \
+         patch("notifications.notify", new=notify):
+        await run_self_check(db, FakeScheduler([]), NOW, NOW - 10_000)
+
+    assert all("Resolved" not in c.args[0] for c in notify.await_args_list)
+    closed = await db.get(Incident, legacy_id)
+    assert closed.status == "resolved"
+    events = (await db.execute(
+        select(IncidentEvent.event_type).where(IncidentEvent.incident_id == legacy_id)
+    )).scalars().all()
+    assert "resolved" in events

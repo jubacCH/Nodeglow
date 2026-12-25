@@ -470,51 +470,58 @@ def _dedup_key(problem: Problem) -> str:
     return _KEY_PREFIX + hashlib.sha256(problem.key.encode()).hexdigest()[:48]
 
 
+# Closing text of a self-check incident. Deliberately not "works again": a
+# problem also ends when its feature goes out of use (the last ping host
+# disabled, say), and the check cannot tell the two apart.
+RESOLVED_SUMMARY = "The self-check no longer finds this problem."
+
+
 async def run_self_check(db, scheduler, now: float, process_start: float) -> list[Problem]:
-    """Raise incidents for self-detected problems, resolve those that cleared."""
+    """Raise incidents for self-detected problems, resolve those that cleared.
+
+    Opening, escalating and resolving go through ``condition_incidents``, as
+    for certificates and backups: every change is on the incident's timeline,
+    and whoever was paged for a problem also hears that it is over.
+    """
+    from datetime import datetime
+
     from sqlalchemy import select
 
-    from models.incident import Incident
-    from services.correlation import _find_or_create_incident
+    from models.incident import Incident, IncidentEvent
+    from services import condition_incidents as cond
 
     problems = await collect_problems(db, scheduler, now, process_start)
-    seen_titles = {p.title for p in problems}
 
-    for problem in problems:
-        await _find_or_create_incident(
-            db,
-            rule=SELF_CHECK_RULE,
-            title=problem.title,
-            severity=problem.severity,
-            host_ids=[],
-            event_type="self_check",
-            summary=problem.summary,
-            affected_host_ids=list(problem.host_ids),
-            # One incident per problem. Without its own key every problem
-            # shares the hash of the empty host list, and an open or
-            # acknowledged self-check incident swallows all later ones.
-            key_hash=_dedup_key(problem),
-        )
-
-    # Clear self-check incidents whose cause is gone.
-    open_self = (await db.execute(
+    # Incidents from before the per-problem key carry the shared hash of an
+    # empty host list. Their problem, if it persists, is reported under its
+    # own key from this pass on, so they close without a "Resolved" page.
+    legacy = (await db.execute(
         select(Incident).where(
             Incident.rule == SELF_CHECK_RULE,
             Incident.status.in_(["open", "acknowledged"]),
         )
     )).scalars().all()
+    for incident in legacy:
+        if (incident.host_ids_hash or "").startswith(_KEY_PREFIX):
+            continue
+        incident.status = "resolved"
+        incident.resolved_at = datetime.utcnow()
+        db.add(IncidentEvent(incident_id=incident.id, event_type="resolved",
+                             summary="Continued as one incident per self-check problem."))
+    await db.flush()
 
-    from datetime import datetime
-
-    for incident in open_self:
-        # Incidents from before the per-problem key carry the shared hash;
-        # the pass above has opened their replacement, so they close here.
-        legacy = not (incident.host_ids_hash or "").startswith(_KEY_PREFIX)
-        if legacy or incident.title not in seen_titles:
-            incident.status = "resolved"
-            incident.resolved_at = datetime.utcnow()
-
+    # One incident per problem, keyed by the problem rather than its title:
+    # "no data recorded" turning into "data is stale" is the same problem.
+    wanted: dict[str, cond.Condition] = {}
+    for problem in problems:
+        wanted.setdefault(_dedup_key(problem), cond.Condition(
+            title=problem.title, severity=problem.severity, summary=problem.summary,
+            host_ids=list(problem.host_ids),
+        ))
+    notes = await cond.sync_rule(db, SELF_CHECK_RULE, wanted, event_type="self_check",
+                                 resolved_summary=RESOLVED_SUMMARY)
     await db.commit()
+    await cond.send(notes)
 
     if problems:
         log.warning("Self-check found %d problem(s)", len(problems))
