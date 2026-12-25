@@ -3,7 +3,7 @@
 ``agents.clock_offset_seconds``: how far the agent's clock is off, as its
 last log batch showed (positive: ahead); NULL while it is within the
 tolerance. ``agents.clock_suspect_seconds``: a first batch that looked
-behind, waiting for a second one to agree. ``agents.previous_seen``: the
+off, waiting for a second one to agree. ``agents.previous_seen``: the
 heartbeat before ``last_seen``, which bounds how old a batch's lines can be.
 
 Revision ID: 060

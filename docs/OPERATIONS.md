@@ -454,10 +454,16 @@ time the agent logged them, so the server checks the agent's clock on every
 log batch:
 
 - **More than 5 minutes ahead** of the time the batch arrived, with even the
-  oldest line of the batch: the clock is off at once. No delay explains lines
-  from the future. A single future line among lines in time, e.g. a forwarded
-  Windows event from a machine whose clock is ahead, does not count; such a
-  line alone is stored at the time it arrived.
+  oldest line of the batch, in two batches in a row that agree, or in one
+  while that offset is already known. A single future line among lines in
+  time, e.g. a forwarded Windows event from a machine whose clock is ahead,
+  does not count; such a line alone is stored at the time it arrived. A batch
+  made only of such forwarded events looks like a clock ahead, which is why
+  one batch is not enough: a collector whose batches alternate between those
+  events and its own lines in time is never reported. A collector that only
+  forwards events (e.g. `log_channels = ForwardedEvents`) from one machine
+  whose clock is ahead is reported as ahead itself; fix the source machine's
+  clock.
 - **Behind**: lines can be old for good reasons. With a long report interval
   (`interval`) a line can be written right after the previous collection, and
   forwarded Windows events (`ForwardedEvents`) keep the source machine's time
@@ -478,7 +484,10 @@ An agent whose clock is off:
 
 A clock less than 30 minutes behind is not detected, and neither is a clock
 ahead in a batch that also carries an older line (e.g. a late forwarded
-event); the next batch of only its own lines detects it.
+event); the next two batches of only its own lines detect it. Until a clock
+is confirmed (the first batch off), its lines are handled as before the
+check: lines ahead are stored at the time they arrived, lines behind keep
+their own times.
 The next batch within the tolerance clears the warning. An agent that sends no
 logs is not checked. The fix is time sync (NTP, `systemd-timesyncd`, Windows
 Time) on the agent's host. Lines a probe relays for other devices are not

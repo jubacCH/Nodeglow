@@ -29,27 +29,44 @@ def test_ahead_needs_the_oldest_line_ahead_too():
     # One future line (a forwarded event, a bogus time) among lines in time.
     assert _judge(3600.0, oldest=-10.0) == agent_clock.Verdict(None, None, 0.0)
     assert _judge(3600.0, oldest=-10.0, stored=3600) == agent_clock.Verdict(None, None, 0.0)
-    assert _judge(3600.0, oldest=3570.0).shift == 3600.0
+    assert _judge(3600.0, oldest=3570.0, stored=3600).shift == 3600.0
 
 
 def test_ahead_shifts_no_further_than_the_previous_heartbeat_allows():
     # Lines of a clock an hour ahead plus one far in the future: the oldest
     # line cannot have been written before the previous heartbeat.
-    v = _judge(1e9, previous_ago=30, oldest=3570.0)
+    v = _judge(1e9, previous_ago=30, oldest=3570.0, suspect=3600)
     assert (v.offset, v.shift) == (3600, 3600.0)
+    # As a first suspicion too.
+    assert _judge(1e9, previous_ago=30, oldest=3570.0).suspect == 3600
     # interval = 900: the full span of the batch is allowed.
-    assert _judge(3600.0, previous_ago=900, oldest=2700.0).shift == 3600.0
+    assert _judge(3600.0, previous_ago=900, oldest=2700.0, stored=3600).shift == 3600.0
     # No previous heartbeat known: the newest line.
-    assert _judge(3600.0, previous_ago=None, oldest=3000.0).shift == 3600.0
+    assert _judge(3600.0, previous_ago=None, oldest=3000.0, stored=3600).shift == 3600.0
 
 
-def test_ahead_counts_at_once():
+def test_ahead_needs_a_second_batch_that_agrees():
+    # A batch of only events forwarded from a machine that is ahead looks
+    # like a clock ahead (review of #229): only a suspicion, lines clamped.
     assert _judge(agent_clock.MAX_AHEAD) == agent_clock.Verdict(None, None, 0.0)
-    v = _judge(agent_clock.MAX_AHEAD + 1.4)
-    assert (v.offset, v.suspect, v.shift) == (agent_clock.MAX_AHEAD + 1, None,
-                                              agent_clock.MAX_AHEAD + 1.4)
+    first = _judge(agent_clock.MAX_AHEAD + 1.4)
+    assert first == agent_clock.Verdict(None, agent_clock.MAX_AHEAD + 1, 0.0)
+    second = _judge(agent_clock.MAX_AHEAD + 10.0, suspect=first.suspect)
+    assert second == agent_clock.Verdict(agent_clock.MAX_AHEAD + 10, None,
+                                         agent_clock.MAX_AHEAD + 10.0)
+    # Already known: shifted at once.
+    assert _judge(3700.0, stored=3600).shift == 3700.0
+    # Not agreeing: a new suspicion, the stored offset stays until confirmed.
+    assert _judge(86400.0, stored=3600) == agent_clock.Verdict(3600, 86400, 0.0)
+    # An offset or suspicion behind does not confirm one ahead.
+    assert _judge(3600.0, stored=-3600, suspect=-3600).shift == 0.0
     # Years off still fit the column.
-    assert _judge(1e12).offset == 2**31 - 1
+    assert _judge(1e12).suspect == 2**31 - 1
+    assert _judge(1e12, suspect=2**31 - 1).offset == 2**31 - 1
+
+
+def test_a_suspicion_ahead_is_cleared_by_a_batch_in_time():
+    assert _judge(-10.0, suspect=3600) == agent_clock.Verdict(None, None, 0.0)
 
 
 def test_within_the_tolerance_clears_everything():
@@ -67,8 +84,8 @@ def test_behind_needs_a_second_batch_that_agrees():
     # Not agreeing: a new suspicion, the stored offset stays until confirmed.
     assert _judge(-3 * 86400.0, stored=-10790) == \
         agent_clock.Verdict(-10790, -3 * 86400, 0.0)
-    # An offset ahead does not confirm one behind.
-    assert _judge(-10800.0, stored=10800).shift == 0.0
+    # An offset or suspicion ahead does not confirm one behind.
+    assert _judge(-10800.0, stored=10800, suspect=10800).shift == 0.0
     assert _judge(-1e12).suspect == -2**31 + 1
 
 

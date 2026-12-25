@@ -17,7 +17,12 @@ written after the previous collection, which came with the previous heartbeat.
   (review of #229). Such lines are clamped one by one, as before this check.
   The shift is the newest line's offset, but no more than puts the oldest line
   at the previous heartbeat, so one far-future line among lines of a clock
-  ahead cannot push them into the past.
+  ahead cannot push them into the past. A batch made only of events forwarded
+  from a machine that is ahead looks the same, so, as for behind, one such
+  batch is only a suspicion: the clock counts as ahead when the next batch
+  ahead agrees with it, or with the offset already stored. A collector whose
+  batches alternate between such events and its own lines in time is never
+  reported.
 - Behind: the server does not know the report interval (``interval`` has no
   upper bound), and lines can legitimately arrive late, e.g. forwarded Windows
   events (``ForwardedEvents``) keep the source machine's time and Windows Event
@@ -25,9 +30,10 @@ written after the previous collection, which came with the previous heartbeat.
   the agent's previous heartbeat (``agents.previous_seen``), not against a
   fixed interval: only a newest line more than ``MAX_BEHIND`` older than that
   heartbeat is suspicious. One such batch is only a suspicion
-  (``agents.clock_suspect_seconds``); the clock counts as behind when the next
-  suspicious batch agrees with it, or with the offset already stored. Until
-  then the lines keep their own times, as before this check.
+  (``agents.clock_suspect_seconds``, signed like the offset); the clock counts
+  as behind when the next suspicious batch agrees with it, or with the offset
+  already stored. Until then the lines keep their own times, as before this
+  check.
 
 An off clock is stored on the agent and shown, and its batches are shifted by
 the offset, which keeps the order and the spacing of their lines. A batch
@@ -43,9 +49,11 @@ from models.agent import Agent
 
 MAX_AHEAD = 300     # seconds; like services.syslog._RELAY_MAX_FUTURE
 # Seconds the newest line may be older than the previous heartbeat; above the
-# 15 minutes Windows Event Forwarding may hold events back. Two suspicious
-# batches agree when they are this close.
+# 15 minutes Windows Event Forwarding may hold events back.
 MAX_BEHIND = 1800
+# Two suspicious batches (both ahead or both behind) agree when they are this
+# close.
+AGREE = MAX_BEHIND
 # A stored offset is rewritten only when it moved by more than this, so a
 # skewed agent does not cause a write per batch.
 REWRITE_STEP = 30
@@ -108,7 +116,12 @@ def judge(measured: Optional[float], now: datetime, previous_seen: Optional[date
                 shift = min(shift, oldest + (now - previous_seen).total_seconds())
             except OverflowError:
                 pass
-        return Verdict(_bounded(shift), None, shift)
+        for earlier in (stored, suspect):
+            if earlier is not None and earlier > 0 and abs(_bounded(shift) - earlier) <= AGREE:
+                return Verdict(_bounded(shift), None, shift)
+        # A first batch ahead: a clock ahead, or only events forwarded from a
+        # machine that is. Its future lines are clamped one by one.
+        return Verdict(stored, _bounded(shift), 0.0)
     if measured >= -MAX_BEHIND:
         return Verdict(None, None, 0.0)
     if previous_seen is not None:
@@ -121,7 +134,7 @@ def judge(measured: Optional[float], now: datetime, previous_seen: Optional[date
         if newest is not None and newest >= previous_seen - timedelta(seconds=MAX_BEHIND):
             return Verdict(None, None, 0.0)
     for earlier in (stored, suspect):
-        if earlier is not None and earlier < 0 and abs(measured - earlier) <= MAX_BEHIND:
+        if earlier is not None and earlier < 0 and abs(_bounded(measured) - earlier) <= AGREE:
             return Verdict(_bounded(measured), None, measured)
     # A first suspicious batch: late lines, or a clock behind. Kept as it came.
     return Verdict(stored, _bounded(measured), 0.0)

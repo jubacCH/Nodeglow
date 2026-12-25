@@ -9,7 +9,8 @@ Lines that are merely old must not count as a clock behind: with a long report
 interval, or events forwarded late from other machines, a correct clock was
 reported as behind and its correct times were overwritten (review of #229).
 Behind is therefore judged against the previous heartbeat and needs a second
-batch that agrees.
+batch that agrees. Ahead needs a second batch too: a batch of only events
+forwarded from a machine that is ahead looks the same as a clock ahead.
 """
 from __future__ import annotations
 
@@ -118,11 +119,54 @@ async def test_lines_that_came_late_are_not_a_clock_behind():
 
 async def test_a_clock_ahead_is_shown_and_corrected_not_flattened():
     async with _env() as (client, sf, captured):
+        await _heartbeat(client, sf, timedelta(seconds=30))
+        ahead = datetime.utcnow() + timedelta(hours=2)
+        # One batch is only a suspicion: its future lines are clamped.
+        await _send(client, [ahead - timedelta(seconds=30), ahead])
+        assert await _clock(client) is None
+        assert all(c["timestamp"] == c["received_at"] for c in captured)
+
+        captured.clear()
+        await _heartbeat(client, sf, timedelta(seconds=30))
         ahead = datetime.utcnow() + timedelta(hours=2)
         await _send(client, [ahead - timedelta(seconds=30), ahead])
         assert abs((await _clock(client))["offset_seconds"] - 2 * 3600) <= 5
         # Shifted, not both replaced by the receive time.
         assert captured[1]["timestamp"] - captured[0]["timestamp"] == timedelta(seconds=30)
+        assert abs((captured[1]["timestamp"] - captured[1]["received_at"]).total_seconds()) <= 5
+
+
+async def test_forwarded_events_from_a_machine_ahead_are_not_a_clock_ahead():
+    async with _env() as (client, sf, captured):
+        # A collector with a correct clock: some batches hold only events
+        # forwarded from a machine an hour ahead, the next its own line
+        # (review of #229).
+        for _ in range(3):
+            captured.clear()
+            await _heartbeat(client, sf, timedelta(seconds=30))
+            ahead = datetime.utcnow() + timedelta(hours=1)
+            await _send(client, [ahead - timedelta(seconds=10), ahead])
+            assert await _clock(client) is None
+            assert all(c["timestamp"] == c["received_at"] for c in captured)
+
+            captured.clear()
+            logged = datetime.utcnow() - timedelta(seconds=5)
+            await _send(client, [logged])
+            assert await _clock(client) is None
+            assert captured[0]["timestamp"] == logged
+
+
+async def test_two_batches_ahead_in_a_row_set_the_offset():
+    async with _env() as (client, sf, captured):
+        for expected_set in (False, True):
+            await _heartbeat(client, sf, timedelta(seconds=30))
+            ahead = datetime.utcnow() + timedelta(hours=1)
+            await _send(client, [ahead - timedelta(seconds=10), ahead])
+            clock = await _clock(client)
+            if expected_set:
+                assert abs(clock["offset_seconds"] - 3600) <= 5
+            else:
+                assert clock is None
 
 
 async def test_lines_within_the_tolerance_raise_nothing():
@@ -137,7 +181,8 @@ async def test_lines_within_the_tolerance_raise_nothing():
 
 async def test_a_batch_without_usable_times_keeps_the_stored_offset():
     async with _env() as (client, sf, captured):
-        await _send(client, [datetime.utcnow() + timedelta(hours=3)])
+        for _ in range(2):
+            await _send(client, [datetime.utcnow() + timedelta(hours=3)])
         assert (await _clock(client)) is not None
         resp = await _relay([{"message": "no time"}, {"timestamp": "garbage", "message": "x"}],
                             who="plain-a", client=client, hostname="plain-a.example")
@@ -175,9 +220,11 @@ async def test_a_future_line_among_lines_in_time_is_not_a_clock_ahead():
 
 async def test_one_absurd_line_does_not_push_a_clock_ahead_into_the_past():
     async with _env() as (client, sf, captured):
-        await _heartbeat(client, sf, timedelta(seconds=30))
-        ahead = datetime.utcnow() + timedelta(hours=1)
-        await _send(client, [ahead - timedelta(seconds=20), ahead, datetime(2100, 1, 1)])
+        for _ in range(2):
+            captured.clear()
+            await _heartbeat(client, sf, timedelta(seconds=30))
+            ahead = datetime.utcnow() + timedelta(hours=1)
+            await _send(client, [ahead - timedelta(seconds=20), ahead, datetime(2100, 1, 1)])
         offset = (await _clock(client))["offset_seconds"]
         assert 3600 - 5 <= offset <= 3600 + 35
         first, second, _absurd = captured

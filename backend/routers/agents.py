@@ -383,6 +383,7 @@ async def _enroll_in_tenant(
             existing.token = _hash_agent_token(raw_token)
             existing.platform = plat or existing.platform
             existing.arch = arch or existing.arch
+            existing.previous_seen = existing.last_seen
             existing.last_seen = datetime.utcnow()
             await db.commit()
             logger.info("Agent re-enrolled successfully: hostname=%s, id=%d", hostname, existing.id)
@@ -909,7 +910,7 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
 
 async def _store_clock_offset(agent: Agent, verdict: "agent_clock.Verdict") -> None:
     """Keep the measured clock offset (and a first suspicion of a clock
-    behind) on the agent, writing only on a change; a failed write costs the
+    that is off) on the agent, writing only on a change; a failed write costs the
     warning, never the batch."""
     offset_changed = agent_clock.needs_write(agent.clock_offset_seconds, verdict.offset)
     if not offset_changed and not agent_clock.needs_write(agent.clock_suspect_seconds,
