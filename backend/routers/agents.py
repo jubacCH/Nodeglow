@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from database import AsyncSessionLocal, PingHost, get_setting, set_setting
 from ratelimit import rate_limit
@@ -21,7 +21,7 @@ from models.agent import Agent
 from models.agent_install_token import AgentInstallToken
 from models.tenant import DEFAULT_TENANT_ID
 from services import agent_deploy, agent_release, agent_signing
-from services import tenancy
+from services import agent_clock, tenancy
 from services.tenancy import system_scope, tenant_scope
 from services.agent_services import watched_list
 from services.websocket import broadcast_agent_metric
@@ -383,6 +383,7 @@ async def _enroll_in_tenant(
             existing.token = _hash_agent_token(raw_token)
             existing.platform = plat or existing.platform
             existing.arch = arch or existing.arch
+            existing.previous_seen = existing.last_seen
             existing.last_seen = datetime.utcnow()
             await db.commit()
             logger.info("Agent re-enrolled successfully: hostname=%s, id=%d", hostname, existing.id)
@@ -487,6 +488,9 @@ def _host_metrics(body: dict) -> dict:
 async def _handle_report(db, agent: Agent, body: dict):
     """The heartbeat after authentication, inside the agent's tenant scope."""
     # Update agent metadata
+    # The previous heartbeat bounds how old the lines of the next log batch
+    # can be with a correct clock (services.agent_clock).
+    agent.previous_seen = agent.last_seen
     agent.last_seen = datetime.utcnow()
     agent.hostname = body.get("hostname", agent.hostname)
     agent.platform = body.get("platform", agent.platform)
@@ -828,7 +832,21 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
     count = 0
     dropped: dict[str, int] = {}
     now = datetime.utcnow()
-    for entry in logs[:syslog_svc.RELAY_MAX_ENTRIES]:
+    batch = logs[:syslog_svc.RELAY_MAX_ENTRIES]
+
+    # The agent's clock, measured on its own lines (issue #208): off by more
+    # than the tolerance, the batch is shifted onto the server's time and the
+    # offset is shown on the agent.
+    own_times = [syslog_svc.parse_agent_time(e.get("timestamp"))
+                 for e in batch if isinstance(e, dict) and "raw" not in e]
+    oldest, measured = agent_clock.batch_offsets(own_times, now)
+    verdict = agent_clock.judge(measured, now, agent.previous_seen,
+                                agent.clock_offset_seconds, agent.clock_suspect_seconds,
+                                oldest=oldest, ok_at=agent.clock_ok_at)
+    shift = verdict.shift
+    await _store_clock_offset(agent, verdict, now)
+
+    for entry in batch:
         if not isinstance(entry, dict):
             dropped["invalid"] = dropped.get("invalid", 0) + 1
             continue
@@ -860,7 +878,7 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
         # The time the agent logged the line (journal, syslog file or event
         # log), not the time it arrived; the receive time when it is missing
         # or the agent's clock is off.
-        ts = syslog_svc.agent_time(entry.get("timestamp"), now)
+        ts = syslog_svc.agent_time(entry.get("timestamp"), now, shift)
 
         parsed = {
             "timestamp": ts,
@@ -888,6 +906,36 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
                    agent.id, sum(dropped.values()), dropped)
     logger.debug("Agent %s sent %d log entries", hostname, count)
     return {"ok": True, "count": count, "dropped": sum(dropped.values())}
+
+
+async def _store_clock_offset(agent: Agent, verdict: "agent_clock.Verdict",
+                              now: datetime) -> None:
+    """Keep the measured clock offset (and a first suspicion of a clock
+    that is off, and when a batch was last in time) on the agent, writing
+    only on a change; a failed write costs the warning, never the batch."""
+    offset_changed = agent_clock.needs_write(agent.clock_offset_seconds, verdict.offset)
+    values: dict = {}
+    if offset_changed or agent_clock.needs_write(agent.clock_suspect_seconds, verdict.suspect):
+        values.update(clock_offset_seconds=verdict.offset,
+                      clock_suspect_seconds=verdict.suspect)
+    if agent_clock.needs_ok_write(agent.clock_ok_at, verdict, now):
+        values["clock_ok_at"] = now
+    if not values:
+        return
+    if offset_changed and verdict.offset is not None:
+        # Once per appearance; a confirmed offset is re-measured on every
+        # batch and moves by up to one report interval.
+        log = logger.warning if agent.clock_offset_seconds is None else logger.debug
+        log("Agent %d: its clock is off by %+d s; its log times are "
+            "corrected by that", agent.id, verdict.offset)
+    try:
+        async with AsyncSessionLocal() as db:
+            await db.execute(update(Agent).where(Agent.id == agent.id).values(**values))
+            await db.commit()
+        for name, value in values.items():
+            setattr(agent, name, value)
+    except Exception:
+        logger.warning("Agent %d: storing its clock offset failed", agent.id, exc_info=True)
 
 
 # ── Install-token CRUD (admin) ────────────────────────────────────────────────

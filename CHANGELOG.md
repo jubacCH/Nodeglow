@@ -10,6 +10,17 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- An agent whose clock is wrong is no longer silent. Every log batch checks
+  the agent's clock against the receive time; with even its oldest line
+  more than 5 minutes ahead (so one forwarded event from a machine whose clock
+  is ahead does not count), or more than 30 minutes behind the agent's previous
+  heartbeat, in two batches in a row, or in one while that offset is already
+  known (so a long report interval or forwarded events are not mistaken for a
+  wrong clock), and not within 6 hours of a batch in time (so a Windows Event
+  Forwarding collector is not flagged between its own lines), the agent list, the agent page and the host's agent card
+  show "Clock is 3 h behind the server", and the batch's log lines are stored
+  at the time they arrived instead of hours in the past, where recent log
+  views and log alert rules did not see them.
 - Speedtest: when no latency was measured, the detail view says why instead
   of showing a bare dash. With `speedtest-cli`, the tool in the release
   images, it also shows the chosen server's ID and distance and how to pin a

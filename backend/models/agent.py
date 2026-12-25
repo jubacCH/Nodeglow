@@ -54,7 +54,22 @@ class Agent(TenantScoped, Base):
     # attempts} from its last heartbeat (see services.agent_update). NULL
     # while updates work, and for agents that never report it.
     update_status = Column(Text, nullable=True)
+    # How far the agent's clock is off, in seconds (positive: ahead), as its
+    # last log batch showed; NULL while it is within the tolerance or no log
+    # batch came yet (see services.agent_clock).
+    clock_offset_seconds = Column(Integer, nullable=True)
+    # A first log batch that looked off (positive: ahead): a clock that is
+    # off, or forwarded lines from another machine. It counts once the next
+    # such batch agrees.
+    clock_suspect_seconds = Column(Integer, nullable=True)
+    # When a log batch was last within the tolerance: for some hours after
+    # it no batch counts as a clock that is off (a collector's forwarded
+    # events).
+    clock_ok_at = Column(DateTime, nullable=True)
     last_seen  = Column(DateTime, nullable=True)
+    # The heartbeat before last_seen: with a correct clock, the lines of a log
+    # batch were written after it (services.agent_clock).
+    previous_seen = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     site_id    = Column(Integer, nullable=True)
 
