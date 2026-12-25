@@ -430,6 +430,10 @@ def http_base_url(host: "PingHost", ct: str) -> str:
     if hostname.startswith("http://") or hostname.startswith("https://"):
         return hostname  # a full URL brings its own port
     scheme = "https" if ct == "https" else "http"
+    # A hostname may carry a path ("status.example.com/health"): the port
+    # goes into the authority only, the rest is reattached after it.
+    cut = min((i for i in (hostname.find(c) for c in "/?#") if i >= 0), default=len(hostname))
+    hostname, rest = hostname[:cut], hostname[cut:]
     netloc = _url_host(hostname)
     port = http_port(host)
     try:
@@ -438,7 +442,7 @@ def http_base_url(host: "PingHost", ct: str) -> str:
         has_port = True  # malformed: leave it as the operator wrote it
     if port and not has_port and port != (443 if scheme == "https" else 80):
         netloc = f"{netloc}:{port}"
-    return f"{scheme}://{netloc}"
+    return f"{scheme}://{netloc}{rest}"
 
 
 def http_check_url(host: "PingHost", ct: str) -> str:

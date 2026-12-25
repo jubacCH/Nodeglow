@@ -256,6 +256,14 @@ async def test_connection_error_reason():
     # With a plain tcp check the port is that check's (port discovery sets it).
     ("web.example.test", "https,icmp,tcp", 22, "https://web.example.test"),
     ("web.example.test", "http,tcp:22", 8080, "http://web.example.test:8080"),
+    # A path, query or fragment in the hostname stays after the port.
+    ("status.example.test/health", "https", 8443, "https://status.example.test:8443/health"),
+    ("status.example.test/health", "https", None, "https://status.example.test/health"),
+    ("status.example.test/health", "https", 443, "https://status.example.test/health"),
+    ("status.example.test?x=1", "http", 8080, "http://status.example.test:8080?x=1"),
+    ("status.example.test#top", "http", 8080, "http://status.example.test:8080#top"),
+    ("status.example.test:9000/health", "http", 8080, "http://status.example.test:9000/health"),
+    ("fd00::1/health", "http", 8080, "http://[fd00::1]:8080/health"),
 ])
 def test_http_check_url_uses_host_port(hostname, check_type, port, url):
     host = FakeHost(hostname=hostname, check_type=check_type, port=port)
@@ -331,6 +339,8 @@ async def test_check_host_tcp_failure_reason():
     ("fd00::1", "https", 8443, ("fd00::1", 8443)),
     ("https://web.example.test:9443/app", "https", 8443, ("web.example.test", 9443)),
     ("https://web.example.test/app", "https", None, ("web.example.test", 443)),
+    ("status.example.test/health", "https", 8443, ("status.example.test", 8443)),
+    ("status.example.test/health", "https", None, ("status.example.test", 443)),
 ])
 def test_https_target(hostname, check_type, port, target):
     assert ping.https_target(FakeHost(hostname=hostname, check_type=check_type, port=port)) == target

@@ -10,9 +10,13 @@ The field is cleared only where the audit log shows that it came from a
 discovered port that was unmonitored since: the host has an http/https check,
 no plain ``tcp`` check, and its last port change is a ``host.monitor.port`` of
 that very port (not one the operator had already entered), followed by a
-``host.unmonitor.port``. A port the operator set stays. Without audit entries
-nothing is changed; such a host's web check then uses the port, and a wrong
-one shows as a failed check with the port in the error.
+``host.unmonitor.port``. A port changed through the edit API (``host.update``
+with a port change) stays. ``host.create`` and the legacy edit form log no
+port, so a port entered there and then monitored and unmonitored as a
+discovered port is cleared too; the web check then runs on 80/443 as it did in
+2.0.0. Without audit entries nothing is changed; such a host's web check then
+uses the port, and a wrong one shows as a failed check with the port in the
+error.
 
 Data only, no schema change; the downgrade leaves the field empty (the old
 code ignored it on these hosts). ``audit_logs`` and ``ping_hosts`` are under

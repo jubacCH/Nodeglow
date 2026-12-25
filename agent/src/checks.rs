@@ -580,8 +580,6 @@ async fn run_http(
     }
 }
 
-/// Build the URL for an `http`/`https` check. A hostname that is already a URL
-/// is used as-is, mirroring the backend.
 /// The port an http/https check uses: the assigned one, unless the host also
 /// has a plain `tcp` check, which the port then belongs to (port discovery
 /// sets hosts up that way, e.g. 22 next to https). `tcp:PORT` carries its own
@@ -594,6 +592,8 @@ pub fn http_port(check_type: &str, port: Option<u16>) -> Option<u16> {
     }
 }
 
+/// Build the URL for an `http`/`https` check. A hostname that is already a URL
+/// is used as-is, mirroring the backend.
 pub fn build_http_url(scheme: &str, host: &str, port: Option<u16>) -> anyhow::Result<String> {
     let host = host.trim();
     if host.is_empty() {
