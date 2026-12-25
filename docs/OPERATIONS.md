@@ -1323,6 +1323,36 @@ table and are changed through the UI (`POST /settings/ai/save`).
 
 ---
 
+## Speedtest
+
+The Speedtest integration measures the uplink of the machine the backend (or
+a probe) runs on, once an hour by default. It uses one of two tools:
+
+- **Ookla CLI**, when the image was built with `BUNDLE_OOKLA=1`. It measures
+  download, upload and latency. The Ookla licence does not allow
+  redistribution, so the release images never contain it; build your own
+  image if you want it.
+- **`speedtest-cli`** 2.1.3 otherwise, which is every release image. It has
+  been unmaintained since 2021. Against the public speedtest.net servers it
+  often cannot test latency: it then reports a fixed 1800000 ms, which
+  Nodeglow discards, so the detail view shows the ping as not measured and
+  says why.
+
+Without a latency test `speedtest-cli` picks the server by distance only, and
+in practice often one several hundred kilometres away. Download and upload
+then depend on a long path. The detail view shows the server's ID and
+distance. For more meaningful readings, pin a server close to you:
+
+```bash
+docker compose exec nodeglow speedtest-cli --secure --list | head
+```
+
+prints the servers nearest first (`ID) operator (city, country) [distance]`).
+Enter an ID as **Server ID** in the integration's settings. Use `--secure`:
+without it the list can differ from the servers the integration tests
+against. Results differ a lot between servers; if a pinned server reports a
+download of 0 or an implausible value, try the next one in the list.
+
 ## Configuration reference
 
 Required in `.env` — the stack refuses to start without them:

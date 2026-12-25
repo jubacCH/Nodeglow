@@ -149,3 +149,41 @@ async def test_output_that_is_not_a_result_is_named(monkeypatch):
                             lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout, ""))
         result = await speedtest.SpeedtestIntegration({}).collect()
         assert (result.success, result.error) == (False, expected)
+
+
+# Server block as speedtest-cli 2.1.3 printed it on 2026-12-25 (values
+# replaced): every candidate server came back with the 1800000.0 sentinel, so
+# the tool fell back to picking a server it could not test for latency.
+LEGACY_NO_LATENCY = {
+    **LEGACY,
+    "ping": 1800000.0,
+    "server": {"id": "12345", "sponsor": "Example Net", "name": "Lyon", "country": "France",
+               "d": 851.62, "latency": 1800000.0},
+}
+
+
+def test_results_name_the_tool_that_measured():
+    """The detail view explains a missing ping differently per tool."""
+    assert parse_ookla_result(OOKLA)["tool"] == "ookla"
+    assert parse_legacy_result(LEGACY)["tool"] == "speedtest-cli"
+
+
+def test_legacy_reports_server_id_and_distance():
+    """A distant auto-selected server must be visible, with the ID to pin a closer one."""
+    result = parse_legacy_result(LEGACY_NO_LATENCY)
+    assert result["ping_ms"] is None
+    assert result["server_id"] == "12345"
+    assert result["server_distance_km"] == 852
+
+
+def test_ookla_reports_server_id_without_distance():
+    result = parse_ookla_result({**OOKLA, "server": {**OOKLA["server"], "id": 4711}})
+    assert result["server_id"] == "4711"
+    assert result["server_distance_km"] is None
+
+
+def test_unusable_server_id_and_distance_are_empty():
+    result = parse_legacy_result({**LEGACY, "server": {"id": None, "d": "far"}})
+    assert result["server_id"] == ""
+    assert result["server_distance_km"] is None
+    assert parse_legacy_result({**LEGACY, "server": {"d": -1}})["server_distance_km"] is None

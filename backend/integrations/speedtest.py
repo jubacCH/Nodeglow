@@ -76,6 +76,22 @@ def _as_dict(value) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _server_id(value) -> str:
+    """Server ID as the operator types it into the config ("" if unknown)."""
+    if isinstance(value, bool) or value is None:
+        return ""
+    return str(value).strip()
+
+
+def _distance_km(value) -> float | None:
+    """speedtest-cli's distance to the chosen server, None if not reported."""
+    try:
+        km = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(km) if 0 <= km < 40_000 else None
+
+
 def parse_ookla_result(raw: dict) -> dict:
     """Parse `speedtest --format=json` output.
 
@@ -94,6 +110,11 @@ def parse_ookla_result(raw: dict) -> dict:
         "server_location": location,
         "isp": raw.get("isp", "") or "",
         "timestamp": raw.get("timestamp", "") or "",
+        # Which tool measured decides what the detail view can say about a
+        # missing ping, so it travels with the reading.
+        "tool": "ookla",
+        "server_id": _server_id(server.get("id")),
+        "server_distance_km": None,
     }
 
 
@@ -113,6 +134,12 @@ def parse_legacy_result(raw: dict) -> dict:
         "server_location": location,
         "isp": _as_dict(raw.get("client")).get("isp", ""),
         "timestamp": raw.get("timestamp", "") or "",
+        "tool": "speedtest-cli",
+        # Without a working latency test speedtest-cli picks a server by
+        # distance alone, often a far one. ID and distance let the operator
+        # see that and pin a closer server.
+        "server_id": _server_id(server.get("id")),
+        "server_distance_km": _distance_km(server.get("d")),
     }
 
 

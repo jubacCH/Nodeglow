@@ -10,6 +10,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- Speedtest: when no latency was measured, the detail view says why instead
+  of showing a bare dash. With `speedtest-cli`, the tool in the release
+  images, it also shows the chosen server's ID and distance and how to pin a
+  server close to you for more meaningful readings
+  ([Speedtest](docs/OPERATIONS.md#speedtest)).
 - phpIPAM: an **Import now** button on the detail page imports that
   integration's active addresses into Hosts and shows how many were added,
   merged and skipped, and any errors. The new field **Import into Hosts every
