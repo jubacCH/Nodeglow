@@ -160,11 +160,15 @@ export function applyLiveUpdates(
     patchQuery<HostStatus[]>(qc, ['hosts'], (d) => patchHostStatusList(d, pings));
     patchQuery<HostListItem[]>(qc, ['hosts-v1'], (d) => patchHostListV1(d, pings));
     pings.forEach((u, id) => {
-      // An open host page: a result its state does not explain (the first
-      // result of a new host, up -> down) means state, reason and freshness
-      // are out of date, and only the server computes them.
+      // An open host page: a result its state does not explain (up -> down)
+      // or the first result of a new host, online or not, means state,
+      // reason and freshness are out of date, and only the server computes
+      // them.
       const detail = qc.getQueryData<HostDetail & { state?: string | null }>(['host', id]);
-      if (contradicts(detail?.state, u)) void qc.invalidateQueries({ queryKey: ['host', id] });
+      const firstResult = !!detail && detail.state === 'unknown' && !detail.latest;
+      if (firstResult || contradicts(detail?.state, u)) {
+        void qc.invalidateQueries({ queryKey: ['host', id] });
+      }
       patchQuery<HostDetail>(qc, ['host', id], (d) => patchHostDetail(d, u));
     });
   }

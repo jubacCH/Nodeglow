@@ -76,6 +76,25 @@ describe('applyLiveUpdates on an open host page', () => {
     expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toContainEqual(['host', 5]);
   });
 
+  it('refetches a new host when its first result is a failure', () => {
+    const qc = new QueryClient();
+    qc.setQueryData(['host', 7], { id: 7, state: 'unknown', latest: null });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    applyLiveUpdates(qc, new Map([[7, ping(7, false, null)]]), new Map());
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toContainEqual(['host', 7]);
+  });
+
+  it('does not refetch an unknown host with a result on every failed check', () => {
+    const qc = new QueryClient();
+    // Unknown for another reason (e.g. stale probe), already has a result.
+    qc.setQueryData(['host', 8], {
+      id: 8, state: 'unknown', latest: { online: false, latency_ms: null, timestamp: null },
+    });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    applyLiveUpdates(qc, new Map([[8, ping(8, false, null)]]), new Map());
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).not.toContainEqual(['host', 8]);
+  });
+
   it('only patches the latency while the state agrees', () => {
     const qc = new QueryClient();
     qc.setQueryData(['host', 6], { id: 6, state: 'up', latest: { online: true, latency_ms: 1, timestamp: null } });

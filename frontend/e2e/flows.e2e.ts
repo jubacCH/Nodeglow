@@ -76,3 +76,23 @@ test('host check results', async ({}, testInfo) => {
   await page.waitForLoadState('networkidle');
   await shot(page, testInfo, 'hosts-list');
 });
+
+test('host with a failing first check', async ({}, testInfo) => {
+  test.slow();
+  // A typo in the address: the first result is a failure, and the open page
+  // must show it without a reload instead of "no result yet".
+  const name = `${hostName(testInfo.project.name)} unreachable`;
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: 'Add host' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
+  await dialog.getByRole('textbox', { name: 'Hostname or IP' }).fill('does-not-exist.invalid');
+  await dialog.getByRole('combobox', { name: 'Check type' }).selectOption('http');
+  await dialog.getByRole('button', { name: 'Add host' }).click();
+  await page.waitForURL(/\/hosts\/\d+/);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+  const hero = page.locator('main').getByText('Down', { exact: true }).first();
+  await expect(hero).toBeVisible({ timeout: 150_000 });
+  await page.waitForLoadState('networkidle');
+  await shot(page, testInfo, 'host-detail-down');
+});

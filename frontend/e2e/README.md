@@ -8,7 +8,7 @@ exception or failed request (HTTP 4xx/5xx, network error) while it runs.
 
 ## Run it
 
-Needs Docker with Compose v2, Node 22 and `npm ci` in `frontend/`. Once:
+Needs Docker with Compose 2.24 or newer (`compose.e2e.yml` uses `!reset`/`!override`), Node 22 and `npm ci` in `frontend/`. Once:
 
 ```sh
 cd frontend
