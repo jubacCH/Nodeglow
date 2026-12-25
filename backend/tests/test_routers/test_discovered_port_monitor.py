@@ -161,3 +161,26 @@ async def test_monitor_ssl_next_to_an_http_port_uses_443():
         assert http_check_url(host, "http") == "http://10.0.0.90:8080"
         assert http_check_url(host, "https") == "https://10.0.0.90"
         assert https_target(host) == ("10.0.0.90", 443)
+
+
+async def test_monitor_ssl_next_to_an_http_check_on_8443_is_refused():
+    """The https check would take 8443 and move the http check to 80."""
+    async with make_client() as (client, sf):
+        host_id, dp_id = await _seed(sf, "http", 8443, 8443)
+        resp = await client.patch(f"/hosts/api/{host_id}/discovered-ports/{dp_id}",
+                                  json={"action": "monitor_ssl"})
+        assert resp.status_code == 409, resp.text
+        assert "HTTP check from port 8443" in resp.json()["error"]
+        host = await _host(sf, host_id)
+        assert (host.check_type, host.port) == ("http", 8443)
+
+
+async def test_unmonitor_ssl_that_had_the_port_leaves_http_on_its_default():
+    async with make_client() as (client, sf):
+        host_id, dp_id = await _seed(sf, "http,https", 8443, 8443)
+        resp = await client.patch(f"/hosts/api/{host_id}/discovered-ports/{dp_id}",
+                                  json={"action": "unmonitor_ssl"})
+        assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        assert (host.check_type, host.port) == ("http", None)
+        assert http_check_url(host, "http") == "http://10.0.0.90"

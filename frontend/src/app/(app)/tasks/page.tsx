@@ -14,7 +14,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { QueryState, formatAsOf } from '@/components/ui/QueryState';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Table, TableContainer, TBody, Td, Th, THead, Tr } from '@/components/ui/Table';
-import { get, patch, post } from '@/lib/api';
+import { apiErrorMessage, get, patch, post } from '@/lib/api';
 import { STATE_TEXT } from '@/lib/status';
 import { cn, timeAgo } from '@/lib/utils';
 import { useToastStore } from '@/stores/toast';
@@ -113,7 +113,7 @@ export default function TasksPage() {
       qc.invalidateQueries({ queryKey: ['nav-counts'] });
       toast.show('Updated', 'success');
     },
-    onError: () => toast.show('Action failed', 'error'),
+    onError: (e) => toast.show(apiErrorMessage(e, 'Action failed'), 'error'),
   });
 
   const scanAllMut = useMutation({
@@ -135,8 +135,9 @@ export default function TasksPage() {
         done += 1;
       }
       toast.show(`${items.length} items updated`, 'success');
-    } catch {
-      toast.show(`Stopped after ${done} of ${items.length} items — the next one failed`, 'error');
+    } catch (e) {
+      const reason = apiErrorMessage(e, '');
+      toast.show(`Stopped after ${done} of ${items.length} items — ${reason || 'the next one failed'}`, 'error');
     } finally {
       setBulkBusy(false);
       qc.invalidateQueries({ queryKey: ['tasks'] });

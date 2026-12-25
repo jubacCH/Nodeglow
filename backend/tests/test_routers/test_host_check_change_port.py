@@ -124,3 +124,101 @@ async def test_bulk_check_type_tcp_keeps_the_port():
             "ids": [host_id], "updates": {"check_type": "tcp"}})
         assert resp.status_code == 200, resp.text
         assert (await _host(sf, host_id)).port == 22
+
+
+@pytest.mark.parametrize("before,port,after", [
+    # Checks card turns on HTTP next to an HTTPS check on 8006: 8006 would go
+    # to http and the https check and its certificate would move to 443.
+    ("https", 8006, "http,https"),
+    ("https,icmp", 9443, "http,https,icmp"),
+    # The other way: an http check on 8443 would hand its port to https.
+    ("http", 8443, "http,https"),
+    # A plain tcp would take the web check's port.
+    ("http", 8080, "http,tcp"),
+])
+async def test_patch_that_would_move_a_web_check_is_refused(before, port, after):
+    async with make_client() as (client, sf):
+        host_id = await _seed(sf, before, port)
+        resp = await client.patch(f"/api/v1/hosts/{host_id}", json={"check_type": after})
+        assert resp.status_code == 409, resp.text
+        assert f"from port {port}" in resp.json()["detail"]
+        host = await _host(sf, host_id)
+        assert (host.check_type, host.port) == (before, port)
+        if "https" in before:
+            assert http_check_url(host, "https") == f"https://10.0.0.91:{port}"
+            assert https_target(host) == ("10.0.0.91", port)
+        else:
+            assert http_check_url(host, "http") == f"http://10.0.0.91:{port}"
+
+
+async def test_patch_refused_with_the_same_port_in_the_body():
+    async with make_client() as (client, sf):
+        host_id = await _seed(sf, "https", 8006)
+        resp = await client.patch(f"/api/v1/hosts/{host_id}",
+                                  json={"check_type": "http,https", "port": 8006})
+        assert resp.status_code == 409, resp.text
+        assert ((await _host(sf, host_id)).check_type) == "https"
+
+
+@pytest.mark.parametrize("before,port", [
+    # The added check does not take the port: nothing moves.
+    ("https", 8443),
+    ("http", 8080),
+    ("https", None),
+])
+async def test_second_web_check_that_moves_nothing_is_allowed(before, port):
+    async with make_client() as (client, sf):
+        host_id = await _seed(sf, before, port)
+        resp = await client.patch(f"/api/v1/hosts/{host_id}", json={"check_type": "http,https"})
+        assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        scheme = before
+        default = 443 if scheme == "https" else 80
+        assert (http_check_url(host, scheme) ==
+                f"{scheme}://10.0.0.91" + (f":{port}" if port and port != default else ""))
+
+
+@pytest.mark.parametrize("port,removed,kept", [
+    # The removed check had the port: it goes with it, the other stays put.
+    (8006, "http", "https"),
+    (8443, "https", "http"),
+])
+async def test_removing_the_web_check_that_had_the_port_keeps_the_other(port, removed, kept):
+    async with make_client() as (client, sf):
+        host_id = await _seed(sf, "http,https", port)
+        resp = await client.patch(f"/api/v1/hosts/{host_id}", json={"check_type": kept})
+        assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        assert host.port is None
+        assert http_check_url(host, kept) == f"{kept}://10.0.0.91"
+
+
+async def test_removing_the_web_check_without_the_port_keeps_it():
+    async with make_client() as (client, sf):
+        host_id = await _seed(sf, "http,https", 8006)
+        resp = await client.patch(f"/api/v1/hosts/{host_id}", json={"check_type": "http"})
+        assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        assert host.port == 8006
+        assert http_check_url(host, "http") == "http://10.0.0.91:8006"
+
+
+async def test_patch_with_a_new_port_is_the_operators_choice():
+    async with make_client() as (client, sf):
+        host_id = await _seed(sf, "https", 8006)
+        resp = await client.patch(f"/api/v1/hosts/{host_id}",
+                                  json={"check_type": "http,https", "port": 8080})
+        assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        assert (host.check_type, host.port) == ("http,https", 8080)
+
+
+async def test_bulk_to_one_web_check_keeps_it_on_its_port():
+    async with make_client() as (client, sf):
+        http_had_it = await _seed(sf, "http,https", 8006)
+        https_had_it = await _seed(sf, "http,https", 8443)
+        resp = await client.patch("/api/v1/hosts/bulk", json={
+            "ids": [http_had_it, https_had_it], "updates": {"check_type": "https"}})
+        assert resp.status_code == 200, resp.text
+        assert https_target(await _host(sf, http_had_it)) == ("10.0.0.91", 443)
+        assert https_target(await _host(sf, https_had_it)) == ("10.0.0.91", 8443)

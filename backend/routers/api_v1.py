@@ -1063,12 +1063,24 @@ async def bulk_update_hosts(
     if values and existing:
         cleared_ports: list[int] = []
         if "check_type" in values:
-            # A plain tcp check's port must not become a web check's port.
-            from utils.ping import port_after_check_change
-            cleared_ports = [hid for hid, ct, port in (await db.execute(
-                select(PingHost.id, PingHost.check_type, PingHost.port)
+            # A plain tcp check's port must not become a web check's port,
+            # and a web check that keeps running must keep its port.
+            from utils.ping import port_after_check_change, web_port_move
+            refused: list[dict] = []
+            for hid, name, ct, port in (await db.execute(
+                select(PingHost.id, PingHost.name, PingHost.check_type, PingHost.port)
                 .where(PingHost.id.in_(existing))
-            )).all() if port and port_after_check_change(ct, values["check_type"], port) is None]
+            )).all():
+                new_port = port_after_check_change(ct, values["check_type"], port)
+                if port and new_port is None:
+                    cleared_ports.append(hid)
+                moved = web_port_move(ct, port, values["check_type"], new_port)
+                if moved:
+                    refused.append({"id": hid, "name": name, "reason": moved})
+            if refused:
+                names = ", ".join(r["name"] for r in refused[:5]) + (" …" if len(refused) > 5 else "")
+                raise HTTPException(409, f"Not changed: the new checks would move a web check to "
+                                         f"another port on {names}. {refused[0]['reason']}")
         await db.execute(update(PingHost).where(PingHost.id.in_(existing)).values(**values))
         if cleared_ports:
             await db.execute(update(PingHost).where(PingHost.id.in_(cleared_ports)).values(port=None))
@@ -1103,6 +1115,7 @@ async def update_host(
         raise HTTPException(404, "Host not found")
     body = await request.json()
     old_check_type = host.check_type
+    old_port = host.port
     if "hostname" in body and (body["hostname"] or "") != host.hostname:
         hostname = (body["hostname"] or "").strip()
         if not hostname:
@@ -1146,6 +1159,14 @@ async def update_host(
         if port != host.port:
             changes["port"] = {"from": _audit_value(host.port), "to": _audit_value(port)}
             host.port = port
+    if "check_type" in body and ("port" not in body or host.port == old_port):
+        # A web check that keeps running must keep its port; a port the
+        # request changes on purpose is the operator's choice.
+        from utils.ping import web_port_move
+        moved = web_port_move(old_check_type, old_port, host.check_type, host.port)
+        if moved:
+            await db.rollback()
+            raise HTTPException(409, moved)
     # Reset port_error state when check types change. The scheduler's
     # hysteresis streaks have to go with it — they describe the old check set,
     # and a stale fail streak would re-latch the flag on the next cycle.

@@ -528,7 +528,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   would take it). On upgrade, ports that unmonitoring or removing the TCP
   check left behind in 2.0.0 are cleared where the audit log shows
   that origin; ports entered by hand stay. The certificate detail and
-  refresh, and probe agents, follow the same port rule.
+  refresh, and probe agents, follow the same port rule. A check change that
+  would move a web check that keeps running onto another port is refused
+  with the reason: turning on HTTP next to an HTTPS check on 8006, "Monitor
+  SSL" next to an HTTP check on 8443, or adding a plain TCP check to a web
+  check with a port. Removing the web check that has the port takes the port
+  with it, so the other web check stays on its default. After a rollback to
+  2.0.0, TCP checks of discovered ports monitored under this version can be
+  removed on the host's checks card only, not from the discovered ports list.
 - Redfish: power supplies were never read, so a power supply the BMC reports
   as Warning or Critical stayed green; they are now listed on the detail page
   and raise an incident. A fault the BMC reports only in the health rollup

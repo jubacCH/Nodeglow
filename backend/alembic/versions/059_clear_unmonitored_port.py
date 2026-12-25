@@ -121,17 +121,20 @@ def _clear(bind) -> list[int]:
         )).all()
         if "tcp" not in _types(check_type)
     ]
+    if not hosts:
+        return []
+    # One pass over the log for all hosts: audit_logs has no index on the
+    # target, so a query per host would scan the whole table each time.
+    events: dict[int, list] = {host_id: [] for host_id, _ in hosts}
+    for target_id, action, raw in bind.execute(sa.text(
+        "SELECT target_id, action, details FROM audit_logs WHERE target_type = 'host' "
+        "AND action IN :actions ORDER BY id"
+    ).bindparams(sa.bindparam("actions", expanding=True)), {"actions": list(_ACTIONS)}):
+        if target_id in events:
+            events[target_id].append((action, _details(raw)))
     cleared = []
     for host_id, port in hosts:
-        events = [
-            (action, _details(raw))
-            for action, raw in bind.execute(sa.text(
-                "SELECT action, details FROM audit_logs WHERE target_type = 'host' "
-                "AND target_id = :h AND action IN :actions ORDER BY id"
-            ).bindparams(sa.bindparam("actions", expanding=True)),
-                {"h": host_id, "actions": list(_ACTIONS)}).all()
-        ]
-        if _left_by_unmonitor(port, events):
+        if _left_by_unmonitor(port, events[host_id]):
             bind.execute(sa.text("UPDATE ping_hosts SET port = NULL WHERE id = :h AND port = :p"),
                          {"h": host_id, "p": port})
             cleared.append(host_id)

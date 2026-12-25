@@ -441,13 +441,59 @@ def port_after_check_change(old_check_type: str | None, new_check_type: str | No
     or not a web check remains: no other check reads the field then
     (``tcp:PORT`` carries its own port), and left behind it would become the
     port of a web check added now or later and move it onto e.g. port 22.
+
+    Likewise, removing the web check that owns the field from a host with
+    both ``http`` and ``https`` takes the port with it, so the other web check
+    stays on its default port instead of moving onto the removed one's.
     """
     def types(ct):
         return {t.strip().lower() for t in (ct or "").split(",") if t.strip()}
     old, new = types(old_check_type), types(new_check_type)
     if port and "tcp" in old and "tcp" not in new:
         return None
+    web = {"http", "https"}
+    if port and web <= old and (new & web) and not web <= new \
+            and web_port_move(old_check_type, port, new_check_type, port):
+        return None
     return port
+
+
+def web_port_move(old_check_type: str | None, old_port: int | None,
+                  new_check_type: str | None, new_port: int | None) -> str | None:
+    """Why a check change would move an existing web check, else None.
+
+    The port field has one owner (see :func:`http_port`), so a change can
+    silently take it from a web check that keeps running: turning on ``http``
+    next to an ``https`` check on 8006 gives 8006 to http and moves https to
+    443, adding a plain ``tcp`` moves a web check to its default port. Such a
+    change is refused with this text instead, which names the check, both
+    ports and what to do. Web checks that are added or removed are fine.
+    """
+    from types import SimpleNamespace
+
+    def types(ct):
+        return {t.strip().lower() for t in (ct or "").split(",") if t.strip()}
+    old_t, new_t = types(old_check_type), types(new_check_type)
+    before = SimpleNamespace(check_type=old_check_type, port=old_port)
+    after = SimpleNamespace(check_type=new_check_type, port=new_port)
+    for scheme in ("http", "https"):
+        if scheme not in old_t or scheme not in new_t:
+            continue
+        default = 443 if scheme == "https" else 80
+        was = http_port(before, scheme) or default
+        now = http_port(after, scheme) or default
+        if was == now:
+            continue
+        name = scheme.upper()
+        if "tcp" in new_t and "tcp" not in old_t:
+            hint = (f"Add the TCP check as tcp:PORT, which carries its own port and leaves "
+                    f"port {was} to the {name} check.")
+        else:
+            hint = ("A host has one port field for its web checks: with both HTTP and HTTPS it "
+                    "is the HTTPS port for 443 and 8443 and the HTTP port otherwise. Add the "
+                    "other web check as a separate host.")
+        return f"This change would move the {name} check from port {was} to port {now}. {hint}"
+    return None
 
 
 def _url_host(hostname: str) -> str:
