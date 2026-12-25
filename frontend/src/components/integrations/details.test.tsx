@@ -174,14 +174,14 @@ describe('integration detail views', () => {
     expect(t).toContain('BUNDLE_OOKLA=1');
     expect(t).toContain('Server ID | 12345');
     expect(t).toContain('Distance | 852 km');
-    expect(t).toContain('speedtest-cli --list');
+    expect(t).toContain('docker compose exec nodeglow speedtest-cli --secure --list');
   });
 
   it('speedtest with a measured ping shows no explanation', () => {
     const t = text(SpeedtestDetail, { ...speedtest, tool: 'speedtest-cli' });
     expect(t).toContain(`${speedtest.ping_ms.toFixed(1)} | ms | Ping`);
     expect(t).not.toContain('Not measured');
-    expect(t).not.toContain('speedtest-cli --list');
+    expect(t).not.toContain('--list');
   });
 
   it('speedtest from the Ookla CLI or an older reading does not blame speedtest-cli', () => {
