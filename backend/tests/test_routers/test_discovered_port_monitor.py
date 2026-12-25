@@ -90,6 +90,8 @@ async def test_second_port_next_to_plain_tcp_gets_its_own_check():
     ("https", 8443, ("10.0.0.90", 8443)),
     # The port belongs to the plain tcp check; the certificate is on 443.
     ("https,icmp,tcp", 22, ("10.0.0.90", 443)),
+    # The port belongs to the http check; the certificate is on 443.
+    ("http,https", 8080, ("10.0.0.90", 443)),
 ])
 @pytest.mark.parametrize("method,path", [
     ("get", "/api/ssl/detail/{id}"),
@@ -126,5 +128,20 @@ async def test_monitor_ssl_after_removing_the_tcp_check_uses_443():
         assert resp.status_code == 200, resp.text
         host = await _host(sf, host_id)
         assert (host.check_type, host.port) == ("https,icmp", None)
+        assert http_check_url(host, "https") == "https://10.0.0.90"
+        assert https_target(host) == ("10.0.0.90", 443)
+
+
+async def test_monitor_ssl_next_to_an_http_port_uses_443():
+    """An http check on 8080 gets an https check from "Monitor SSL" on 443:
+    the http check stays on 8080, the https check and certificate use 443."""
+    async with make_client() as (client, sf):
+        host_id, dp_id = await _seed(sf, "http", 8080, 443)
+        resp = await client.patch(f"/hosts/api/{host_id}/discovered-ports/{dp_id}",
+                                  json={"action": "monitor_ssl"})
+        assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        assert (host.check_type, host.port) == ("http,https", 8080)
+        assert http_check_url(host, "http") == "http://10.0.0.90:8080"
         assert http_check_url(host, "https") == "https://10.0.0.90"
         assert https_target(host) == ("10.0.0.90", 443)

@@ -336,7 +336,7 @@ async fn execute(
             // HTTP uses the hostname, not the IP: certificates and virtual
             // hosts are keyed on the name. Same rule as the backend.
             let host = http_target(assignment)?;
-            let port = http_port(&assignment.check_type, assignment.port);
+            let port = http_port(ct, &assignment.check_type, assignment.port);
             let url = build_http_url(ct, &host, port)?;
             run_http(client, &url, timeout).await
         }
@@ -580,16 +580,24 @@ async fn run_http(
     }
 }
 
-/// The port an http/https check uses: the assigned one, unless the host also
-/// has a plain `tcp` check, which the port then belongs to (port discovery
-/// sets hosts up that way, e.g. 22 next to https). `tcp:PORT` carries its own
-/// port. Same rule as the backend's `http_port()`.
-pub fn http_port(check_type: &str, port: Option<u16>) -> Option<u16> {
-    if parse_check_types(check_type).iter().any(|t| t == "tcp") {
-        None
-    } else {
-        port
+/// The port the `scheme` (http/https) check uses: the assigned one, unless
+/// the host also has a plain `tcp` check, which the port then belongs to (port
+/// discovery sets hosts up that way, e.g. 22 next to https). `tcp:PORT`
+/// carries its own port. With both `http` and `https` the port belongs to one
+/// of them: https for 443 and 8443, http for any other; the other keeps its
+/// default. Same rule as the backend's `http_port()`.
+pub fn http_port(scheme: &str, check_type: &str, port: Option<u16>) -> Option<u16> {
+    let types = parse_check_types(check_type);
+    if types.iter().any(|t| t == "tcp") {
+        return None;
     }
+    let port = port?;
+    let both = types.iter().any(|t| t == "http") && types.iter().any(|t| t == "https");
+    if !both {
+        return Some(port);
+    }
+    let owner = if port == 443 || port == 8443 { "https" } else { "http" };
+    (scheme == owner).then_some(port)
 }
 
 /// Build the URL for an `http`/`https` check. A hostname that is already a URL
@@ -1021,11 +1029,22 @@ mod tests {
 
     #[test]
     fn http_port_leaves_the_port_to_a_plain_tcp_check() {
-        assert_eq!(http_port("https", Some(8443)), Some(8443));
-        assert_eq!(http_port("https,icmp,tcp", Some(22)), None);
-        assert_eq!(http_port("http, TCP", Some(22)), None);
-        assert_eq!(http_port("http,tcp:22", Some(8080)), Some(8080));
-        assert_eq!(http_port("https", None), None);
+        assert_eq!(http_port("https", "https", Some(8443)), Some(8443));
+        assert_eq!(http_port("https", "https,icmp,tcp", Some(22)), None);
+        assert_eq!(http_port("http", "http, TCP", Some(22)), None);
+        assert_eq!(http_port("http", "http,tcp:22", Some(8080)), Some(8080));
+        assert_eq!(http_port("https", "https", None), None);
+    }
+
+    #[test]
+    fn http_port_goes_to_one_scheme_when_a_host_has_both() {
+        assert_eq!(http_port("http", "http,https", Some(8080)), Some(8080));
+        assert_eq!(http_port("https", "http,https", Some(8080)), None);
+        assert_eq!(http_port("http", "http,https,icmp", Some(8443)), None);
+        assert_eq!(http_port("https", "http,https,icmp", Some(8443)), Some(8443));
+        assert_eq!(http_port("http", "http,https", Some(443)), None);
+        assert_eq!(http_port("https", "http,https", Some(443)), Some(443));
+        assert_eq!(http_port("https", "http,https,tcp", Some(22)), None);
     }
 
     #[test]

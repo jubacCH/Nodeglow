@@ -397,19 +397,37 @@ async def get_ssl_expiry_days(hostname: str, port: int = 443) -> int | None:
 
 # ── Dispatcher ─────────────────────────────────────────────────────────────────
 
-def http_port(host: "PingHost") -> int | None:
+# Ports that, on a host with both web checks, belong to the https check.
+_TLS_PORTS = frozenset({443, 8443})
+
+
+def http_port(host: "PingHost", scheme: str | None = None) -> int | None:
     """The host's port as far as its http/https checks use it, else None.
 
     A host has one port field. With a plain ``tcp`` check it belongs to that
     check (port discovery sets it so, e.g. 22 next to an https check), so the
     web checks keep their scheme's default port then; ``tcp:PORT`` carries
     its own port and leaves the field to the web checks.
+
+    With both ``http`` and ``https`` the field belongs to one of them only,
+    the other keeps its default port: to https for 443 and 8443, to http for
+    any other port. So an http check on 8080 stays there when "monitor SSL"
+    adds an https check next to it, and that check reads 443.
+
+    ``scheme`` asks for one check ("http" or "https"); without it, the port
+    is returned if any web check of the host uses it.
     """
     port = getattr(host, "port", None)
     if not port:
         return None
-    types = [t.strip().lower() for t in (host.check_type or "").split(",")]
-    return None if "tcp" in types else int(port)
+    types = {t.strip().lower() for t in (host.check_type or "").split(",")}
+    if "tcp" in types:
+        return None
+    port = int(port)
+    if scheme is None or not {"http", "https"} <= types:
+        return port
+    owner = "https" if port in _TLS_PORTS else "http"
+    return port if scheme == owner else None
 
 
 def port_after_check_change(old_check_type: str | None, new_check_type: str | None,
@@ -454,7 +472,7 @@ def http_base_url(host: "PingHost", ct: str) -> str:
     cut = min((i for i in (hostname.find(c) for c in "/?#") if i >= 0), default=len(hostname))
     hostname, rest = hostname[:cut], hostname[cut:]
     netloc = _url_host(hostname)
-    port = http_port(host)
+    port = http_port(host, scheme)
     try:
         has_port = urlsplit(f"//{netloc}").port is not None
     except ValueError:

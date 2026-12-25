@@ -509,7 +509,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - HTTP and HTTPS checks ignored the host's port: a host with Port 8080 was
   checked on port 80 (or 443) and showed as down. They now use the port
   unless it belongs to a plain TCP check on the same host, as port discovery
-  sets it up; a full URL with its own port still wins. IPv6 addresses are
+  sets it up; a full URL with its own port still wins. A host with both an
+  HTTP and an HTTPS check gives the port to one of them and the other keeps
+  its default: 443 and 8443 go to HTTPS, any other port to HTTP. So "Monitor
+  SSL" next to an HTTP check on 8080 checks the certificate on 443. On
+  upgrade, such a host with a port moves that one check onto it; check the
+  port field of hosts with both checks. IPv6 addresses are
   put in brackets. The certificate expiry check reads the certificate from
   the same port. Monitoring a discovered port on a host whose web check has
   a port adds a TCP check with its own port instead of taking that port.

@@ -286,6 +286,36 @@ def test_http_check_url_port_keeps_path_option():
 def test_http_port(check_type, port, expected):
     assert ping.http_port(FakeHost(check_type=check_type, port=port)) == expected
 
+
+@pytest.mark.parametrize("check_type,port,http,https", [
+    # Both web checks: the port field belongs to one of them, the other keeps
+    # its scheme's default port.
+    ("http,https", 8080, 8080, None),
+    ("http,https,icmp", 8443, None, 8443),
+    ("http,https", 443, None, 443),
+    ("http,https", 80, 80, None),
+    ("http,https,tcp", 22, None, None),
+    ("http,https,tcp:22", 8080, 8080, None),
+    # One web check: the port is its own.
+    ("https", 8080, 8080, 8080),
+    ("http", 8443, 8443, 8443),
+])
+def test_http_port_per_scheme(check_type, port, http, https):
+    host = FakeHost(check_type=check_type, port=port)
+    assert ping.http_port(host, "http") == http
+    assert ping.http_port(host, "https") == https
+
+
+@pytest.mark.parametrize("check_type,port,http_url,https_url", [
+    ("http,https", 8080, "http://web.example.test:8080", "https://web.example.test"),
+    ("http,https", 8443, "http://web.example.test", "https://web.example.test:8443"),
+    ("http,https", None, "http://web.example.test", "https://web.example.test"),
+])
+def test_http_check_url_with_both_schemes(check_type, port, http_url, https_url):
+    host = FakeHost(hostname="web.example.test", check_type=check_type, port=port)
+    assert ping.http_check_url(host, "http") == http_url
+    assert ping.http_check_url(host, "https") == https_url
+
 # ── wired into check_host ────────────────────────────────────────────────────
 
 async def test_check_host_applies_host_options_and_reports_errors():
@@ -341,6 +371,9 @@ async def test_check_host_tcp_failure_reason():
     ("https://web.example.test/app", "https", None, ("web.example.test", 443)),
     ("status.example.test/health", "https", 8443, ("status.example.test", 8443)),
     ("status.example.test/health", "https", None, ("status.example.test", 443)),
+    # Next to an http check on its own port the certificate stays on 443.
+    ("web.example.test", "http,https", 8080, ("web.example.test", 443)),
+    ("web.example.test", "http,https", 8443, ("web.example.test", 8443)),
 ])
 def test_https_target(hostname, check_type, port, target):
     assert ping.https_target(FakeHost(hostname=hostname, check_type=check_type, port=port)) == target
