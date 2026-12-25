@@ -35,13 +35,24 @@ written after the previous collection, which came with the previous heartbeat.
   already stored. Until then the lines keep their own times, as before this
   check.
 
+- Hold: two suspicious batches in a row are not enough for a collector. The
+  agent only sends a batch when it has lines, its own lines at the configured
+  levels are rare on a server, and Windows Event Forwarding delivers in
+  bursts, so two batches of only forwarded events in a row are normal (second
+  review of #229). The agent's own lines carry no channel, so the server
+  cannot tell them apart. Instead a batch within the tolerance is remembered
+  (``agents.clock_ok_at``), and for ``HOLD`` after it no batch counts as a
+  clock that is off, not even as a suspicion. A clock that is off never sends
+  a batch within the tolerance, so it is still found by two batches once the
+  hold has passed.
+
 An off clock is stored on the agent and shown, and its batches are shifted by
 the offset, which keeps the order and the spacing of their lines. A batch
 within the tolerance clears both.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Iterable, Optional
 
@@ -57,6 +68,12 @@ AGREE = MAX_BEHIND
 # A stored offset is rewritten only when it moved by more than this, so a
 # skewed agent does not cause a write per batch.
 REWRITE_STEP = 30
+# After a batch within the tolerance, no batch counts as a clock that is off
+# for this long: a collector sends its own lines in time now and then.
+HOLD = 6 * 3600
+# ``agents.clock_ok_at`` is rewritten only when it is older than this, so an
+# agent whose clock is right does not cause a write per batch.
+OK_REFRESH = 600
 
 
 def _seconds_from(ts: Optional[datetime], now: datetime) -> Optional[float]:
@@ -94,19 +111,57 @@ class Verdict:
     offset: Optional[int]    # agents.clock_offset_seconds after the batch
     suspect: Optional[int]   # agents.clock_suspect_seconds after the batch
     shift: float             # seconds to take off the batch's times
+    # The batch was within the tolerance (sets agents.clock_ok_at).
+    in_time: bool = field(default=False, compare=False)
+
+
+def _held(ok_at: Optional[datetime], now: datetime) -> bool:
+    """A batch within the tolerance came less than ``HOLD`` ago."""
+    if ok_at is None:
+        return False
+    try:
+        # A time ahead of now (the server's clock was set back) holds nothing.
+        return timedelta(0) <= now - ok_at < timedelta(seconds=HOLD)
+    except OverflowError:
+        return False
 
 
 def judge(measured: Optional[float], now: datetime, previous_seen: Optional[datetime],
           stored: Optional[int], suspect: Optional[int],
-          oldest: Optional[float] = None) -> Verdict:
+          oldest: Optional[float] = None,
+          ok_at: Optional[datetime] = None) -> Verdict:
     """What a log batch whose newest line is ``measured`` seconds off ``now``
     (and its oldest ``oldest``; the newest when not given) says about the
-    agent's clock, given its previous heartbeat and what the earlier batches
-    said."""
+    agent's clock, given its previous heartbeat, what the earlier batches
+    said and when the last batch within the tolerance came (``ok_at``)."""
     if measured is None:  # no usable time: nothing learnt
         return Verdict(stored, suspect, 0.0)
     if oldest is None:
         oldest = measured
+    verdict = _judge_off(measured, now, previous_seen, stored, suspect, oldest)
+    if not verdict.in_time and _held(ok_at, now):
+        # Off so soon after a batch in time: lines forwarded from another
+        # machine, not this agent's clock. Kept as they came (future lines
+        # are still clamped one by one).
+        return Verdict(None, None, 0.0)
+    return verdict
+
+
+def needs_ok_write(ok_at: Optional[datetime], verdict: Verdict, now: datetime) -> bool:
+    """Whether ``agents.clock_ok_at`` should be set to ``now``."""
+    if not verdict.in_time:
+        return False
+    if ok_at is None:
+        return True
+    try:
+        age = now - ok_at
+        return age < timedelta(0) or age >= timedelta(seconds=OK_REFRESH)
+    except OverflowError:
+        return True
+
+
+def _judge_off(measured: float, now: datetime, previous_seen: Optional[datetime],
+               stored: Optional[int], suspect: Optional[int], oldest: float) -> Verdict:
     if oldest > MAX_AHEAD:
         shift = measured
         if previous_seen is not None:
@@ -123,7 +178,7 @@ def judge(measured: Optional[float], now: datetime, previous_seen: Optional[date
         # machine that is. Its future lines are clamped one by one.
         return Verdict(stored, _bounded(shift), 0.0)
     if measured >= -MAX_BEHIND:
-        return Verdict(None, None, 0.0)
+        return Verdict(None, None, 0.0, in_time=True)
     if previous_seen is not None:
         try:
             newest = now + timedelta(seconds=measured)
@@ -132,7 +187,7 @@ def judge(measured: Optional[float], now: datetime, previous_seen: Optional[date
         # Written after the previous collection: a long report interval or
         # a pause of the agent, not its clock.
         if newest is not None and newest >= previous_seen - timedelta(seconds=MAX_BEHIND):
-            return Verdict(None, None, 0.0)
+            return Verdict(None, None, 0.0, in_time=True)
     for earlier in (stored, suspect):
         if earlier is not None and earlier < 0 and abs(_bounded(measured) - earlier) <= AGREE:
             return Verdict(_bounded(measured), None, measured)

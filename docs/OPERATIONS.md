@@ -459,11 +459,9 @@ log batch:
   time, e.g. a forwarded Windows event from a machine whose clock is ahead,
   does not count; such a line alone is stored at the time it arrived. A batch
   made only of such forwarded events looks like a clock ahead, which is why
-  one batch is not enough: a collector whose batches alternate between those
-  events and its own lines in time is never reported. A collector that only
-  forwards events (e.g. `log_channels = ForwardedEvents`) from one machine
-  whose clock is ahead is reported as ahead itself; fix the source machine's
-  clock.
+  one batch is not enough. A collector that only forwards events (e.g.
+  `log_channels = ForwardedEvents`) from one machine whose clock is ahead is
+  reported as ahead itself; fix the source machine's clock.
 - **Behind**: lines can be old for good reasons. With a long report interval
   (`interval`) a line can be written right after the previous collection, and
   forwarded Windows events (`ForwardedEvents`) keep the source machine's time
@@ -472,6 +470,15 @@ log batch:
   heartbeat**, and only once a second such batch agrees with it, or one batch
   while that offset is already known. A single late batch is stored with its
   own times and changes nothing.
+- **Hold after a batch in time**: for **6 hours** after a batch within the
+  tolerance, no batch counts as off, neither ahead nor behind. A Windows Event
+  Forwarding collector sends its own lines rarely and forwarded events in
+  bursts, so several batches of only forwarded events can come in a row; as
+  long as one of its own lines (or of a source in time) arrives at least every
+  6 hours, a collector with a correct clock is never reported. A clock that is
+  off sends no batch in time, so it is still found by two batches once the 6
+  hours have passed. A collector that goes longer than 6 hours without a line
+  in time can be reported until the next one arrives.
 
 An agent whose clock is off:
 
@@ -484,7 +491,9 @@ An agent whose clock is off:
 
 A clock less than 30 minutes behind is not detected, and neither is a clock
 ahead in a batch that also carries an older line (e.g. a late forwarded
-event); the next two batches of only its own lines detect it. Until a clock
+event); the next two batches of only its own lines detect it. A clock that
+goes off within 6 hours of a batch in time is detected only once those 6
+hours have passed. Until a clock
 is confirmed (the first batch off), its lines are handled as before the
 check: lines ahead are stored at the time they arrived, lines behind keep
 their own times.

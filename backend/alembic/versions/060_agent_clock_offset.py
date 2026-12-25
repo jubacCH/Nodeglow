@@ -3,7 +3,9 @@
 ``agents.clock_offset_seconds``: how far the agent's clock is off, as its
 last log batch showed (positive: ahead); NULL while it is within the
 tolerance. ``agents.clock_suspect_seconds``: a first batch that looked
-off, waiting for a second one to agree. ``agents.previous_seen``: the
+off, waiting for a second one to agree. ``agents.clock_ok_at``: when a
+batch was last within the tolerance, which holds off a suspicion for some
+hours. ``agents.previous_seen``: the
 heartbeat before ``last_seen``, which bounds how old a batch's lines can be.
 
 Revision ID: 060
@@ -25,6 +27,7 @@ def _has_column(table: str, column: str) -> bool:
 _COLUMNS = (
     ("clock_offset_seconds", sa.Integer),
     ("clock_suspect_seconds", sa.Integer),
+    ("clock_ok_at", sa.DateTime),
     ("previous_seen", sa.DateTime),
 )
 

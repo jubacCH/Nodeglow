@@ -62,6 +62,10 @@ class Agent(TenantScoped, Base):
     # off, or forwarded lines from another machine. It counts once the next
     # such batch agrees.
     clock_suspect_seconds = Column(Integer, nullable=True)
+    # When a log batch was last within the tolerance: for some hours after
+    # it no batch counts as a clock that is off (a collector's forwarded
+    # events).
+    clock_ok_at = Column(DateTime, nullable=True)
     last_seen  = Column(DateTime, nullable=True)
     # The heartbeat before last_seen: with a correct clock, the lines of a log
     # batch were written after it (services.agent_clock).

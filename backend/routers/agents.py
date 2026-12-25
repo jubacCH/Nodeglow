@@ -842,9 +842,9 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
     oldest, measured = agent_clock.batch_offsets(own_times, now)
     verdict = agent_clock.judge(measured, now, agent.previous_seen,
                                 agent.clock_offset_seconds, agent.clock_suspect_seconds,
-                                oldest=oldest)
+                                oldest=oldest, ok_at=agent.clock_ok_at)
     shift = verdict.shift
-    await _store_clock_offset(agent, verdict)
+    await _store_clock_offset(agent, verdict, now)
 
     for entry in batch:
         if not isinstance(entry, dict):
@@ -908,25 +908,32 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
     return {"ok": True, "count": count, "dropped": sum(dropped.values())}
 
 
-async def _store_clock_offset(agent: Agent, verdict: "agent_clock.Verdict") -> None:
+async def _store_clock_offset(agent: Agent, verdict: "agent_clock.Verdict",
+                              now: datetime) -> None:
     """Keep the measured clock offset (and a first suspicion of a clock
-    that is off) on the agent, writing only on a change; a failed write costs the
-    warning, never the batch."""
+    that is off, and when a batch was last in time) on the agent, writing
+    only on a change; a failed write costs the warning, never the batch."""
     offset_changed = agent_clock.needs_write(agent.clock_offset_seconds, verdict.offset)
-    if not offset_changed and not agent_clock.needs_write(agent.clock_suspect_seconds,
-                                                          verdict.suspect):
+    values: dict = {}
+    if offset_changed or agent_clock.needs_write(agent.clock_suspect_seconds, verdict.suspect):
+        values.update(clock_offset_seconds=verdict.offset,
+                      clock_suspect_seconds=verdict.suspect)
+    if agent_clock.needs_ok_write(agent.clock_ok_at, verdict, now):
+        values["clock_ok_at"] = now
+    if not values:
         return
     if offset_changed and verdict.offset is not None:
-        logger.warning("Agent %d: its clock is off by %+d s; its log times are "
-                       "corrected by that", agent.id, verdict.offset)
+        # Once per appearance; a confirmed offset is re-measured on every
+        # batch and moves by up to one report interval.
+        log = logger.warning if agent.clock_offset_seconds is None else logger.debug
+        log("Agent %d: its clock is off by %+d s; its log times are "
+            "corrected by that", agent.id, verdict.offset)
     try:
         async with AsyncSessionLocal() as db:
-            await db.execute(update(Agent).where(Agent.id == agent.id)
-                             .values(clock_offset_seconds=verdict.offset,
-                                     clock_suspect_seconds=verdict.suspect))
+            await db.execute(update(Agent).where(Agent.id == agent.id).values(**values))
             await db.commit()
-        agent.clock_offset_seconds = verdict.offset
-        agent.clock_suspect_seconds = verdict.suspect
+        for name, value in values.items():
+            setattr(agent, name, value)
     except Exception:
         logger.warning("Agent %d: storing its clock offset failed", agent.id, exc_info=True)
 

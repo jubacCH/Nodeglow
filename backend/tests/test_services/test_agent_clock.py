@@ -123,3 +123,35 @@ def test_agent_time_applies_the_offset_and_still_bounds_it():
     assert syslog.agent_time(ts, NOW, 30 * 24 * 3600) == NOW
     assert syslog.agent_time(ts, NOW, 1e15) == NOW
     assert syslog.agent_time("garbage", NOW, -3600) == NOW
+
+
+def test_no_batch_counts_as_off_for_a_while_after_one_in_time():
+    recent = NOW - timedelta(seconds=agent_clock.HOLD - 60)
+    past = NOW - timedelta(seconds=agent_clock.HOLD + 60)
+    # Ahead and behind, suspicion and confirmation: all held off.
+    assert agent_clock.judge(3600.0, NOW, NOW, None, 3600, ok_at=recent) == \
+        agent_clock.Verdict(None, None, 0.0)
+    assert agent_clock.judge(3600.0, NOW, NOW, None, None, ok_at=recent) == \
+        agent_clock.Verdict(None, None, 0.0)
+    assert agent_clock.judge(-10800.0, NOW, NOW, None, -10800, ok_at=recent) == \
+        agent_clock.Verdict(None, None, 0.0)
+    # Once the hold has passed, a clock that is off is found again.
+    assert agent_clock.judge(3600.0, NOW, NOW, None, 3600, ok_at=past).offset == 3600
+    assert agent_clock.judge(-10800.0, NOW, NOW, None, -10800, ok_at=past).offset == -10800
+    # A time ahead of the server's (its clock was set back) holds nothing.
+    assert agent_clock.judge(3600.0, NOW, NOW, None, 3600,
+                             ok_at=NOW + timedelta(hours=1)).offset == 3600
+
+
+def test_a_batch_in_time_is_remembered_without_a_write_per_batch():
+    in_time = _judge(-10.0)
+    assert in_time.in_time
+    assert not _judge(3600.0).in_time
+    # Written after the previous collection with a long interval: in time too.
+    assert _judge(-3590.0, previous_ago=3600).in_time
+    assert agent_clock.needs_ok_write(None, in_time, NOW)
+    assert not agent_clock.needs_ok_write(NOW - timedelta(seconds=60), in_time, NOW)
+    assert agent_clock.needs_ok_write(
+        NOW - timedelta(seconds=agent_clock.OK_REFRESH), in_time, NOW)
+    assert agent_clock.needs_ok_write(NOW + timedelta(hours=1), in_time, NOW)
+    assert not agent_clock.needs_ok_write(None, _judge(3600.0), NOW)

@@ -16,7 +16,8 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   is ahead does not count), or more than 30 minutes behind the agent's previous
   heartbeat, in two batches in a row, or in one while that offset is already
   known (so a long report interval or forwarded events are not mistaken for a
-  wrong clock), the agent list, the agent page and the host's agent card
+  wrong clock), and not within 6 hours of a batch in time (so a Windows Event
+  Forwarding collector is not flagged between its own lines), the agent list, the agent page and the host's agent card
   show "Clock is 3 h behind the server", and the batch's log lines are stored
   at the time they arrived instead of hours in the past, where recent log
   views and log alert rules did not see them.

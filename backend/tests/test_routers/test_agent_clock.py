@@ -16,10 +16,10 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from models.agent import Agent
-from services import syslog
+from services import agent_clock, syslog
 from services.tenancy import system_scope
 from tests.test_routers.test_probe_syslog_relay_api import _env, _relay, _report
 
@@ -231,3 +231,50 @@ async def test_one_absurd_line_does_not_push_a_clock_ahead_into_the_past():
         assert second["timestamp"] - first["timestamp"] == timedelta(seconds=20)
         # Near the receive time, not an hour or decades before it.
         assert abs((second["timestamp"] - second["received_at"]).total_seconds()) <= 40
+
+
+async def test_a_collector_in_time_is_not_flagged_between_its_own_lines():
+    async with _env() as (client, sf, captured):
+        # Second review of #229: a collector with a correct clock sends its
+        # own lines rarely and forwarded events from a machine an hour ahead
+        # in bursts, so several such batches come in a row.
+        await _heartbeat(client, sf, timedelta(seconds=30))
+        await _send(client, [datetime.utcnow() - timedelta(seconds=5)])
+        for kind in ("fwd", "fwd", "own", "fwd", "fwd", "fwd", "own"):
+            captured.clear()
+            await _heartbeat(client, sf, timedelta(seconds=30))
+            if kind == "fwd":
+                ahead = datetime.utcnow() + timedelta(hours=1)
+                await _send(client, [ahead - timedelta(seconds=10), ahead])
+                assert all(c["timestamp"] == c["received_at"] for c in captured)
+            else:
+                logged = datetime.utcnow() - timedelta(seconds=5)
+                await _send(client, [logged])
+                assert captured[0]["timestamp"] == logged
+            assert await _clock(client) is None, kind
+        # Late forwarded batches in a row do not count as behind either.
+        for _ in range(3):
+            await _heartbeat(client, sf, timedelta(seconds=30))
+            await _send(client, [datetime.utcnow() - timedelta(hours=2)])
+            assert await _clock(client) is None
+
+
+async def test_a_clock_that_goes_off_is_found_once_the_hold_has_passed():
+    async with _env() as (client, sf, captured):
+        await _heartbeat(client, sf, timedelta(seconds=30))
+        await _send(client, [datetime.utcnow() - timedelta(seconds=5)])
+        async with sf() as s:
+            with system_scope("test: last batch in time", audit=False):
+                (ok_at,) = (await s.execute(select(Agent.clock_ok_at)
+                                            .where(Agent.id == AGENT_ID))).one()
+                assert ok_at is not None
+                await s.execute(update(Agent).where(Agent.id == AGENT_ID).values(
+                    clock_ok_at=datetime.utcnow()
+                    - timedelta(seconds=agent_clock.HOLD + 60)))
+                await s.commit()
+        for expected_set in (False, True):
+            await _heartbeat(client, sf, timedelta(seconds=30))
+            ahead = datetime.utcnow() + timedelta(hours=1)
+            await _send(client, [ahead - timedelta(seconds=10), ahead])
+            clock = await _clock(client)
+            assert (clock is not None) is expected_set
