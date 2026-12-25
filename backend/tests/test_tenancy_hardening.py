@@ -79,12 +79,6 @@ def test_the_app_scheduler_uses_the_context_free_executor():
     assert isinstance(scheduler.scheduler._executors["default"], scheduler.ContextFreeExecutor)
 
 
-def test_runtime_phpipam_job_declares_its_tenancy():
-    from routers.settings.general import run_phpipam_sync
-
-    assert run_phpipam_sync.__tenancy__ == "per_tenant"
-
-
 # ── 2) ORM bulk UPDATE by primary key ───────────────────────────────────────
 
 async def test_bulk_update_by_primary_key_is_refused_in_a_tenant(sf):

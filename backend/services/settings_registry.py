@@ -221,7 +221,10 @@ _DEFS: tuple[SettingDef, ...] = (
     _t("phpipam_username"),
     _t("phpipam_password", secret=True),
     _t("phpipam_verify_ssl", "bool", "0"),
-    _t("phpipam_sync_hours", "int", "0"),
+    _t("phpipam_sync_hours", "int", "0",
+       note="unused since the import interval is part of each phpIPAM integration"),
+    _t("phpipam_import:", "json", "", prefix=True,
+       note="time and result of the last host import, per phpIPAM integration id"),
 )
 
 REGISTRY: dict[str, SettingDef] = {d.key: d for d in _DEFS if not d.prefix}

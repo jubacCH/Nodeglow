@@ -5,16 +5,13 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db, get_setting, set_setting
-from models.integration import IntegrationConfig
 from notification_channels import DAILY_SUMMARY_DEFAULT_CHANNELS
 from ratelimit import rate_limit
 from services.audit import log_action
 from services.channel_secrets import LEGACY_SECRET_KEYS
-from services.tenancy import per_tenant_job
 
 from ._helpers import is_operator, require_admin, require_operator
 
@@ -355,109 +352,9 @@ async def save_settings(
     return RedirectResponse(url="/settings?saved=1", status_code=303)
 
 
-# ── phpIPAM ───────────────────────────────────────────────────────────────────
-
-@router.post("/phpipam/save")
-@rate_limit(max_requests=10, window_seconds=60)
-async def save_phpipam(
-    request: Request,
-    phpipam_url:        str = Form(""),
-    phpipam_app_id:     str = Form(""),
-    phpipam_username:   str = Form(""),
-    phpipam_password:   str = Form(""),
-    phpipam_verify_ssl: str = Form("0"),
-    phpipam_sync_hours: str = Form("0"),
-    db: AsyncSession = Depends(get_db),
-):
-    if err := require_admin(request):
-        return err
-    await set_setting(db, "phpipam_url", phpipam_url.strip().rstrip("/"))
-    await set_setting(db, "phpipam_app_id", phpipam_app_id.strip())
-    await set_setting(db, "phpipam_username", phpipam_username.strip())
-    await set_setting(db, "phpipam_verify_ssl", "1" if phpipam_verify_ssl == "on" else "0")
-
-    if phpipam_password.strip():
-        from services.tenant_keys import encrypt_secret
-        await set_setting(db, "phpipam_password", await encrypt_secret(db, phpipam_password.strip()))
-
-    try:
-        sync_h = max(0, min(168, int(phpipam_sync_hours)))
-    except ValueError:
-        sync_h = 0
-    await set_setting(db, "phpipam_sync_hours", str(sync_h))
-
-    from scheduler import scheduler
-    job = scheduler.get_job("phpipam_sync")
-    if sync_h > 0:
-        if job:
-            job.reschedule(trigger="interval", hours=sync_h)
-        else:
-            scheduler.add_job(run_phpipam_sync, "interval", hours=sync_h, id="phpipam_sync",
-                              replace_existing=True)
-    else:
-        if job:
-            job.remove()
-
-    return RedirectResponse(url="/settings?saved=1", status_code=303)
-
-
-async def sync_phpipam_config(db: AsyncSession, cfg) -> dict:
-    """Host import for one phpIPAM config row (the sync button and the
-    scheduled sync).
-
-    A config the core collects is fetched live, as before. A probe-collected
-    one is applied from its latest successful snapshot: the backend neither
-    reaches the probe's network nor needs the config's secrets (probe-side
-    integrations, rule 2); an on-demand collect through the probe comes with
-    the command channel."""
-    import json
-
-    from integrations.phpipam import apply_phpipam_hosts, sync_phpipam_hosts
-    from models.integration import COLLECTOR_CORE
-    from services import integration as int_svc
-    from services import snapshot as snap_svc
-
-    if (cfg.collector or COLLECTOR_CORE) == COLLECTOR_CORE:
-        return await sync_phpipam_hosts(db, await int_svc.decrypt_config(db, cfg))
-
-    snap = await snap_svc.get_latest_data(db, "phpipam", cfg.id)
-    if snap is None:
-        return {"added": 0, "merged": 0, "skipped": 0,
-                "errors": ["No phpIPAM data from the probe yet"]}
-    data = json.loads(snap.data_json)
-    return await apply_phpipam_hosts(db, data, data.get("source_url") or cfg.name)
-
-
-@per_tenant_job
-async def run_phpipam_sync():
-    """Scheduled phpIPAM import: every tenant's phpIPAM integrations.
-
-    Declares its tenancy like the jobs in scheduler.py — scheduled jobs start
-    without any context (scheduler.ContextFreeExecutor)."""
-    from database import AsyncSessionLocal
-
-    async with AsyncSessionLocal() as _db:
-        cfgs = (await _db.execute(
-            select(IntegrationConfig).where(IntegrationConfig.type == "phpipam")
-        )).scalars().all()
-        for cfg in cfgs:
-            await sync_phpipam_config(_db, cfg)
-
-
-@router.post("/phpipam/sync")
-@rate_limit(max_requests=10, window_seconds=60)
-async def manual_phpipam_sync(request: Request, db: AsyncSession = Depends(get_db)):
-    """Trigger a manual phpIPAM host import. Returns JSON result."""
-    if err := require_admin(request):
-        return err
-    cfgs = (await db.execute(
-        select(IntegrationConfig).where(IntegrationConfig.type == "phpipam")
-    )).scalars().all()
-    results = []
-    for cfg in cfgs:
-        # Core configs are fetched live; probe configs from their snapshot.
-        results.append(await sync_phpipam_config(db, cfg))
-    return JSONResponse(results[0] if len(results) == 1 else {"synced": results})
+# phpIPAM: the host import is part of each phpIPAM integration (its
+# "Import into Hosts" button and interval, services.phpipam_import); the
+# settings-level phpIPAM routes and the phpipam_sync job are gone.
 
 
 # ── GeoIP ─────────────────────────────────────────────────────────────────────

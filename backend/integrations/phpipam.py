@@ -330,6 +330,9 @@ class PhpIpamIntegration(BaseIntegration):
                     encrypted=True, required=False),
         ConfigField(key="verify_ssl", label="Verify SSL", field_type="checkbox",
                     required=False, default=True),
+        ConfigField(key="import_hours", label="Import into Hosts every N hours", field_type="number",
+                    required=False,
+                    placeholder="Empty or 0 = only with the Import button"),
     ]
 
     async def collect(self) -> CollectorResult:
@@ -377,6 +380,14 @@ class PhpIpamIntegration(BaseIntegration):
             })
         except Exception as exc:
             return CollectorResult(success=False, error=str(exc))
+
+    async def on_snapshot(self, data: dict, config: dict, db) -> None:
+        """The interval host import ("Import into Hosts every N hours"), from
+        this snapshot; off (0) unless the instance set an interval."""
+        if self.config_id is None:
+            return
+        from services.phpipam_import import scheduled_import
+        await scheduled_import(db, self.config_id, data, config or {})
 
     def parse_alerts(self, data: dict) -> list[Alert]:
         # Only subnets with a threshold set in phpIPAM itself: without one,

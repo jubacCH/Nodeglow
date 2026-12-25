@@ -372,7 +372,7 @@ async def test_phpipam_apply_from_collected_data(db):
 
 
 async def test_phpipam_sync_of_a_probe_config_uses_the_snapshot_not_the_secrets(db):
-    from routers.settings.general import sync_phpipam_config
+    from services.phpipam_import import import_config as sync_phpipam_config
     from models.ping import PingHost
     from services import snapshot as snap_svc
 
@@ -393,7 +393,7 @@ async def test_phpipam_sync_of_a_probe_config_uses_the_snapshot_not_the_secrets(
 
 
 async def test_phpipam_sync_of_a_core_config_is_live_as_before(db):
-    from routers.settings.general import sync_phpipam_config
+    from services.phpipam_import import import_config as sync_phpipam_config
 
     cfg = await int_svc.create_config(db, "phpipam", "ipam", {
         "host": "https://ipam.example.com", "app_id": "ng", "app_secret": "tok"})
