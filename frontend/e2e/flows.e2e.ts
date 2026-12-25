@@ -67,12 +67,12 @@ test('host check results', async ({}, testInfo) => {
   await expect(checks).toBeVisible();
   const hero = page.locator('main').getByText('Up', { exact: true }).first();
   await expect(hero).toBeVisible({ timeout: 150_000 });
-  await expect(page.getByText(/\d+(\.\d+)?\s?ms/).first()).toBeVisible();
+  await expect(page.getByText(/Check OK · [\d.]+ ms/).filter({ visible: true }).first()).toBeVisible();
   await page.waitForLoadState('networkidle');
   await shot(page, testInfo, 'host-detail');
 
   await page.goto('/hosts');
-  await expect(page.getByText(hostName(testInfo.project.name)).first()).toBeVisible();
+  await expect(page.getByText(hostName(testInfo.project.name)).filter({ visible: true }).first()).toBeVisible();
   await page.waitForLoadState('networkidle');
   await shot(page, testInfo, 'hosts-list');
 });
