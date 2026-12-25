@@ -1,0 +1,78 @@
+import { test, expect, type Page } from '@playwright/test';
+import { guard, login, pinTheme, shot, themeOf } from './helpers';
+
+// Main flows, once per project (desktop/phone × light/dark). The tests share
+// one signed-in page and run in order; each fails on a console error or a
+// failed request during it.
+test.describe.configure({ mode: 'serial' });
+
+let page: Page;
+let g: ReturnType<typeof guard>;
+
+test.beforeAll(async ({ browser }, testInfo) => {
+  const u = testInfo.project.use;
+  const ctx = await browser.newContext({
+    baseURL: u.baseURL, viewport: u.viewport, deviceScaleFactor: u.deviceScaleFactor,
+    isMobile: u.isMobile, hasTouch: u.hasTouch, userAgent: u.userAgent, colorScheme: u.colorScheme,
+  });
+  page = await ctx.newPage();
+  await pinTheme(page, themeOf(testInfo));
+  g = guard(page);
+});
+
+test.afterAll(async () => {
+  await page.context().close();
+});
+
+test.afterEach(() => g.check());
+
+test('login', async ({}, testInfo) => {
+  await page.goto('/');
+  await page.waitForURL('**/login**');
+  await expect(page.getByRole('form', { name: 'Sign in' })).toBeVisible();
+  await shot(page, testInfo, 'login');
+  await login(page);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', themeOf(testInfo));
+});
+
+test('overview', async ({}, testInfo) => {
+  await page.goto('/');
+  await expect(page.getByRole('main')).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await shot(page, testInfo, 'overview');
+});
+
+const TARGET_HOST = process.env.E2E_TARGET_HOST || 'target';
+const hostName = (project: string) => `e2e ${project}`;
+
+test('add host', async ({}, testInfo) => {
+  await page.goto('/hosts');
+  await page.getByRole('button', { name: 'Add host' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(hostName(testInfo.project.name));
+  // The web server `target` of compose.e2e.yml, on port 80.
+  await dialog.getByRole('textbox', { name: 'Hostname or IP' }).fill(TARGET_HOST);
+  await dialog.getByRole('combobox', { name: 'Check type' }).selectOption('http');
+  await shot(page, testInfo, 'add-host-form');
+  await dialog.getByRole('button', { name: 'Add host' }).click();
+  await page.waitForURL(/\/hosts\/\d+/);
+  await expect(page.getByRole('heading', { name: hostName(testInfo.project.name) })).toBeVisible();
+});
+
+test('host check results', async ({}, testInfo) => {
+  test.slow();
+  // The first check runs within a scheduler cycle; the page refreshes itself.
+  const checks = page.locator('section[aria-labelledby=host-checks-title]');
+  await expect(checks).toBeVisible();
+  const hero = page.locator('main').getByText('Up', { exact: true }).first();
+  await expect(hero).toBeVisible({ timeout: 150_000 });
+  await expect(page.getByText(/\d+(\.\d+)?\s?ms/).first()).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await shot(page, testInfo, 'host-detail');
+
+  await page.goto('/hosts');
+  await expect(page.getByText(hostName(testInfo.project.name)).first()).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await shot(page, testInfo, 'hosts-list');
+});

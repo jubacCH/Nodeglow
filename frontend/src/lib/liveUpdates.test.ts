@@ -66,6 +66,26 @@ describe('applyLiveUpdates', () => {
   });
 });
 
+describe('applyLiveUpdates on an open host page', () => {
+  it('refetches the host when a result contradicts its state', () => {
+    const qc = new QueryClient();
+    // A host added a moment ago: no check result yet.
+    qc.setQueryData(['host', 5], { id: 5, state: 'unknown', latest: null });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    applyLiveUpdates(qc, new Map([[5, ping(5, true)]]), new Map());
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).toContainEqual(['host', 5]);
+  });
+
+  it('only patches the latency while the state agrees', () => {
+    const qc = new QueryClient();
+    qc.setQueryData(['host', 6], { id: 6, state: 'up', latest: { online: true, latency_ms: 1, timestamp: null } });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    applyLiveUpdates(qc, new Map([[6, ping(6, true, 9)]]), new Map());
+    expect(spy.mock.calls.map((c) => c[0]?.queryKey)).not.toContainEqual(['host', 6]);
+    expect(qc.getQueryData<{ latest: { latency_ms: number } }>(['host', 6])!.latest.latency_ms).toBe(9);
+  });
+});
+
 describe('hasStateFlip', () => {
   const list = [
     { id: 1, state: 'up' },

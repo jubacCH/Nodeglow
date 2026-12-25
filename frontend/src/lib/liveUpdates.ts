@@ -122,11 +122,13 @@ export function hasStateFlip(
   updates: ReadonlyMap<number, WsPingUpdate>,
 ): boolean {
   if (!data || updates.size === 0) return false;
-  return data.some((h) => {
-    const u = updates.get(h.id);
-    if (!u || !h.state || h.state === 'maintenance' || h.state === 'disabled') return false;
-    return REACHABLE_STATES.has(h.state) !== u.online;
-  });
+  return data.some((h) => contradicts(h.state, updates.get(h.id)));
+}
+
+/** A live result that the host's server-computed state does not explain. */
+function contradicts(state: string | null | undefined, u: WsPingUpdate | undefined): boolean {
+  if (!u || !state || state === 'maintenance' || state === 'disabled') return false;
+  return REACHABLE_STATES.has(state) !== u.online;
 }
 
 // The unified host state (unknown, maintenance, upstream …) is computed by
@@ -158,6 +160,11 @@ export function applyLiveUpdates(
     patchQuery<HostStatus[]>(qc, ['hosts'], (d) => patchHostStatusList(d, pings));
     patchQuery<HostListItem[]>(qc, ['hosts-v1'], (d) => patchHostListV1(d, pings));
     pings.forEach((u, id) => {
+      // An open host page: a result its state does not explain (the first
+      // result of a new host, up -> down) means state, reason and freshness
+      // are out of date, and only the server computes them.
+      const detail = qc.getQueryData<HostDetail & { state?: string | null }>(['host', id]);
+      if (contradicts(detail?.state, u)) void qc.invalidateQueries({ queryKey: ['host', id] });
       patchQuery<HostDetail>(qc, ['host', id], (d) => patchHostDetail(d, u));
     });
   }
