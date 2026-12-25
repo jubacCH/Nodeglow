@@ -74,6 +74,7 @@ def test_speedtest_minimums_are_off_by_default_and_ignore_failed_runs():
     assert _alerts("speedtest", run) == []
     assert [a[1] for a in _alerts("speedtest", run, min_download_mbps=100)] == ["Download below minimum"]
     assert _alerts("speedtest", {"download_mbps": 0.0, "upload_mbps": 0.0}, min_download_mbps=100) == []
+    assert _alerts("speedtest", {"download_mbps": None, "upload_mbps": 900.0}, min_download_mbps=100) == []
 
 
 def test_proxmox_uses_thresholds_and_names_the_node():
