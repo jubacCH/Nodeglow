@@ -468,6 +468,7 @@ async def _set_up(db, *channels):
                   "smtp_password": "p", "smtp_to": "ops@example.com"},
         "slack": {"slack_enabled": "1", "slack_webhook_url": "https://hooks.slack.com/x"},
         "ntfy": {"ntfy_enabled": "1", "ntfy_topic": "alerts"},
+        "discord": {"discord_webhook_url": "https://discord.com/api/webhooks/1/x"},
     }
     for channel in channels:
         for key, value in keys[channel].items():
@@ -737,6 +738,26 @@ async def test_a_lost_alert_stays_a_problem_after_a_day(db):
                            timestamp=datetime.utcnow() - timedelta(days=10)))
     await db.commit()
     assert [p.key for p in await _notification_problems(db)] == ["notify:slack"]
+
+
+async def test_an_old_unredacted_error_is_redacted_in_the_summary(db):
+    """Rows from before redaction on write hold the raw error text; the
+    incident summary, sent on to every other channel, must not carry it."""
+    from models.notification import NotificationLog
+    from services.self_check import _notification_problems
+
+    await _set_up(db, "discord")
+    secret_path = "/api/webhooks/123456789/abcDEF-secret_token"
+    db.add(NotificationLog(
+        channel="discord", title="Host down", severity="critical", status="failed",
+        error=("Client error '404 Not Found' for url "
+               f"'https://discord.com{secret_path}' (after 4 attempts)"),
+    ))
+    await db.commit()
+    [problem] = await _notification_problems(db)
+    assert "discord.com" in problem.summary
+    assert "abcDEF-secret_token" not in problem.summary
+    assert "123456789" not in problem.summary
 
 
 async def test_a_removed_channel_is_no_longer_a_problem(db):

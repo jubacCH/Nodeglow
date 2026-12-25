@@ -341,7 +341,7 @@ async def _notification_problems(db) -> list[Problem]:
     from sqlalchemy import or_, select
 
     from models.notification import NotificationLog
-    from notifications import set_up_channels
+    from notifications import failure_text, set_up_channels
 
     passed_over = (TEST_NOTIFICATION_TITLE, *REPORT_TITLES)
     lost: dict[str, tuple[str, str | None]] = {}
@@ -358,7 +358,10 @@ async def _notification_problems(db) -> list[Problem]:
 
     problems: list[Problem] = []
     for channel, (title, error) in sorted(lost.items()):
-        reason = (error or "no error text")[:300]
+        # Rows written before failure_text() ran on every write still hold the
+        # raw error, e.g. a webhook URL with its token; this summary goes out
+        # on every other channel, so redact again (it is idempotent).
+        reason = failure_text(error or "no error text")[:300]
         problems.append(Problem(
             key=f"notify:{channel}",
             title=f"Notifications via {channel} are failing",
