@@ -600,8 +600,12 @@ pub fn http_port(scheme: &str, check_type: &str, port: Option<u16>) -> Option<u1
     (scheme == owner).then_some(port)
 }
 
-/// Build the URL for an `http`/`https` check. A hostname that is already a URL
-/// is used as-is, mirroring the backend.
+/// Build the URL for an `http`/`https` check with the backend's rules
+/// (`http_base_url` in `backend/utils/ping.py`): a hostname that is already a
+/// URL is used as-is; otherwise the port goes into the authority only (before
+/// any path, query or fragment), a port written into the hostname wins over
+/// the field, the scheme's default port is left out, and an IPv6 literal is
+/// bracketed.
 pub fn build_http_url(scheme: &str, host: &str, port: Option<u16>) -> anyhow::Result<String> {
     let host = host.trim();
     if host.is_empty() {
@@ -610,10 +614,41 @@ pub fn build_http_url(scheme: &str, host: &str, port: Option<u16>) -> anyhow::Re
     if host.starts_with("http://") || host.starts_with("https://") {
         return Ok(host.to_string());
     }
-    match port.filter(|p| *p > 0) {
-        Some(p) => Ok(format!("{scheme}://{host}:{p}")),
-        None => Ok(format!("{scheme}://{host}")),
+    let scheme = if scheme == "https" { "https" } else { "http" };
+    let cut = host.find(['/', '?', '#']).unwrap_or(host.len());
+    let (authority, rest) = host.split_at(cut);
+    let mut netloc = url_host(authority);
+    let default_port = if scheme == "https" { 443 } else { 80 };
+    if let Some(p) = port.filter(|p| *p > 0 && *p != default_port) {
+        if !authority_has_port(&netloc) {
+            netloc = format!("{netloc}:{p}");
+        }
     }
+    Ok(format!("{scheme}://{netloc}{rest}"))
+}
+
+/// The hostname as a URL authority: a bare IPv6 literal goes into brackets.
+fn url_host(hostname: &str) -> String {
+    if hostname.contains(':') && !hostname.starts_with('[') {
+        if let Ok(std::net::IpAddr::V6(_)) = hostname.parse::<std::net::IpAddr>() {
+            return format!("[{hostname}]");
+        }
+    }
+    hostname.to_string()
+}
+
+/// Whether an authority already names a port, read the way Python's
+/// `urlsplit` does. A malformed port counts as present, so the URL stays as
+/// the operator wrote it.
+fn authority_has_port(netloc: &str) -> bool {
+    let port = match netloc.strip_prefix('[') {
+        Some(bracketed) => match bracketed.split_once(']') {
+            Some((_, after)) => after.split_once(':').map_or("", |(_, p)| p),
+            None => "",
+        },
+        None => netloc.split_once(':').map_or("", |(_, p)| p),
+    };
+    !port.is_empty()
 }
 
 // ── Shared helpers ───────────────────────────────────────────────────────────
@@ -992,6 +1027,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_http_check_reaches_an_ipv6_host_with_a_path_on_its_port() {
+        // `fd00::1/health` style hostnames used to become
+        // `http://::1/health:PORT`; the check must hit /health on the port.
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("[::1]:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let accepted = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await;
+            let Ok(Ok((mut sock, _))) = accepted else {
+                return String::from("<no request>");
+            };
+            let mut buf = vec![0u8; 2048];
+            let n = sock.read(&mut buf).await.unwrap();
+            let request = String::from_utf8_lossy(&buf[..n]).to_string();
+            let status = if request.starts_with("GET /health ") {
+                "200 OK"
+            } else {
+                "404 Not Found"
+            };
+            let reply = format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+            sock.write_all(reply.as_bytes()).await.unwrap();
+            request
+        });
+        let cfg = Config::for_test();
+        let client = ProbeClient::new(&cfg).unwrap();
+        let a = assignment(&format!(
+            r#"{{"host_id": 7, "hostname": "::1/health", "check_type": "http", "port": {port}}}"#
+        ));
+        let results = run_checks(&client, std::slice::from_ref(&a)).await;
+        let request = server.await.unwrap();
+        assert!(request.starts_with("GET /health "), "request: {request}");
+        assert_eq!(results[0].detail.get("http"), Some(&true));
+        assert!(results[0].success);
+    }
+
+    #[tokio::test]
     async fn no_assignments_means_no_work_and_no_results() {
         let cfg = Config::for_test();
         let client = ProbeClient::new(&cfg).unwrap();
@@ -1049,20 +1120,156 @@ mod tests {
 
     #[test]
     fn http_urls_are_built_from_scheme_host_and_optional_port() {
-        assert_eq!(
-            build_http_url("https", "nas.kunde.ch", None).unwrap(),
-            "https://nas.kunde.ch"
-        );
-        assert_eq!(
-            build_http_url("http", "nas.kunde.ch", Some(8080)).unwrap(),
-            "http://nas.kunde.ch:8080"
-        );
-        // A hostname that is already a URL is used verbatim, like the backend.
-        assert_eq!(
-            build_http_url("https", "http://nas.kunde.ch/health", Some(8080)).unwrap(),
-            "http://nas.kunde.ch/health"
-        );
+        // The same cases as `test_http_check_url_uses_host_port` in
+        // backend/tests/test_services/test_http_checks.py, with the port that
+        // `http_port` hands over (the port field after the check-type rules).
+        let cases: &[(&str, &str, Option<u16>, &str)] = &[
+            ("web.example.test", "http", None, "http://web.example.test"),
+            (
+                "web.example.test",
+                "http",
+                Some(8080),
+                "http://web.example.test:8080",
+            ),
+            (
+                "web.example.test",
+                "https",
+                Some(8443),
+                "https://web.example.test:8443",
+            ),
+            // The default port of the scheme stays out of the URL.
+            (
+                "web.example.test",
+                "https",
+                Some(443),
+                "https://web.example.test",
+            ),
+            (
+                "web.example.test",
+                "http",
+                Some(80),
+                "http://web.example.test",
+            ),
+            ("10.0.0.5", "http", Some(8080), "http://10.0.0.5:8080"),
+            ("fd00::1", "http", Some(8080), "http://[fd00::1]:8080"),
+            ("fd00::1", "https", None, "https://[fd00::1]"),
+            ("[fd00::1]", "http", Some(8080), "http://[fd00::1]:8080"),
+            (
+                "[fd00::1]:9000",
+                "http",
+                Some(8080),
+                "http://[fd00::1]:9000",
+            ),
+            // A port written into the hostname or a full URL wins over the field.
+            (
+                "web.example.test:9000",
+                "http",
+                Some(8080),
+                "http://web.example.test:9000",
+            ),
+            (
+                "http://web.example.test:9000/x",
+                "http",
+                Some(8080),
+                "http://web.example.test:9000/x",
+            ),
+            (
+                "https://web.example.test",
+                "https",
+                Some(8443),
+                "https://web.example.test",
+            ),
+            (
+                "http://nas.example.test/health",
+                "https",
+                Some(8080),
+                "http://nas.example.test/health",
+            ),
+            // A path, query or fragment in the hostname stays after the port.
+            (
+                "status.example.test/health",
+                "https",
+                Some(8443),
+                "https://status.example.test:8443/health",
+            ),
+            (
+                "status.example.test/health",
+                "https",
+                None,
+                "https://status.example.test/health",
+            ),
+            (
+                "status.example.test/health",
+                "https",
+                Some(443),
+                "https://status.example.test/health",
+            ),
+            (
+                "status.example.test?x=1",
+                "http",
+                Some(8080),
+                "http://status.example.test:8080?x=1",
+            ),
+            (
+                "status.example.test#top",
+                "http",
+                Some(8080),
+                "http://status.example.test:8080#top",
+            ),
+            (
+                "status.example.test:9000/health",
+                "http",
+                Some(8080),
+                "http://status.example.test:9000/health",
+            ),
+            (
+                "fd00::1/health",
+                "http",
+                Some(8080),
+                "http://[fd00::1]:8080/health",
+            ),
+            // A malformed port is left as written instead of getting a second one.
+            (
+                "web.example.test:abc",
+                "http",
+                Some(8080),
+                "http://web.example.test:abc",
+            ),
+            (
+                "web.example.test",
+                "http",
+                Some(0),
+                "http://web.example.test",
+            ),
+        ];
+        for (host, scheme, port, url) in cases {
+            assert_eq!(
+                build_http_url(scheme, host, *port).unwrap(),
+                *url,
+                "host={host} scheme={scheme} port={port:?}"
+            );
+        }
         assert!(build_http_url("https", "  ", None).is_err());
+    }
+
+    #[test]
+    fn http_urls_match_the_backend_for_check_type_combinations() {
+        // `http_port` and `build_http_url` together, as `run_check` uses them.
+        let url = |ct: &str, types: &str, port: Option<u16>| {
+            build_http_url(ct, "web.example.test", http_port(ct, types, port)).unwrap()
+        };
+        assert_eq!(
+            url("https", "icmp,https", Some(8443)),
+            "https://web.example.test:8443"
+        );
+        assert_eq!(
+            url("https", "https,icmp,tcp", Some(22)),
+            "https://web.example.test"
+        );
+        assert_eq!(
+            url("http", "http,tcp:22", Some(8080)),
+            "http://web.example.test:8080"
+        );
     }
 
     fn sub(label: &str, is_icmp: bool, ok: bool, latency: Option<f64>) -> SubResult {
