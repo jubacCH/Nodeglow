@@ -249,7 +249,8 @@ def evaluate(
         if down_errors:
             # E.g. "ICMP: name does not resolve": the host may be fine, its
             # address in Nodeglow is not, and that is where to look.
-            label, why = next(iter(sorted(down_errors.items())))
+            # ICMP decides "down" when the host has it; name that one first.
+            label, why = min(down_errors.items(), key=lambda kv: (kv[0] != "icmp", kv[0]))
             return HostState(STATE_DOWN, f"Last check failed: {str(label).upper()}: {why}",
                              observed_at, "check failed")
         return HostState(STATE_DOWN, "Last check failed", observed_at, "check failed")

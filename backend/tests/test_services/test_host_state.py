@@ -208,7 +208,8 @@ async def test_down_host_names_the_recorded_reason(db):
     from models.ping import PingHost
 
     host = PingHost(name="nas", hostname="no-such-host.invalid",
-                    check_errors=json.dumps({"icmp": "name does not resolve"}))
+                    check_errors=json.dumps({"http": "name does not resolve",
+                                              "icmp": "name does not resolve"}))
     db.add(host)
     await db.flush()
     now = datetime.utcnow()
