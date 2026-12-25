@@ -289,3 +289,38 @@ async def test_one_host_whose_check_raises_does_not_stop_the_cycle(icmp_only_hos
     rows = {r["host_id"]: r for r in insert_mock.await_args.args[0]}
     assert rows[1]["success"] is True
     assert rows[2]["success"] is False
+
+
+async def test_live_update_is_sent_after_the_result_is_stored(icmp_only_hosts):
+    """A page that refetches on a ping_update must find the result in ClickHouse.
+
+    The open host page of a new host refetches its state when the first
+    result arrives; sent before the insert, it read "no result yet" again.
+    """
+    import asyncio
+    import scheduler
+
+    order: list[str] = []
+
+    async def slow_insert(rows):
+        await asyncio.sleep(0)  # a real insert yields to the event loop
+        order.append("insert")
+
+    async def record_broadcast(*args, **kwargs):
+        order.append("broadcast")
+
+    async def fake_check_host(host):
+        return False, False, None, {"icmp": False}
+
+    with patch.object(scheduler, "AsyncSessionLocal", _session_factory(icmp_only_hosts)), \
+         patch("utils.ping.check_host", new=fake_check_host), \
+         patch("services.clickhouse_client.insert_ping_checks", new=slow_insert), \
+         patch("services.websocket.broadcast_ping_update", new=record_broadcast), \
+         patch("services.clickhouse_client.get_latest_ping_per_host",
+               new=AsyncMock(return_value={})):
+        await scheduler.run_ping_checks()
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    assert order and order[0] == "insert", order
+    assert "broadcast" in order

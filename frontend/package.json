@@ -10,7 +10,9 @@
     "check:contrast": "vitest run scripts/check-contrast.test.ts --silent=false",
     "start": "next start",
     "lint": "next lint",
-    "test": "vitest run"
+    "test": "vitest run",
+    "e2e": "bash e2e/stack.sh test",
+    "e2e:run": "playwright test -c e2e"
   },
   "dependencies": {
     "@fontsource-variable/figtree": "^5.3.1",
@@ -29,6 +31,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^22.20.8",
     "@types/react": "^19",

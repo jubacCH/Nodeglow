@@ -1,0 +1,29 @@
+# Overrides docker-compose.yml for the Playwright suite (frontend/e2e):
+# a throwaway stack under its own compose project, next to a real
+# installation on the same machine. No fixed container names, no syslog
+# ports, the UI only on 127.0.0.1, data in named volumes that `stack.sh down`
+# removes. The updater is not started (stack.sh names the services);
+# `target` is the host the suite adds.
+services:
+  db:
+    container_name: !reset null
+  clickhouse:
+    container_name: !reset null
+  nodeglow:
+    container_name: !reset null
+    ports: !reset []
+    volumes:
+      - e2e-data:/data
+  frontend:
+    container_name: !reset null
+    ports: !override
+      - "127.0.0.1:${E2E_PORT:-8100}:3000"
+  # The machine the suite adds as a host: a plain web server on the stack's
+  # network (Nodeglow refuses its own service names as check targets).
+  target:
+    image: python:3.12-slim
+    command: ["python", "-m", "http.server", "80", "--directory", "/srv"]
+    mem_limit: 64m
+
+volumes:
+  e2e-data:
