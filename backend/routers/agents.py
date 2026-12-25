@@ -483,6 +483,8 @@ async def _handle_report(db, agent: Agent, body: dict):
     agent.platform = body.get("platform", agent.platform)
     agent.arch = body.get("arch", agent.arch)
     new_version = body.get("agent_version", agent.agent_version)
+    version_changed = bool(agent.agent_version and new_version
+                           and new_version != agent.agent_version)
     if agent.agent_version and new_version and new_version != agent.agent_version:
         # The only record of an update: agents keep no version history,
         # and the change feed ("agent updated") is derived from this row.
@@ -524,6 +526,14 @@ async def _handle_report(db, agent: Agent, body: dict):
     from services import probe_syslog
     if agent.is_probe and "syslog_relay" in body:
         agent.syslog_relay_status = probe_syslog.sanitize_status(body.get("syslog_relay"))
+
+    # A self-update that keeps failing (issue #204). Every agent that knows
+    # about it reports its last update check; before the first check after a
+    # start it sends nothing and the stored state stays. An older agent never
+    # sends the key and is shown as fine.
+    from services.agent_update import merge_status
+    agent.update_status = merge_status(agent.update_status, body.get("update"),
+                                       agent.last_seen, version_changed)
 
     # Structured commands (probes only, part C): results in, new ones out,
     # in the same transaction as the heartbeat.

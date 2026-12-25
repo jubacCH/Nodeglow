@@ -211,4 +211,4 @@ async def handle_heartbeat(db, agent, body: dict) -> list[dict] | None:
 
 # Keys of the heartbeat that belong to commands, not to the metrics snapshot
 # (the snapshot is stored and served as is).
-HEARTBEAT_KEYS = ("command_results", "deploy")
+HEARTBEAT_KEYS = ("command_results", "deploy", "update")

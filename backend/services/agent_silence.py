@@ -135,15 +135,17 @@ def started_recently(now_ts: float, process_start: float) -> bool:
     return now_ts - process_start < SILENT_AFTER.total_seconds()
 
 
-def bundle(notes: list[Note]) -> list[Note]:
+def bundle(notes: list[Note], opened: str = "silent",
+           resolved: str = "reporting again") -> list[Note]:
     """Many notifications of one kind from one run become one.
 
     The incidents stay one per agent. Only the message is combined, so a
     site that drops off the network is one notification, not one per agent.
+    ``opened`` and ``resolved`` complete "N agents ..." for the two kinds.
     """
     out: list[Note] = []
-    for prefix, word, severity in (("🔴 Incident: ", "silent", "warning"),
-                                   ("✅ Resolved: ", "reporting again", "info")):
+    for prefix, word, severity in (("🔴 Incident: ", opened, "warning"),
+                                   ("✅ Resolved: ", resolved, "info")):
         group = [n for n in notes if n.title.startswith(prefix)]
         if len(group) < BUNDLE_FROM:
             out.extend(group)

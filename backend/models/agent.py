@@ -50,6 +50,10 @@ class Agent(TenantScoped, Base):
     # JSON (see services.agent_services). NULL until the agent first reports
     # service states — always the case for agents that predate the feature.
     service_states = Column(Text, nullable=True)
+    # The agent's self-update keeps failing: JSON {error, failed_since,
+    # attempts} from its last heartbeat (see services.agent_update). NULL
+    # while updates work, and for agents that never report it.
+    update_status = Column(Text, nullable=True)
     last_seen  = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     site_id    = Column(Integer, nullable=True)

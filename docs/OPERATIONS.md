@@ -415,6 +415,23 @@ hash and then requires a signature according to its **trust mode**:
   own compiled keys — reinstall it with an official build.
 - Not covered yet: rollback protection (a server could offer an older
   release-signed build).
+- **Failed updates are reported.** When an update check fails (download
+  error, hash mismatch, refused signature, the binary cannot be replaced), the
+  agent logs it and sends the last error, when the failures began and how many
+  checks failed with every heartbeat until a check succeeds. The agent list,
+  the agent page and the host's agent card show "Self-update failing since …";
+  after a day of failures a warning incident **Self-update failing** opens,
+  counted from the server's first failing report, so a host clock that is
+  behind cannot make it open early. It resolves once a check succeeds, the
+  agent runs a new version, or the agent is disabled or removed. Restarting the agent or switching its host
+  off for hours or days does not clear the failure or restart the day: the
+  server keeps what it knew until the agent's next check. Only when the agent
+  keeps sending heartbeats without a report for an hour (it was replaced by a
+  build that cannot report) is the failure dropped. Agents older than this
+  change do not report failures. Each agent has its own incident, but when
+  three or more open or resolve in the same run (a broken agent binary on the
+  server fails all of them at once) the channels get one message, "N agents
+  cannot update themselves" or "N agents update themselves again".
 
 ---
 

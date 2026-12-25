@@ -1,11 +1,13 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { Table, TableContainer, TBody, Td, Th, THead, Tr } from '@/components/ui/Table';
 import { cn } from '@/lib/utils';
+import { updateErrorText } from '@/lib/agentUpdate';
 import type { HealthState } from '@/lib/status';
 import { formatDateTime } from '../hostState';
 import type { AgentMetrics, DeviceData, DiskInfo, DockerContainer, HostDetailData } from './types';
@@ -196,6 +198,12 @@ export function AgentSection({ agent, stale }: { agent: AgentMetrics; stale: boo
       {disks.length > 0 && <DisksCard disks={disks} />}
       <Card as="section" aria-labelledby="host-agent-title">
         <CardHeader title="Agent" titleId="host-agent-title" />
+        {agent.update_error && (
+          <p role="status" className="mb-3 flex items-start gap-2 rounded-ctl border border-warning/30 bg-warning-soft px-3 py-2 text-ui text-warning">
+            <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">{updateErrorText(agent.update_error)}</span>
+          </p>
+        )}
         <DefinitionGrid
           items={[
             ['Name', agent.agent_name],
