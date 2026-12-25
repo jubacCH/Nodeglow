@@ -417,6 +417,9 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
         syslog_status["buffer_size"] = len(_buffer)
         from services.syslog import socket_buffer_status
         syslog_status.update(socket_buffer_status())
+        from services.syslog import refused_sources
+        refused = refused_sources(tid["t"], limit=1)
+        syslog_status["refused_sources"] = refused["total"]
         # Messages per minute (last 10 min) — query ClickHouse, not PostgreSQL
         from services.clickhouse_client import query_scalar as ch_scalar, received_since_clause
         since_sql, since_params = received_since_clause(now - timedelta(minutes=10))

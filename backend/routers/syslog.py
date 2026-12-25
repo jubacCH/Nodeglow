@@ -250,6 +250,17 @@ async def syslog_stream(
 
 
 
+# ── Refused sources ───────────────────────────────────────────────────────────
+
+@router.get("/api/refused-sources")
+async def refused_sources(limit: int = Query(20, ge=1, le=100)):
+    """Sources whose syslog the host allowlist refused recently (this tenant).
+
+    In memory of this backend process: a restart starts the list again."""
+    from services.syslog import refused_sources as _refused
+    return _refused(tenancy.current_tenant_id(), limit)
+
+
 # ── Template Browser ──────────────────────────────────────────────────────────
 
 @router.get("/api/templates")

@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import socket
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -331,6 +332,12 @@ def reset_host_cache() -> None:
     """Forget every host, allowlist and the tenant count (tests)."""
     global _host_cache, _site_host_cache, _cross_site_keys, _host_cache_ts
     global _allowlist_only, _allowlist_ips, _site_allowlist_ips, _active_tenant_count
+    global _refused_unlogged, _allowlist_logged, _listener_ports
+    _listener_ports = None
+    _refused.clear()
+    _refused_warn_window[0], _refused_warn_window[1] = 0.0, 0
+    _refused_unlogged = 0
+    _allowlist_logged = None
     _host_cache, _site_host_cache, _cross_site_keys = {}, {}, {}
     _allowlist_only, _allowlist_ips, _site_allowlist_ips = {}, {}, {}
     _host_cache_ts = 0.0
@@ -367,6 +374,144 @@ def _is_allowed_source(
         return True
     return (_site_fallback_ok(source_ip, tenant_id)
             and source_ip in _allowlist_ips.get(tenant_id, ()))
+
+
+# ── Refused sources (allowlist) ─────────────────────────────────────────────
+#
+# A device that sends syslog before it is added as a host is refused by the
+# allowlist. That must not look like "the device sends nothing": every refusal
+# is counted (reason "unknown_source" for the direct listener; the probe relay
+# counts "relay_not_allowed"), logged as a rate-limited warning naming the
+# source, and the latest refused sources per tenant are kept for the logs page.
+
+_REFUSED_MAX = 100                 # sources remembered per tenant
+_REFUSED_KEEP_SECONDS = 24 * 3600  # forgotten after a day without a refusal
+_REFUSED_WARN_INTERVAL = 300.0     # seconds between two warnings for one source
+_REFUSED_WARN_BURST = 10           # warnings per minute for all sources together
+# tenant_id -> source ip -> entry; insertion order = least recently refused first.
+_refused: dict[int, "OrderedDict[str, dict]"] = {}
+_refused_warn_window: list = [0.0, 0]   # [window start (monotonic), warnings in it]
+_refused_unlogged: int = 0              # refusals whose warning the burst limit swallowed
+
+
+def _note_refused(source_ip: str, tenant_id: int, site_id: Optional[int], via: str) -> None:
+    """Remember and log one refused message; never raises."""
+    global _refused_unlogged
+    try:
+        import time
+        mono = time.monotonic()
+        sources = _refused.setdefault(tenant_id, OrderedDict())
+        entry = sources.get(source_ip)
+        if entry is None:
+            entry = {"count": 0, "first_seen": datetime.utcnow(), "warned": -1e9,
+                     "via": via, "site_id": site_id}
+            sources[source_ip] = entry
+            while len(sources) > _REFUSED_MAX:
+                sources.popitem(last=False)
+        else:
+            sources.move_to_end(source_ip)
+        entry["count"] += 1
+        entry["last_seen"] = datetime.utcnow()
+        entry["via"] = via
+        entry["site_id"] = site_id
+        if mono - entry["warned"] < _REFUSED_WARN_INTERVAL:
+            return
+        if mono - _refused_warn_window[0] >= 60:
+            _refused_warn_window[0], _refused_warn_window[1] = mono, 0
+        if _refused_warn_window[1] >= _REFUSED_WARN_BURST:
+            _refused_unlogged += 1
+            return
+        _refused_warn_window[1] += 1
+        entry["warned"] = mono
+        more, _refused_unlogged = _refused_unlogged, 0
+        log.warning(
+            "Syslog from %s refused%s: it is not a known host and the host allowlist "
+            "is on (Settings, Monitoring). Add it as a host to accept its messages "
+            "(%d refused so far%s).",
+            source_ip, " (relayed by a probe)" if via == "probe" else "",
+            entry["count"],
+            f"; {more} refusals of other sources not logged" if more else "",
+        )
+    except Exception:
+        log.debug("Recording a refused syslog source failed", exc_info=True)
+
+
+_allowlist_logged: Optional[bool] = None   # the state last logged
+_listener_ports: Optional[tuple[int, int]] = None  # (udp, tcp) while listening
+
+
+def _log_allowlist_state() -> None:
+    """Log the listener's allowlist state once, and again when it changes.
+
+    Only while the direct listener takes messages for the default tenant:
+    otherwise the listener refuses everything anyway and says so itself."""
+    global _allowlist_logged
+    if _listener_ports is None:
+        return
+    if not (_listener_mode == "on" or (_listener_mode == "auto"
+                                       and _active_tenant_count is not None
+                                       and _active_tenant_count <= 1)):
+        return
+    state = bool(_allowlist_only.get(LISTENER_TENANT_ID, False))
+    if state == _allowlist_logged:
+        return
+    _allowlist_logged = state
+    udp_port, tcp_port = _listener_ports
+    if state:
+        log.info("Syslog host allowlist is on: port %d/%d accepts syslog only from "
+                 "known hosts; other sources are refused, counted and listed on the "
+                 "logs page.", udp_port, tcp_port)
+    else:
+        log.warning(
+            "Syslog host allowlist is off: every UDP/TCP source on port %d/%d can "
+            "inject log entries and trigger host auto-assignment. Turn on 'Host "
+            "allowlist' in Settings, Monitoring for production or internet-exposed "
+            "deployments.",
+            udp_port, tcp_port,
+        )
+
+
+def _listener_source_allowed(source_ip: str) -> bool:
+    """The allowlist gate of the direct UDP/TCP listener, with accounting."""
+    if _is_allowed_source(source_ip):
+        return True
+    _count_drop("unknown_source")
+    _note_refused(source_ip, LISTENER_TENANT_ID, None, "listener")
+    return False
+
+
+def _prune_refused() -> None:
+    """Forget refusals that are old, or whose source is accepted now (host
+    added, allowlist switched off). Called after each host cache refresh."""
+    cutoff = datetime.utcnow().timestamp() - _REFUSED_KEEP_SECONDS
+    for tenant_id, sources in list(_refused.items()):
+        for ip, entry in list(sources.items()):
+            if (entry["last_seen"].timestamp() < cutoff
+                    or _is_allowed_source(ip, tenant_id, entry.get("site_id"))):
+                del sources[ip]
+        if not sources:
+            del _refused[tenant_id]
+
+
+def refused_sources(tenant_id: int, limit: int = 20) -> dict:
+    """Sources of ``tenant_id`` whose syslog the allowlist refused recently,
+    most recent first."""
+    sources = _refused.get(tenant_id) or OrderedDict()
+    rows = [
+        {
+            "source_ip": ip,
+            "count": e["count"],
+            "first_seen": e["first_seen"].replace(tzinfo=timezone.utc).isoformat(),
+            "last_seen": e["last_seen"].replace(tzinfo=timezone.utc).isoformat(),
+            "via": e["via"],
+        }
+        for ip, e in reversed(sources.items())
+    ]
+    return {
+        "allowlist_only": bool(_allowlist_only.get(tenant_id, False)),
+        "total": len(rows),
+        "sources": rows[:limit],
+    }
 
 
 _DNS_CONCURRENCY = _env_int("NODEGLOW_SYSLOG_DNS_CONCURRENCY", 16)
@@ -526,6 +671,8 @@ async def _refresh_host_cache():
         _host_cache_ts = now
         log.debug("Syslog host cache refreshed: %d hosts in %d tenant(s), %d site(s) "
                   "(allowlist=%s)", len(hosts), len(tenant_ids), len(site_cache), allowlist_only)
+        _prune_refused()
+        _log_allowlist_state()
     except Exception as e:
         log.warning("Failed to refresh host cache: %s", e)
 
@@ -1071,7 +1218,7 @@ class SyslogUDPProtocol(asyncio.DatagramProtocol):
         source_ip = addr[0]
         if not _listener_accepts():
             return
-        if not _is_allowed_source(source_ip):
+        if not _listener_source_allowed(source_ip):
             return
         if not _syslog_rate_ok(source_ip):
             return
@@ -1126,7 +1273,7 @@ class SyslogTCPHandler:
         global _tcp_connection_count
         addr = self.writer.get_extra_info("peername")
         source_ip = addr[0] if addr else "0.0.0.0"
-        if not _listener_accepts() or not _is_allowed_source(source_ip):
+        if not _listener_accepts() or not _listener_source_allowed(source_ip):
             self.writer.close()
             return
         async with _tcp_count_lock:
@@ -1282,6 +1429,7 @@ def parse_relayed_entry(
     if len(raw.encode("utf-8", errors="replace")) > _MAX_MSG_SIZE:
         return None, "relay_oversized"
     if not _is_allowed_source(source_ip, tenant_id, site_id):
+        _note_refused(source_ip, tenant_id, site_id, "probe")
         return None, "relay_not_allowed"
     parsed = parse_syslog(raw, source_ip)
     if not parsed:
@@ -1320,7 +1468,7 @@ async def start_syslog_server(udp_port: int = 1514, tcp_port: int = 1514,
     # _rdns_task used to be assigned without being declared global, so
     # stop_syslog_server never saw (or cancelled) the rDNS loop.
     global _udp_transport, _tcp_server, _flush_task, _cache_task, _rdns_task
-    global _udp_task, _udp_queue, _flush_event, _listener_mode
+    global _udp_task, _udp_queue, _flush_event, _listener_mode, _listener_ports
 
     loop = asyncio.get_running_loop()
     _listener_mode = mode if mode in LISTENER_MODES else listener_mode_from_env()
@@ -1341,14 +1489,6 @@ async def start_syslog_server(udp_port: int = 1514, tcp_port: int = 1514,
                     "installation has %d tenants. Use probe syslog relays, or set "
                     "NODEGLOW_SYSLOG_LISTENER=off (or =on for the default tenant).",
                     udp_port, tcp_port, _active_tenant_count)
-    elif not _allowlist_only.get(LISTENER_TENANT_ID, False):
-        log.warning(
-            "Syslog host allowlist is DISABLED — every UDP/TCP source on "
-            "port %d/%d can inject log entries and trigger host auto-assignment. "
-            "Enable 'syslog_allowlist_only' in Settings → General for "
-            "production/internet-exposed deployments.",
-            udp_port, tcp_port,
-        )
 
     # Load log intelligence template cache
     try:
@@ -1386,6 +1526,11 @@ async def start_syslog_server(udp_port: int = 1514, tcp_port: int = 1514,
         )
         log.info("Syslog TCP listening on port %d", tcp_port)
 
+    # The allowlist state as the listener applies it; logged again whenever a
+    # cache refresh sees it change (the setup wizard turns it on later).
+    _listener_ports = (udp_port, tcp_port)
+    _log_allowlist_state()
+
     # Background tasks
     _cache_task = asyncio.create_task(_cache_refresh_loop())
     _rdns_task = asyncio.create_task(_rdns_resolve_loop())
@@ -1412,7 +1557,9 @@ async def stop_syslog_server():
     """Stop syslog listeners and flush remaining buffer."""
     global _udp_transport, _tcp_server, _flush_task, _cache_task, _rdns_task
     global _udp_task, _udp_queue, _flush_event, _socket_drop_task, _udp_socket_inode
+    global _listener_ports
 
+    _listener_ports = None
     if _udp_transport:
         _udp_transport.close()
         _udp_transport = None
