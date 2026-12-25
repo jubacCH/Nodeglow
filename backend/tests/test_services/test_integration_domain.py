@@ -427,6 +427,19 @@ def test_host_name_and_its_domain_alert_once():
     assert [a.entity for a in out] == ["domain: example.com"]
 
 
+def test_host_name_alerts_when_its_listed_domain_failed_to_look_up():
+    # The direct lookup of example.com fails (e.g. HTTP 429) while the parent
+    # lookup for www.example.com succeeds: the expiry must not be dropped.
+    exp = "2026-11-14T00:00:00+00:00"
+    recs = [dom._record("example.com", dom.KIND_ERROR, "RDAP server answered HTTP 429"),
+            {**dom._record("www.example.com", dom.KIND_OK), "expiry": exp, "registered_domain": "example.com"}]
+    out = alerts(build_snapshot(recs, now=NOW))
+    by = {a.entity: a for a in out}
+    assert set(by) == {"domain lookup: example.com", "domain: www.example.com"}
+    assert by["domain: www.example.com"].severity == "critical"
+    assert "registered domain example.com" in by["domain: www.example.com"].detail
+
+
 # ── Failed lookups are visible ───────────────────────────────────────────────
 
 

@@ -423,14 +423,17 @@ class DomainIntegration(BaseIntegration):
                                 entity=f"invalid domain: {entry}"))
 
         records = [r for r in data.get("domains") or [] if isinstance(r, dict) and r.get("name")]
-        listed = {str(r["name"]) for r in records}
+        # A host name is skipped only when its registered domain is listed and
+        # was read: a failed lookup of the listed domain must not hide the
+        # expiry the parent lookup for the host name did find.
+        listed = {str(r["name"]) for r in records if r.get("kind") != KIND_ERROR}
         for rec in records:
             name = str(rec["name"])
             entity = f"domain: {name}"
             kind = rec.get("kind")
             registered = str(rec.get("registered_domain") or "")
             if registered and registered in listed:
-                continue  # the registered domain is listed itself and alerts there
+                continue  # the registered domain is listed, was read and alerts there
             label = f"{name} (registered domain {registered})" if registered else name
 
             if kind == KIND_ERROR:
