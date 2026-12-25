@@ -22,7 +22,7 @@ from integrations._base import BaseIntegration
 from models.api_key import ApiKey
 from models.base import get_db
 from ratelimit import rate_limit
-from routers.api_v1 import require_admin
+from routers.api_v1 import require_admin, require_api_key
 from services import integration as int_svc
 from services import snapshot as snap_svc
 from services.host_state import iso
@@ -560,6 +560,55 @@ async def api_list_integrations(db: AsyncSession = Depends(get_db)):
         }
         for name, cls in sorted(registry.items(), key=lambda x: x[1].display_name)
     ])
+
+
+# ── phpIPAM: host import ─────────────────────────────────────────────────────
+
+
+async def _phpipam_config(db: AsyncSession, config_id: int):
+    cfg = await int_svc.get_config(db, config_id)
+    return cfg if cfg is not None and cfg.type == "phpipam" else None
+
+
+@router.get("/api/v1/integrations/phpipam/{config_id}/import")
+async def phpipam_last_import(
+    config_id: int,
+    db: AsyncSession = Depends(get_db),
+    _key: ApiKey = Depends(require_api_key),
+):
+    """The configured import interval and the time and result of the last
+    host import (button or interval), or ``last: null``."""
+    from services import phpipam_import
+
+    cfg = await _phpipam_config(db, config_id)
+    if cfg is None:
+        return JSONResponse({"error": "phpIPAM config not found"}, status_code=404)
+    config = await int_svc.decrypt_config(db, cfg)
+    return JSONResponse({
+        "import_hours": phpipam_import.import_hours(config),
+        "last": await phpipam_import.last_import(db, cfg),
+    })
+
+
+@router.post("/api/v1/integrations/phpipam/{config_id}/import")
+@rate_limit(max_requests=10, window_seconds=60)
+async def phpipam_import_now(
+    config_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    _key: ApiKey = Depends(require_admin),
+):
+    """Import this phpIPAM config's active addresses into Hosts now. Admin
+    only. Returns the stored result: added, merged, skipped, errors."""
+    from services import phpipam_import
+
+    cfg = await _phpipam_config(db, config_id)
+    if cfg is None:
+        return JSONResponse({"error": "phpIPAM config not found"}, status_code=404)
+    rec = await phpipam_import.import_now(db, cfg)
+    await _audit(db, request, "integration.phpipam_import", cfg.id, cfg.name,
+                 {"added": rec["added"], "merged": rec["merged"], "errors": rec["error_count"]})
+    return JSONResponse(rec)
 
 
 # ── Proxmox: deploy the agent into every running container ──────────────────

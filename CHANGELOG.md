@@ -10,6 +10,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ## [Unreleased]
 
 ### Added
+- phpIPAM: an **Import now** button on the detail page imports that
+  integration's active addresses into Hosts and shows how many were added,
+  merged and skipped, and any errors. The new field **Import into Hosts every
+  N hours** in the integration's settings imports automatically after a
+  collection; it is stored with the integration, so it survives a restart, and
+  the time and result of the last import stay on the detail page. Tested
+  against phpIPAM 1.9.5.
 - A failing agent self-update is no longer silent. The agent reports the
   last update error, since when updates fail and how many checks failed with
   its heartbeat; the agent list, the agent page and the host's agent card show
