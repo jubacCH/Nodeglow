@@ -1062,8 +1062,8 @@ async def bulk_update_hosts(
     )).all()]
     if values and existing:
         cleared_ports: list[int] = []
-        if values.get("check_type") in ("http", "https"):
-            # A plain tcp check's port must not become the web check's port.
+        if "check_type" in values:
+            # A plain tcp check's port must not become a web check's port.
             from utils.ping import port_after_check_change
             cleared_ports = [hid for hid, ct, port in (await db.execute(
                 select(PingHost.id, PingHost.check_type, PingHost.port)

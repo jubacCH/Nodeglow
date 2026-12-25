@@ -1,14 +1,15 @@
-"""Clear the port a removed plain tcp check left on web hosts.
+"""Clear the port a removed plain tcp check left behind.
 
 Up to 2.0.0, monitoring a discovered port added a plain ``tcp`` check and put
 the port into the host's empty port field; unmonitoring removed the ``tcp``
 check but left the port. HTTP and HTTPS checks ignored the field then, so the
 leftover did nothing. They use it now, and such a host would suddenly be
-checked on e.g. port 22 and show as down right after the upgrade.
+checked on e.g. port 22 and show as down right after the upgrade, or as soon
+as a web check is added to a host that has none yet.
 
 The field is cleared only where the audit log shows that it came from a
-discovered port that was unmonitored since: the host has an http/https check,
-no plain ``tcp`` check, and its last port change is a ``host.monitor.port`` of
+discovered port that was unmonitored since: the host has no plain ``tcp``
+check (whether or not it has a web check yet), and its last port change is a ``host.monitor.port`` of
 that very port (not one the operator had already entered), followed by a
 ``host.unmonitor.port``. A port changed through the edit API (``host.update``
 with a port change) stays. ``host.create`` and the legacy edit form log no
@@ -19,7 +20,8 @@ discovered port is cleared too; the web check then runs on 80/443 as it did in
 The same goes for a ``host.update`` whose check type change took out the
 plain ``tcp`` check (the host page's checks card removes it, or turns it into
 ``tcp:PORT``, and leaves the port): the port belonged to that check, and the
-web check ignored it in 2.0.0. A later port change, a monitor, or a change
+web check ignored it in 2.0.0. No other check reads the field without a
+plain ``tcp`` (``tcp:PORT`` carries its own port). A later port change, a monitor, or a change
 that adds a plain ``tcp`` again ends that. Bulk edits log no previous check
 type and are not considered.
 
@@ -44,7 +46,6 @@ down_revision = "058"
 branch_labels = None
 depends_on = None
 
-_WEB = {"http", "https"}
 _ACTIONS = ("host.monitor.port", "host.unmonitor.port", "host.update")
 
 
@@ -108,7 +109,7 @@ def _clear(bind) -> list[int]:
         for host_id, check_type, port in bind.execute(sa.text(
             "SELECT id, check_type, port FROM ping_hosts WHERE port IS NOT NULL AND port <> 0"
         )).all()
-        if _types(check_type) & _WEB and "tcp" not in _types(check_type)
+        if "tcp" not in _types(check_type)
     ]
     cleared = []
     for host_id, port in hosts:

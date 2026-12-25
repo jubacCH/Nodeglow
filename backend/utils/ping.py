@@ -417,15 +417,16 @@ def port_after_check_change(old_check_type: str | None, new_check_type: str | No
     """The port field after a check type change that does not set the port.
 
     While the host has a plain ``tcp`` check the field is that check's (see
-    :func:`http_port`). A change that drops the plain ``tcp`` but keeps an
-    http/https check (removing the TCP check, or turning it into ``tcp:PORT``)
-    takes the port with it; left behind, it would become the web checks'
-    port and move them onto e.g. port 22.
+    :func:`http_port`). A change that drops the plain ``tcp`` (removing the
+    TCP check, or turning it into ``tcp:PORT``) takes the port with it, whether
+    or not a web check remains: no other check reads the field then
+    (``tcp:PORT`` carries its own port), and left behind it would become the
+    port of a web check added now or later and move it onto e.g. port 22.
     """
     def types(ct):
         return {t.strip().lower() for t in (ct or "").split(",") if t.strip()}
     old, new = types(old_check_type), types(new_check_type)
-    if port and "tcp" in old and "tcp" not in new and new & {"http", "https"}:
+    if port and "tcp" in old and "tcp" not in new:
         return None
     return port
 

@@ -38,8 +38,11 @@ async def _host(sf, host_id):
     ("https,tcp:22", 8443, "https", 8443),
     # A plain tcp stays: it keeps its port.
     ("https,tcp", 22, "https,icmp,tcp", 22),
-    # No web check left: the field changes no check, leave it.
-    ("icmp,tcp", 22, "icmp", 22),
+    # No web check: the port still goes, or a web check added later takes it.
+    ("icmp,tcp", 22, "icmp", None),
+    ("icmp,tcp", 22, "icmp,tcp:22,tcp:3306", None),
+    # No plain tcp before: the field is not a tcp check's, leave it.
+    ("icmp", 8443, "icmp,https", 8443),
 ])
 async def test_patch_check_type(before, port, after, port_after):
     async with make_client() as (client, sf):
@@ -87,3 +90,37 @@ async def test_bulk_check_type_takes_the_tcp_port_along():
         assert resp.status_code == 200, resp.text
         assert (await _host(sf, dropped)).port is None
         assert (await _host(sf, own)).port == 8080
+
+
+async def test_web_check_added_after_removing_the_tcp_check_keeps_its_default_port():
+    # Checks card on a host without a web check: remove TCP 22, later enable HTTPS.
+    async with make_client() as (client, sf):
+        host_id = await _seed(sf, "icmp,tcp", 22)
+        resp = await client.patch(f"/api/v1/hosts/{host_id}", json={"check_type": "icmp"})
+        assert resp.status_code == 200, resp.text
+        resp = await client.patch(f"/api/v1/hosts/{host_id}", json={"check_type": "icmp,https"})
+        assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        assert host.port is None
+        assert http_check_url(host, "https") == "https://10.0.0.91"
+        assert https_target(host) == ("10.0.0.91", 443)
+
+
+async def test_bulk_check_type_without_a_web_check_takes_the_tcp_port_along():
+    async with make_client() as (client, sf):
+        dropped = await _seed(sf, "icmp,tcp", 22)
+        own = await _seed(sf, "icmp", 8443)
+        resp = await client.patch("/api/v1/hosts/bulk", json={
+            "ids": [dropped, own], "updates": {"check_type": "icmp"}})
+        assert resp.status_code == 200, resp.text
+        assert (await _host(sf, dropped)).port is None
+        assert (await _host(sf, own)).port == 8443
+
+
+async def test_bulk_check_type_tcp_keeps_the_port():
+    async with make_client() as (client, sf):
+        host_id = await _seed(sf, "icmp,tcp", 22)
+        resp = await client.patch("/api/v1/hosts/bulk", json={
+            "ids": [host_id], "updates": {"check_type": "tcp"}})
+        assert resp.status_code == 200, resp.text
+        assert (await _host(sf, host_id)).port == 22

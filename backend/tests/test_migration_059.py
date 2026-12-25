@@ -49,8 +49,8 @@ _HOSTS = {
     7: ("http", 22, [_monitor(22), _unmonitor(22), _monitor(22)], 22),
     # No audit history: left alone.
     8: ("https", 22, [], 22),
-    # No web check: the port does not change any check.
-    9: ("icmp", 22, [_monitor(22), _unmonitor(22)], 22),
+    # No web check yet: a web check added later would take the leftover port.
+    9: ("icmp", 22, [_monitor(22), _unmonitor(22)], None),
     # The field holds another port than the one that was monitored.
     10: ("https", 8080, [_monitor(22), _unmonitor(22)], 8080),
     # 2.0.0 checks card: the TCP check removed (no unmonitor in the log).
@@ -71,6 +71,10 @@ _HOSTS = {
     17: ("https", 8443, [_types("http", "https")], 8443),
     # Dropped, then monitored again (2.0.0 added a plain tcp) and the field kept.
     18: ("https", 22, [_types("https,tcp", "https"), _monitor(3306)], 22),
+    # 2.0.0 checks card on a host without a web check: the TCP check removed.
+    19: ("icmp", 22, [_monitor(22), _types("icmp,tcp", "icmp")], None),
+    # No web check, the port entered by the operator: it stays.
+    20: ("icmp", 8443, [_edit(None, 8443)], 8443),
 }
 
 
@@ -104,7 +108,7 @@ def test_upgrade_clears_only_ports_left_by_an_unmonitor():
         cleared = mod._clear(c)
         ports = dict(c.execute(sa.text("SELECT id, port FROM ping_hosts")).all())
     assert ports == {h: after for h, (_, _, _, after) in _HOSTS.items()}
-    assert sorted(cleared) == [1, 2, 3, 11, 12, 13]
+    assert sorted(cleared) == [1, 2, 3, 9, 11, 12, 13, 19]
 
 
 def test_upgrade_is_idempotent():

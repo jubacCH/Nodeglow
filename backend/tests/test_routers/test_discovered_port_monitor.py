@@ -112,3 +112,19 @@ async def test_ssl_views_read_the_https_checks_port(monkeypatch, check_type, por
         resp = await getattr(client, method)(path.format(id=host_id))
         assert resp.status_code == 200, resp.text
     assert seen == [expected]
+
+
+async def test_monitor_ssl_after_removing_the_tcp_check_uses_443():
+    """Checks card removes TCP 22 from a host without a web check, then
+    "Monitor SSL" adds https: the certificate and the check stay on 443."""
+    async with make_client() as (client, sf):
+        host_id, dp_id = await _seed(sf, "icmp,tcp", 22, 443)
+        resp = await client.patch(f"/api/v1/hosts/{host_id}", json={"check_type": "icmp"})
+        assert resp.status_code == 200, resp.text
+        resp = await client.patch(f"/hosts/api/{host_id}/discovered-ports/{dp_id}",
+                                  json={"action": "monitor_ssl"})
+        assert resp.status_code == 200, resp.text
+        host = await _host(sf, host_id)
+        assert (host.check_type, host.port) == ("https,icmp", None)
+        assert http_check_url(host, "https") == "https://10.0.0.90"
+        assert https_target(host) == ("10.0.0.90", 443)

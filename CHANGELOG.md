@@ -519,8 +519,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   monitored a discovered port keeps its TCP check on that port). Removing
   the TCP check on the host page, or adding a second TCP port there, takes
   the TCP check's port out of the port field as well, through the API and
-  bulk edits too. On upgrade, ports that unmonitoring or removing the TCP
-  check left on web hosts in 2.0.0 are cleared where the audit log shows
+  bulk edits too, also on hosts without a web check (a web check added later
+  would take it). On upgrade, ports that unmonitoring or removing the TCP
+  check left behind in 2.0.0 are cleared where the audit log shows
   that origin; ports entered by hand stay. The certificate detail and
   refresh, and probe agents, follow the same port rule.
 - Domain expiry: a host name such as `www.example.com` raised a critical
