@@ -317,41 +317,58 @@ async def _probe_problems(db, now: float) -> list[Problem]:
     ]
 
 
-# A channel counts as failing when this many deliveries in a row failed
-# (each of them after its retries).
-NOTIFY_FAILURES_IN_A_ROW = 3
+# What the settings page logs for "Send test". A failed test is answered on
+# the spot to whoever pressed the button, so it opens nothing on its own; a
+# successful one resolves the incident.
+TEST_NOTIFICATION_TITLE = "Test Notification"
+
+# Scheduled reports go out once, without the retries of an alert, so a
+# failed one may be a single blip. Like a failed test it opens nothing; when
+# one is delivered, the channel works.
+REPORT_TITLES = ("Weekly Digest", "Daily AI Summary", "Daily AI Summary (Test)")
 
 
 async def _notification_problems(db) -> list[Problem]:
-    from datetime import datetime, timedelta
+    """A channel is failing when its newest alert was lost.
 
-    from sqlalchemy import select
+    An alert that can be repeated is logged as failed only after its retries
+    (5, 30 and 120 s) failed as well, so a short blip never gets here. One
+    lost alert is enough; on a quiet installation the third one could be
+    weeks away. Failed tests and reports are passed over. The newest entry
+    counts however old it is: only the next successful delivery or test
+    resolves the problem, or removing the channel from the settings.
+    """
+    from sqlalchemy import or_, select
 
     from models.notification import NotificationLog
+    from notifications import failure_text, set_up_channels
 
-    since = datetime.utcnow() - timedelta(hours=24)
-    rows = (await db.execute(
-        select(NotificationLog.channel, NotificationLog.status, NotificationLog.error)
-        .where(NotificationLog.timestamp >= since)
-        .order_by(NotificationLog.id.desc()).limit(500)
-    )).all()
-    newest: dict[str, list[tuple[str, str | None]]] = {}
-    for channel, status, error in rows:
-        newest.setdefault(channel, []).append((status, error))
+    passed_over = (TEST_NOTIFICATION_TITLE, *REPORT_TITLES)
+    lost: dict[str, tuple[str, str | None]] = {}
+    for channel in await set_up_channels(db):
+        row = (await db.execute(
+            select(NotificationLog.title, NotificationLog.status, NotificationLog.error)
+            .where(NotificationLog.channel == channel,
+                   or_(NotificationLog.status != "failed",
+                       NotificationLog.title.not_in(passed_over)))
+            .order_by(NotificationLog.id.desc()).limit(1)
+        )).first()
+        if row is not None and row.status == "failed":
+            lost[channel] = (row.title, row.error)
 
     problems: list[Problem] = []
-    for channel, entries in sorted(newest.items()):
-        head = entries[:NOTIFY_FAILURES_IN_A_ROW]
-        if len(head) < NOTIFY_FAILURES_IN_A_ROW or any(status != "failed" for status, _ in head):
-            continue
-        error = (head[0][1] or "no error text")[:300]
+    for channel, (title, error) in sorted(lost.items()):
+        # Rows written before failure_text() ran on every write still hold the
+        # raw error, e.g. a webhook URL with its token; this summary goes out
+        # on every other channel, so redact again (it is idempotent).
+        reason = failure_text(error or "no error text")[:300]
         problems.append(Problem(
             key=f"notify:{channel}",
             title=f"Notifications via {channel} are failing",
             severity="critical",
-            summary=(f"The last {len(head)} notifications via {channel} could not be delivered: "
-                     f"{error}. Alerts do not reach this channel until it works again; check it "
-                     f"under Settings, Notifications and send a test."),
+            summary=(f"The notification \"{(title or '')[:120]}\" via {channel} could not be "
+                     f"delivered: {reason}. Alerts do not reach this channel until it works "
+                     f"again; check it under Settings, Notifications and send a test."),
         ))
     return problems
 

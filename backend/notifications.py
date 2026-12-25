@@ -14,6 +14,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import smtplib
 import ssl
 import time
@@ -89,6 +90,29 @@ def _notify_tenant(tenant_id: int | None) -> int:
 
 # ── History Logging ───────────────────────────────────────────────────────────
 
+# Webhook URLs carry their secret in the path or query (Discord, Slack, Teams,
+# a Telegram bot token), so a reason that is stored, shown or sent on keeps a
+# URL's scheme and host only. Userinfo goes as well, up to its last "@"
+# (a password may contain one).
+_URL_RE = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)(?:[^\s/?#'\"<>]*@)?([^\s/?#'\"<>]+)([^\s'\"<>]*)")
+_TELEGRAM_TOKEN_RE = re.compile(r"\b\d{5,}:[A-Za-z0-9_-]{20,}")
+
+
+def failure_text(exc: BaseException | str, *secrets: str) -> str:
+    """Why a delivery failed, fit for the history, the test button and the
+    self-check incident: no URL paths, no tokens, no passed-in secrets."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        resp = exc.response
+        text = f"HTTP {resp.status_code} {resp.reason_phrase} from {exc.request.url.host}".rstrip()
+    else:
+        text = str(exc) or type(exc).__name__
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "<redacted>")
+    text = _URL_RE.sub(lambda m: m[1] + m[2] + ("/…" if m[3] and m[3] != "/" else ""), text)
+    return _TELEGRAM_TOKEN_RE.sub("<redacted>", text)
+
+
 async def _log_notification(channel: str, title: str, message: str,
                             severity: str, status: str = "sent",
                             error: str | None = None, *, tenant_id: int | None = None) -> None:
@@ -103,7 +127,8 @@ async def _log_notification(channel: str, title: str, message: str,
             async with AsyncSessionLocal() as db:
                 db.add(NotificationLog(
                     tenant_id=tid, channel=channel, title=title, message=message,
-                    severity=severity, status=status, error=error,
+                    severity=severity, status=status,
+                    error=failure_text(error) if error else error,
                 ))
                 await db.commit()
     except Exception as exc:
@@ -282,9 +307,9 @@ async def _retry_delivery(name: str, factory, title: str, message: str, severity
         await _log_notification(name, title, message, severity, "sent", tenant_id=tenant_id)
         return
     attempts = len(RETRY_DELAYS) + 1
-    logger.warning("Notification %s failed after %d attempts: %s", name, attempts, last)
+    logger.warning("Notification %s failed after %d attempts: %s", name, attempts, failure_text(last))
     await _log_notification(name, title, message, severity, "failed",
-                            f"{last} (after {attempts} attempts)", tenant_id=tenant_id)
+                            f"{failure_text(last)} (after {attempts} attempts)", tenant_id=tenant_id)
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -296,11 +321,20 @@ async def muted_channels(db) -> list[str]:
     nothing is decrypted, so a broken secret does not hide the warning."""
     from database import get_setting
 
+    if await get_setting(db, "notify_enabled", "0") == "1":
+        return []
+    return await set_up_channels(db)
+
+
+async def set_up_channels(db) -> list[str]:
+    """Channels of the current tenant that alerts would go to while the
+    "Send notifications" switch is on. Like ``muted_channels`` it reads only
+    whether values are stored."""
+    from database import get_setting
+
     async def val(key: str) -> str:
         return ((await get_setting(db, key, "")) or "").strip()
 
-    if await get_setting(db, "notify_enabled", "0") == "1":
-        return []
     # Keys spelled out, not built: the settings registry scan resolves them.
     checks = (
         ("telegram", (await val("telegram_bot_token"), await val("telegram_chat_id"))),
@@ -451,15 +485,15 @@ async def _notify_tenant_channels(tenant_id: int, title: str, message: str, seve
     for (ch_name, _), result in zip(channels_list, results):
         if isinstance(result, Exception):
             if RETRY_DELAYS and ch_name in retry and not _is_permanent(result):
-                logger.warning("Notification %s failed, will retry: %s", ch_name, result)
+                logger.warning("Notification %s failed, will retry: %s", ch_name, failure_text(result))
                 task = asyncio.create_task(_retry_delivery(
                     ch_name, retry[ch_name], title, message, severity, tenant_id, result))
                 # Keep a reference: a task nobody holds can be collected mid-flight.
                 _retry_tasks.add(task)
                 task.add_done_callback(_retry_tasks.discard)
                 continue
-            logger.warning("Notification %s failed: %s", ch_name, result)
-            await _log_notification(ch_name, title, message, severity, "failed", str(result),
+            logger.warning("Notification %s failed: %s", ch_name, failure_text(result))
+            await _log_notification(ch_name, title, message, severity, "failed", failure_text(result),
                                     tenant_id=tenant_id)
         else:
             await _log_notification(ch_name, title, message, severity, "sent", tenant_id=tenant_id)

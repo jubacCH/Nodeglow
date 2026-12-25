@@ -265,11 +265,13 @@ async def test_notification(request: Request, db: AsyncSession = Depends(get_db)
         channel = form.get("channel", "")
     from notifications import (
         _send_telegram, _send_discord, _send_webhook, _send_email,
-        _build_html_email, _log_notification,
+        _build_html_email, _log_notification, failure_text,
     )
     from database import get_setting
     from notification_channels import ChannelError, ChannelSecrets
     from services.tenant_keys import tenant_cipher
+    from services.self_check import TEST_NOTIFICATION_TITLE
+    revealed: list[str] = []   # never part of an answer or the history
     try:
         cipher = await tenant_cipher(db)
         secrets = ChannelSecrets(cipher.reveal)
@@ -278,6 +280,7 @@ async def test_notification(request: Request, db: AsyncSession = Depends(get_db)
             plain = secrets.get(channel, value)
             if channel in secrets.errors:
                 raise ChannelError(secrets.errors[channel])
+            revealed.append(plain)
             return plain
 
         if channel == "telegram":
@@ -310,7 +313,7 @@ async def test_notification(request: Request, db: AsyncSession = Depends(get_db)
                             "info", build_link(cfg.public_url, None), link_path="/test")
         else:
             return JSONResponse({"ok": False, "message": "Unknown channel"}, status_code=400)
-        await _log_notification(channel, "Test Notification", "Manual test", "info", "sent")
+        await _log_notification(channel, TEST_NOTIFICATION_TITLE, "Manual test", "info", "sent")
         # The test ignores the global switch; say so, or a working test
         # reads as working alerting while nothing is sent.
         if await get_setting(db, "notify_enabled", "0") != "1":
@@ -321,12 +324,13 @@ async def test_notification(request: Request, db: AsyncSession = Depends(get_db)
             })
         return JSONResponse({"ok": True, "notify_off": False, "message": "Test notification sent"})
     except Exception as e:
-        log.error("Test notification failed: %s", e)
-        await _log_notification(channel, "Test Notification", "Manual test", "info", "failed", str(e))
+        reason = failure_text(e, *revealed)
+        log.error("Test notification failed: %s", reason)
+        await _log_notification(channel, TEST_NOTIFICATION_TITLE, "Manual test", "info", "failed", reason)
         if isinstance(e, ChannelError):
-            # Built without URLs or tokens, so it is safe to show.
-            return JSONResponse({"ok": False, "message": str(e)}, status_code=500)
-        return JSONResponse({"ok": False, "message": "Notification failed. Check server logs."}, status_code=500)
+            # Already names the channel.
+            return JSONResponse({"ok": False, "message": reason}, status_code=500)
+        return JSONResponse({"ok": False, "message": f"{channel}: {reason}"}, status_code=500)
 
 
 @router.get("/notifications/history")

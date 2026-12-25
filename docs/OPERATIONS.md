@@ -1021,9 +1021,14 @@ when Nodeglow stops working properly:
 - a data source that is in use stops receiving data
 - a scheduled job stops completing successfully
 - a probe goes quiet
-- a notification channel fails three deliveries in a row (each after its
-  retries): the incident names the channel and the error, and goes out on
-  every other channel
+- a notification channel loses an alert: still not delivered after its
+  retries (5, 30 and 120 seconds). The incident names the channel, the alert
+  and the error, and goes out on every other channel. It stays open, also
+  on a quiet installation where the next alert is weeks away, until the next
+  successful delivery or "Send test", or until the channel is removed from
+  the settings. A failed test alone opens none (its answer shows the
+  reason), nor does a failed weekly digest or daily AI summary: those are
+  sent once, without retries
 
 Each problem is its own incident. Those appear in the incident list like any
 other alert. This exists because silent failure is the worst outcome for a
