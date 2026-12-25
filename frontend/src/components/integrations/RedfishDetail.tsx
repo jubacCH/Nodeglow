@@ -22,6 +22,15 @@ interface RedfishFan {
   status: string;
 }
 
+interface RedfishPsu {
+  name: string;
+  status: string;
+  model: string;
+  capacity_w: number | null;
+  input_w: number | null;
+  line_input: string;
+}
+
 interface RedfishData {
   hostname: string;
   manufacturer: string;
@@ -35,6 +44,8 @@ interface RedfishData {
   memory_gb: number;
   temperatures: RedfishTemp[];
   fans: RedfishFan[];
+  /** Missing in snapshots taken before power supplies were collected. */
+  power_supplies?: RedfishPsu[];
   power_watts: number | null;
   health_summary: string;
 }
@@ -149,6 +160,36 @@ export function RedfishDetail({ data }: { data: RedfishData }) {
                   <Td><StatusPill size="sm" status={redfishState(f.status)}>{f.status || undefined}</StatusPill></Td>
                   <Td>{f.name}</Td>
                   <Td numeric muted>{isNum(f.rpm) ? f.rpm : '—'}</Td>
+                </Tr>
+              ))}
+            </TBody>
+          </Table>
+        </TableCard>
+      )}
+
+      {/* Power supplies */}
+      {data.power_supplies && data.power_supplies.length > 0 && (
+        <TableCard title="Power supplies" meta={`${data.power_supplies.length}`}>
+          <Table>
+            <THead>
+              <Tr>
+                <Th>Status</Th>
+                <Th>Power supply</Th>
+                <Th className="hidden sm:table-cell">Model</Th>
+                <Th className="hidden sm:table-cell">Input</Th>
+                <Th numeric>Load</Th>
+                <Th numeric>Capacity</Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {data.power_supplies.map((p) => (
+                <Tr key={p.name}>
+                  <Td><StatusPill size="sm" status={redfishState(p.status)}>{p.status || undefined}</StatusPill></Td>
+                  <Td>{p.name}</Td>
+                  <Td muted className="hidden sm:table-cell">{p.model || '—'}</Td>
+                  <Td muted className="hidden sm:table-cell">{p.line_input || '—'}</Td>
+                  <Td numeric muted className="whitespace-nowrap">{isNum(p.input_w) ? `${p.input_w} W` : '—'}</Td>
+                  <Td numeric muted className="whitespace-nowrap">{isNum(p.capacity_w) ? `${p.capacity_w} W` : '—'}</Td>
                 </Tr>
               ))}
             </TBody>

@@ -529,6 +529,17 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   check left behind in 2.0.0 are cleared where the audit log shows
   that origin; ports entered by hand stay. The certificate detail and
   refresh, and probe agents, follow the same port rule.
+- Redfish: power supplies were never read, so a power supply the BMC reports
+  as Warning or Critical stayed green; they are now listed on the detail page
+  and raise an incident. A fault the BMC reports only in the health rollup
+  (a failed DIMM under a system whose own health is OK) now marks the server
+  degraded. A fan at 0 RPM showed no reading. A wrong password showed a raw
+  401 for a fallback address the BMC does not have; it is now named, and so
+  is an address without Redfish. BMCs without the older Thermal and Power
+  resources now show fans, temperatures, power supplies and power draw from
+  ThermalSubsystem, PowerSubsystem and EnvironmentMetrics. Tested against the
+  DMTF Redfish Mockup Server 1.3.0 as a simulated BMC; not yet against real
+  hardware.
 - UniFi: a site without a UniFi gateway (the router is another make) raised a
   critical "WAN down" incident, because the controller reports its WAN as
   "unknown"; such a WAN is no longer shown or alerted on. A wrong password, a
