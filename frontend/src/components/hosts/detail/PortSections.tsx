@@ -12,7 +12,7 @@ import { QueryState } from '@/components/ui/QueryState';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { Table, TableContainer, TBody, Td, Th, THead, Tr } from '@/components/ui/Table';
 import { useHostsV1 } from '@/hooks/queries/useHosts';
-import { get, patch, post } from '@/lib/api';
+import { apiErrorMessage, get, patch, post } from '@/lib/api';
 import { cn, timeAgo } from '@/lib/utils';
 import { useToastStore } from '@/stores/toast';
 import { MetricTile } from './MetricSections';
@@ -206,7 +206,7 @@ export function DiscoveredPortsCard({ host }: { host: HostDetailData }) {
       qc.invalidateQueries({ queryKey: ['discovered-ports', host.id] });
       qc.invalidateQueries({ queryKey: ['host', host.id] });
     },
-    onError: () => toast('Action failed', 'error'),
+    onError: (e) => toast(apiErrorMessage(e, 'Action failed'), 'error'),
   });
   const detail = host.check_detail ?? {};
   const open = (query.data ?? []).filter((p) => p.last_open).sort((a, b) => {

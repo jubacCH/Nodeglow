@@ -506,6 +506,36 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- HTTP and HTTPS checks ignored the host's port: a host with Port 8080 was
+  checked on port 80 (or 443) and showed as down. They now use the port
+  unless it belongs to a plain TCP check on the same host, as port discovery
+  sets it up; a full URL with its own port still wins. A host with both an
+  HTTP and an HTTPS check gives the port to one of them and the other keeps
+  its default: 443 and 8443 go to HTTPS, any other port to HTTP. So "Monitor
+  SSL" next to an HTTP check on 8080 checks the certificate on 443. On
+  upgrade, such a host with a port moves that one check onto it; check the
+  port field of hosts with both checks. IPv6 addresses are
+  put in brackets. The certificate expiry check reads the certificate from
+  the same port. Monitoring a discovered port on a host whose web check has
+  a port adds a TCP check with its own port instead of taking that port.
+  Unmonitoring a discovered port removes the port it had put into the host's
+  port field, so the web check does not move onto it, and leaves a TCP check
+  on another port in place (a host that had a port of its own before 2.0.0
+  monitored a discovered port keeps its TCP check on that port). Removing
+  the TCP check on the host page, or adding a second TCP port there, takes
+  the TCP check's port out of the port field as well, through the API and
+  bulk edits too, also on hosts without a web check (a web check added later
+  would take it). On upgrade, ports that unmonitoring or removing the TCP
+  check left behind in 2.0.0 are cleared where the audit log shows
+  that origin; ports entered by hand stay. The certificate detail and
+  refresh, and probe agents, follow the same port rule. A check change that
+  would move a web check that keeps running onto another port is refused
+  with the reason: turning on HTTP next to an HTTPS check on 8006, "Monitor
+  SSL" next to an HTTP check on 8443, or adding a plain TCP check to a web
+  check with a port. Removing the web check that has the port takes the port
+  with it, so the other web check stays on its default. After a rollback to
+  2.0.0, TCP checks of discovered ports monitored under this version can be
+  removed on the host's checks card only, not from the discovered ports list.
 - Redfish: power supplies were never read, so a power supply the BMC reports
   as Warning or Critical stayed green; they are now listed on the detail page
   and raise an incident. A fault the BMC reports only in the health rollup

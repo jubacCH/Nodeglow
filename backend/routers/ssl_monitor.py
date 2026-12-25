@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import PingHost, get_db
+from utils.ping import https_target
 from models.integration import Snapshot
 
 router = APIRouter()
@@ -250,20 +251,11 @@ async def refresh_ssl(host_id: int, db: AsyncSession = Depends(get_db)):
     if not host:
         return JSONResponse({"error": "Host not found"}, status_code=404)
 
-    hostname = (host.hostname or "").strip()
-    for prefix in ("https://", "http://"):
-        if hostname.startswith(prefix):
-            hostname = hostname[len(prefix):]
-    hostname = hostname.rstrip("/").split("/")[0]
-
-    port = 443
-    if ":" in hostname:
-        parts = hostname.rsplit(":", 1)
-        hostname = parts[0]
-        try:
-            port = int(parts[1])
-        except ValueError:
-            pass
+    # The host and port the https check and the expiry job read.
+    target = https_target(host)
+    if target is None:
+        return JSONResponse({"error": "Host has no valid hostname"}, status_code=400)
+    hostname, port = target
 
     info = await _get_ssl_info(hostname, port)
     if info.get("ok") and "days" in info:
@@ -280,20 +272,11 @@ async def ssl_detail(host_id: int, db: AsyncSession = Depends(get_db)):
     if not host:
         return JSONResponse({"error": "Host not found"}, status_code=404)
 
-    hostname = (host.hostname or "").strip()
-    for prefix in ("https://", "http://"):
-        if hostname.startswith(prefix):
-            hostname = hostname[len(prefix):]
-    hostname = hostname.rstrip("/").split("/")[0]
-
-    port = host.port or 443
-    if ":" in hostname:
-        parts = hostname.rsplit(":", 1)
-        hostname = parts[0]
-        try:
-            port = int(parts[1])
-        except ValueError:
-            pass
+    # The host and port the https check and the expiry job read.
+    target = https_target(host)
+    if target is None:
+        return JSONResponse({"error": "Host has no valid hostname"}, status_code=400)
+    hostname, port = target
 
     info = await _get_ssl_info(hostname, port)
     return JSONResponse(info)

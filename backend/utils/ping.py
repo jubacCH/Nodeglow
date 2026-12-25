@@ -16,6 +16,7 @@ import subprocess
 import time
 from datetime import datetime
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -396,16 +397,153 @@ async def get_ssl_expiry_days(hostname: str, port: int = 443) -> int | None:
 
 # ── Dispatcher ─────────────────────────────────────────────────────────────────
 
-def http_check_url(host: "PingHost", ct: str) -> str:
-    """The URL an http/https check of this host requests."""
+# Ports that, on a host with both web checks, belong to the https check.
+_TLS_PORTS = frozenset({443, 8443})
+
+
+def http_port(host: "PingHost", scheme: str | None = None) -> int | None:
+    """The host's port as far as its http/https checks use it, else None.
+
+    A host has one port field. With a plain ``tcp`` check it belongs to that
+    check (port discovery sets it so, e.g. 22 next to an https check), so the
+    web checks keep their scheme's default port then; ``tcp:PORT`` carries
+    its own port and leaves the field to the web checks.
+
+    With both ``http`` and ``https`` the field belongs to one of them only,
+    the other keeps its default port: to https for 443 and 8443, to http for
+    any other port. So an http check on 8080 stays there when "monitor SSL"
+    adds an https check next to it, and that check reads 443.
+
+    ``scheme`` asks for one check ("http" or "https"); without it, the port
+    is returned if any web check of the host uses it. A host without an
+    ``http`` or ``https`` check gives None either way.
+    """
+    port = getattr(host, "port", None)
+    if not port:
+        return None
+    types = {t.strip().lower() for t in (host.check_type or "").split(",")}
+    if "tcp" in types or not types & {"http", "https"}:
+        return None
+    port = int(port)
+    if scheme is None or not {"http", "https"} <= types:
+        return port
+    owner = "https" if port in _TLS_PORTS else "http"
+    return port if scheme == owner else None
+
+
+def port_after_check_change(old_check_type: str | None, new_check_type: str | None,
+                            port: int | None) -> int | None:
+    """The port field after a check type change that does not set the port.
+
+    While the host has a plain ``tcp`` check the field is that check's (see
+    :func:`http_port`). A change that drops the plain ``tcp`` (removing the
+    TCP check, or turning it into ``tcp:PORT``) takes the port with it, whether
+    or not a web check remains: no other check reads the field then
+    (``tcp:PORT`` carries its own port), and left behind it would become the
+    port of a web check added now or later and move it onto e.g. port 22.
+
+    Likewise, removing the web check that owns the field from a host with
+    both ``http`` and ``https`` takes the port with it, so the other web check
+    stays on its default port instead of moving onto the removed one's.
+    """
+    def types(ct):
+        return {t.strip().lower() for t in (ct or "").split(",") if t.strip()}
+    old, new = types(old_check_type), types(new_check_type)
+    if port and "tcp" in old and "tcp" not in new:
+        return None
+    web = {"http", "https"}
+    if port and web <= old and (new & web) and not web <= new \
+            and web_port_move(old_check_type, port, new_check_type, port):
+        return None
+    return port
+
+
+def web_port_move(old_check_type: str | None, old_port: int | None,
+                  new_check_type: str | None, new_port: int | None) -> str | None:
+    """Why a check change would move an existing web check, else None.
+
+    The port field has one owner (see :func:`http_port`), so a change can
+    silently take it from a web check that keeps running: turning on ``http``
+    next to an ``https`` check on 8006 gives 8006 to http and moves https to
+    443, adding a plain ``tcp`` moves a web check to its default port. Such a
+    change is refused with this text instead, which names the check, both
+    ports and what to do. Web checks that are added or removed are fine.
+    """
+    from types import SimpleNamespace
+
+    def types(ct):
+        return {t.strip().lower() for t in (ct or "").split(",") if t.strip()}
+    old_t, new_t = types(old_check_type), types(new_check_type)
+    before = SimpleNamespace(check_type=old_check_type, port=old_port)
+    after = SimpleNamespace(check_type=new_check_type, port=new_port)
+    for scheme in ("http", "https"):
+        if scheme not in old_t or scheme not in new_t:
+            continue
+        default = 443 if scheme == "https" else 80
+        was = http_port(before, scheme) or default
+        now = http_port(after, scheme) or default
+        if was == now:
+            continue
+        name = scheme.upper()
+        if "tcp" in new_t and "tcp" not in old_t:
+            hint = (f"Add the TCP check as tcp:PORT, which carries its own port and leaves "
+                    f"port {was} to the {name} check.")
+        else:
+            hint = ("A host has one port field for its web checks: with both HTTP and HTTPS it "
+                    "is the HTTPS port for 443 and 8443 and the HTTP port otherwise. Add the "
+                    "other web check as a separate host.")
+        return f"This change would move the {name} check from port {was} to port {now}. {hint}"
+    return None
+
+
+def _url_host(hostname: str) -> str:
+    """The hostname as a URL netloc: IPv6 literals in brackets."""
+    if ":" in hostname and not hostname.startswith("["):
+        try:
+            if ipaddress.ip_address(hostname).version == 6:
+                return f"[{hostname}]"
+        except ValueError:
+            pass  # "name:port"
+    return hostname
+
+
+def http_base_url(host: "PingHost", ct: str) -> str:
+    """scheme://host[:port] of this host's http/https checks, before options."""
     # Use hostname (FQDN) for HTTP/HTTPS — SSL certs need the domain name
     hostname = host.hostname
     if hostname.startswith("http://") or hostname.startswith("https://"):
-        base = hostname
-    else:
-        scheme = "https" if ct == "https" else "http"
-        base = f"{scheme}://{hostname}"
-    return build_url(base, of_host(host))
+        return hostname  # a full URL brings its own port
+    scheme = "https" if ct == "https" else "http"
+    # A hostname may carry a path ("status.example.com/health"): the port
+    # goes into the authority only, the rest is reattached after it.
+    cut = min((i for i in (hostname.find(c) for c in "/?#") if i >= 0), default=len(hostname))
+    hostname, rest = hostname[:cut], hostname[cut:]
+    netloc = _url_host(hostname)
+    port = http_port(host, scheme)
+    try:
+        has_port = urlsplit(f"//{netloc}").port is not None
+    except ValueError:
+        has_port = True  # malformed: leave it as the operator wrote it
+    if port and not has_port and port != (443 if scheme == "https" else 80):
+        netloc = f"{netloc}:{port}"
+    return f"{scheme}://{netloc}{rest}"
+
+
+def http_check_url(host: "PingHost", ct: str) -> str:
+    """The URL an http/https check of this host requests."""
+    return build_url(http_base_url(host, ct), of_host(host))
+
+
+def https_target(host: "PingHost") -> tuple[str, int] | None:
+    """(hostname, port) whose certificate the https check of this host sees."""
+    try:
+        parts = urlsplit(http_base_url(host, "https"))
+        port = parts.port
+    except ValueError:
+        return None
+    if not parts.hostname:
+        return None
+    return parts.hostname, port or 443
 
 
 async def _check_single(host: "PingHost", ct: str) -> tuple[bool, float | None]:

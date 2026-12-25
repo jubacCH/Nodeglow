@@ -236,6 +236,89 @@ async def test_connection_error_reason():
     assert res.reason == "connection failed"
 
 
+
+@pytest.mark.parametrize("hostname,check_type,port,url", [
+    ("web.example.test", "http", None, "http://web.example.test"),
+    ("web.example.test", "http", 8080, "http://web.example.test:8080"),
+    ("web.example.test", "https", 8443, "https://web.example.test:8443"),
+    ("web.example.test", "icmp,https", 8443, "https://web.example.test:8443"),
+    # The default port of the scheme stays out of the URL.
+    ("web.example.test", "https", 443, "https://web.example.test"),
+    ("web.example.test", "http", 80, "http://web.example.test"),
+    ("10.0.0.5", "http", 8080, "http://10.0.0.5:8080"),
+    ("fd00::1", "http", 8080, "http://[fd00::1]:8080"),
+    ("fd00::1", "https", None, "https://[fd00::1]"),
+    ("[fd00::1]", "http", 8080, "http://[fd00::1]:8080"),
+    # A port written into the hostname or a full URL wins over the field.
+    ("web.example.test:9000", "http", 8080, "http://web.example.test:9000"),
+    ("http://web.example.test:9000/x", "http", 8080, "http://web.example.test:9000/x"),
+    ("https://web.example.test", "https", 8443, "https://web.example.test"),
+    # With a plain tcp check the port is that check's (port discovery sets it).
+    ("web.example.test", "https,icmp,tcp", 22, "https://web.example.test"),
+    ("web.example.test", "http,tcp:22", 8080, "http://web.example.test:8080"),
+    # A path, query or fragment in the hostname stays after the port.
+    ("status.example.test/health", "https", 8443, "https://status.example.test:8443/health"),
+    ("status.example.test/health", "https", None, "https://status.example.test/health"),
+    ("status.example.test/health", "https", 443, "https://status.example.test/health"),
+    ("status.example.test?x=1", "http", 8080, "http://status.example.test:8080?x=1"),
+    ("status.example.test#top", "http", 8080, "http://status.example.test:8080#top"),
+    ("status.example.test:9000/health", "http", 8080, "http://status.example.test:9000/health"),
+    ("fd00::1/health", "http", 8080, "http://[fd00::1]:8080/health"),
+])
+def test_http_check_url_uses_host_port(hostname, check_type, port, url):
+    host = FakeHost(hostname=hostname, check_type=check_type, port=port)
+    ct = "https" if "https" in check_type else "http"
+    assert ping.http_check_url(host, ct) == url
+
+
+def test_http_check_url_port_keeps_path_option():
+    host = FakeHost(hostname="fd00::1", check_type="http", port=8080,
+                    http_options={"url": "/healthz?x=1"})
+    assert ping.http_check_url(host, "http") == "http://[fd00::1]:8080/healthz?x=1"
+
+
+@pytest.mark.parametrize("check_type,port,expected", [
+    ("https", 8443, 8443),
+    ("https", None, None),
+    ("https,icmp,tcp", 22, None),
+    ("https,tcp:22", 8443, 8443),
+    # No web check: the field is not a web port.
+    ("icmp", 22, None),
+    ("icmp,tcp:22", 8080, None),
+])
+def test_http_port(check_type, port, expected):
+    assert ping.http_port(FakeHost(check_type=check_type, port=port)) == expected
+
+
+@pytest.mark.parametrize("check_type,port,http,https", [
+    # Both web checks: the port field belongs to one of them, the other keeps
+    # its scheme's default port.
+    ("http,https", 8080, 8080, None),
+    ("http,https,icmp", 8443, None, 8443),
+    ("http,https", 443, None, 443),
+    ("http,https", 80, 80, None),
+    ("http,https,tcp", 22, None, None),
+    ("http,https,tcp:22", 8080, 8080, None),
+    # One web check: the port is its own.
+    ("https", 8080, 8080, 8080),
+    ("http", 8443, 8443, 8443),
+])
+def test_http_port_per_scheme(check_type, port, http, https):
+    host = FakeHost(check_type=check_type, port=port)
+    assert ping.http_port(host, "http") == http
+    assert ping.http_port(host, "https") == https
+
+
+@pytest.mark.parametrize("check_type,port,http_url,https_url", [
+    ("http,https", 8080, "http://web.example.test:8080", "https://web.example.test"),
+    ("http,https", 8443, "http://web.example.test", "https://web.example.test:8443"),
+    ("http,https", None, "http://web.example.test", "https://web.example.test"),
+])
+def test_http_check_url_with_both_schemes(check_type, port, http_url, https_url):
+    host = FakeHost(hostname="web.example.test", check_type=check_type, port=port)
+    assert ping.http_check_url(host, "http") == http_url
+    assert ping.http_check_url(host, "https") == https_url
+
 # ── wired into check_host ────────────────────────────────────────────────────
 
 async def test_check_host_applies_host_options_and_reports_errors():
@@ -280,3 +363,20 @@ async def test_check_host_tcp_failure_reason():
         res = await ping.check_host(host)
     assert res.errors == {"tcp:22": "port 22 unreachable"}
     assert res[1] is True  # port_error
+
+
+@pytest.mark.parametrize("hostname,check_type,port,target", [
+    ("web.example.test", "https", None, ("web.example.test", 443)),
+    ("web.example.test", "https", 8443, ("web.example.test", 8443)),
+    ("web.example.test", "https,icmp,tcp", 22, ("web.example.test", 443)),
+    ("fd00::1", "https", 8443, ("fd00::1", 8443)),
+    ("https://web.example.test:9443/app", "https", 8443, ("web.example.test", 9443)),
+    ("https://web.example.test/app", "https", None, ("web.example.test", 443)),
+    ("status.example.test/health", "https", 8443, ("status.example.test", 8443)),
+    ("status.example.test/health", "https", None, ("status.example.test", 443)),
+    # Next to an http check on its own port the certificate stays on 443.
+    ("web.example.test", "http,https", 8080, ("web.example.test", 443)),
+    ("web.example.test", "http,https", 8443, ("web.example.test", 8443)),
+])
+def test_https_target(hostname, check_type, port, target):
+    assert ping.https_target(FakeHost(hostname=hostname, check_type=check_type, port=port)) == target

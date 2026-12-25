@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from utils.ping import check_host
+from utils.ping import check_host, http_port, port_after_check_change, web_port_move
 from database import PingHost, get_db
 from models.discovered_port import DiscoveredPort
 from models.agent import Agent
@@ -530,19 +530,28 @@ async def update_discovered_port(host_id: int, port_id: int, request: Request,
     if action == "monitor_port":
         # Add this port to host monitoring (tcp check type)
         existing_types = set(t.strip() for t in (host.check_type or "").split(",") if t.strip())
-        existing_types.add("tcp")
-        host.check_type = ",".join(sorted(existing_types))
-        if host.port is None or host.port == 0:
+        if host.port and (host.port != dp.port or http_port(host)):
+            # The port field belongs to another check (the web check, or a
+            # plain tcp check on another port); taking it over would move that
+            # check, so the TCP check carries its own port.
+            existing_types.add(f"tcp:{dp.port}")
+        else:
+            existing_types.add("tcp")
             host.port = dp.port
+        host.check_type = ",".join(sorted(existing_types))
         dp.status = "monitored"
         _reset_port_streaks(host.id)
         await log_action(db, request, "host.monitor.port", "host", host.id,
                          host.name, details={"port": dp.port})
 
     elif action == "unmonitor_port":
-        # Remove tcp from check types
         existing_types = set(t.strip() for t in (host.check_type or "").split(",") if t.strip())
-        existing_types.discard("tcp")
+        existing_types.discard(f"tcp:{dp.port}")
+        if "tcp" in existing_types and (host.port or 80) == dp.port:
+            # The plain tcp check is this port's (it uses `host.port or 80`). Its port goes with it: left
+            # behind, it would become the port of the host's web checks.
+            existing_types.discard("tcp")
+            host.port = None
         host.check_type = ",".join(sorted(existing_types)) or "icmp"
         host.port_error = False
         host.check_detail = None
@@ -559,7 +568,12 @@ async def update_discovered_port(host_id: int, port_id: int, request: Request,
         # Add https check type and update SSL monitoring
         existing_types = set(t.strip() for t in (host.check_type or "").split(",") if t.strip())
         existing_types.add("https")
-        host.check_type = ",".join(sorted(existing_types))
+        new_check_type = ",".join(sorted(existing_types))
+        moved = web_port_move(host.check_type, host.port, new_check_type, host.port)
+        if moved:
+            # E.g. an http check on 8443: the https check would take the port.
+            return JSONResponse({"error": moved}, status_code=409)
+        host.check_type = new_check_type
         if dp.ssl_expiry_days is not None:
             host.ssl_expiry_days = dp.ssl_expiry_days
         dp.ssl_status = "monitored"
@@ -571,7 +585,10 @@ async def update_discovered_port(host_id: int, port_id: int, request: Request,
         # Remove https from check types
         existing_types = set(t.strip() for t in (host.check_type or "").split(",") if t.strip())
         existing_types.discard("https")
-        host.check_type = ",".join(sorted(existing_types)) or "icmp"
+        new_check_type = ",".join(sorted(existing_types)) or "icmp"
+        # If the https check had the port, it goes with it (the http check stays put).
+        host.port = port_after_check_change(host.check_type, new_check_type, host.port)
+        host.check_type = new_check_type
         host.port_error = False
         host.check_detail = None
         host.check_errors = None
