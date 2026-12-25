@@ -103,7 +103,7 @@ SYSLOG_MESSAGES_TOTAL = Counter(
 
 SYSLOG_MESSAGES_DROPPED = Counter(
     "nodeglow_syslog_messages_dropped_total",
-    "Syslog messages dropped: rate limits, full buffers or queues, the kernel's UDP socket buffer (socket_buffer).",
+    "Syslog messages dropped: rate limits, full buffers or queues, the kernel's UDP socket buffer (socket_buffer), sources the host allowlist refuses (unknown_source).",
     ["reason"],
 )
 

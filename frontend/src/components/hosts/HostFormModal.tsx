@@ -37,12 +37,14 @@ interface HostFormModalProps {
   onClose: () => void;
   mode: 'add' | 'edit';
   host?: EditableHost;
+  /** Add mode: the address to start with (e.g. a refused syslog source). */
+  initialHostname?: string;
   /** Called with the host id after a successful save. */
   onSaved: (id: number | null) => void;
 }
 
 /** Add or edit a host. Every control is labelled; errors sit under their field. */
-export function HostFormModal({ open, onClose, mode, host, onSaved }: HostFormModalProps) {
+export function HostFormModal({ open, onClose, mode, host, initialHostname, onSaved }: HostFormModalProps) {
   const { data: agents } = useAgents();
   const probes = ((agents ?? []) as ProbeAgent[]).filter((a) => a.is_probe);
   const { data: sites } = useSites();
@@ -77,10 +79,11 @@ export function HostFormModal({ open, onClose, mode, host, onSaved }: HostFormMo
       });
       setHttpForm(httpFormFromOptions(host.http_options));
     } else {
-      setForm(EMPTY_HOST_FORM);
+      const address = (initialHostname ?? '').trim().slice(0, 255);
+      setForm(address ? { ...EMPTY_HOST_FORM, name: address, hostname: address } : EMPTY_HOST_FORM);
       setHttpForm(DEFAULT_HTTP_FORM);
     }
-  }, [open, mode, host]);
+  }, [open, mode, host, initialHostname]);
 
   const isHttp = hasHttpCheck(form.check_type);
   const set = <K extends keyof HostFormValues>(key: K, value: HostFormValues[K]) => {

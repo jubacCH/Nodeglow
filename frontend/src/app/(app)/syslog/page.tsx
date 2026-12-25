@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronRight, MapPin, Radio, ScrollText, SearchX } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { RefusedSourcesNotice } from '@/components/syslog/RefusedSourcesNotice';
 import { SyslogLiveTail } from '@/components/syslog/SyslogLiveTail';
 import {
   SEVERITY_FILTER_OPTIONS, SEVERITY_LABELS, SeverityBadge, formatLogTime, hostHref,
@@ -182,6 +183,8 @@ export default function SyslogPage() {
       </div>
 
       {isError && messages && <StaleDataBanner error={error} onRetry={refetch} updatedAt={dataUpdatedAt} />}
+
+      <RefusedSourcesNotice />
 
       <Card padding="none" className="overflow-hidden">
         {!isLoading && isError && !messages ? (

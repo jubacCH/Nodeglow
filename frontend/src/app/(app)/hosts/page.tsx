@@ -64,7 +64,8 @@ function HostsPageInner() {
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [report, setReport] = useState<BulkReport | null>(null);
-  // ?add=1 opens the dialog directly (the first-run welcome links here).
+  // ?add=1 opens the dialog directly (the first-run welcome links here);
+  // &hostname= fills in the address (refused syslog sources on the logs page).
   const [showAdd, setShowAdd] = useState(() => searchParams.get('add') === '1');
   const redirected = useRef(false);
 
@@ -309,6 +310,7 @@ function HostsPageInner() {
       <HostFormModal
         open={showAdd}
         mode="add"
+        initialHostname={searchParams.get('hostname') ?? undefined}
         onClose={() => setShowAdd(false)}
         onSaved={(id) => {
           qc.invalidateQueries({ queryKey: ['hosts-v1'] });

@@ -72,6 +72,19 @@ below come from a load test of `main` after 2.0.0 (December 2026, scripts in
   logged as a warning at most every five minutes, and System status shows
   the Syslog receiver as degraded for ten minutes after one. TCP senders do
   not lose messages this way (TCP was not part of the test).
+- <a id="syslog-from-unknown-sources"></a>**Syslog from unknown sources:**
+  with the host allowlist on (the default of a new installation) only
+  addresses of known hosts may send syslog. A device that sends before it is
+  added as a host is refused, and that is never silent: each refused UDP
+  message (and each refused TCP connection) is counted in
+  `nodeglow_syslog_messages_dropped_total{reason="unknown_source"}`
+  (`{reason="relay_not_allowed"}` for lines a probe relays), the backend logs
+  a warning naming the source at most every five minutes per source, and the
+  logs page lists the sources refused during the last day with a link that
+  adds one as a host. A new host's address is accepted within two minutes
+  (the host cache refresh). The list is kept in memory: a backend restart
+  starts it again. The backend logs the allowlist state when the listener
+  starts and whenever it changes.
 - Scaling out is not supported out of the box. `REDIS_URL` makes the rate
   limiter multi-process safe; scheduler leader election across several
   backend processes (only one runs the jobs) runs whenever `REDIS_URL`
@@ -177,8 +190,9 @@ What the default does not cover:
       ([Client addresses](#ports-and-firewall)), so clients on the LAN cannot
       choose the address the sign-in limits and the audit log use.
 - [ ] Syslog ports are reachable only from the networks that send logs
-      (`SYSLOG_BIND` or a firewall rule); consider the syslog host allowlist in
-      Settings.
+      (`SYSLOG_BIND` or a firewall rule); keep the syslog host allowlist on
+      (Settings, Monitoring, "Host allowlist"; new installations start with it
+      on). See [Syslog from unknown sources](#syslog-from-unknown-sources).
 - [ ] Backups are copied off the host
       ([Get the backups off the host](#get-the-backups-off-the-host)), and a
       restore has been tried once.

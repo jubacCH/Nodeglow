@@ -132,6 +132,8 @@ interface SystemStatus {
       socket_buffer_drops?: number;
       socket_buffer_drops_recent?: boolean;
       socket_buffer_drop_counted?: boolean;
+      /** Sources the host allowlist refused in the last day. */
+      refused_sources?: number;
     };
     ssl_expiring: Array<{ name: string; hostname: string; days: number }>;
     notification_channels: { telegram?: boolean; discord?: boolean; webhook?: boolean; email?: boolean; teams?: boolean; slack?: boolean; ntfy?: boolean; pagerduty?: boolean; opsgenie?: boolean; jsm?: boolean };
@@ -186,8 +188,14 @@ function syslogState(s: SystemStatus['operational']['syslog_status']): HealthSta
 /** Rate, plus datagrams the kernel dropped before Nodeglow could read them. */
 function syslogDetail(s: SystemStatus['operational']['syslog_status']): string {
   const base = s.msg_per_min !== undefined ? `${s.msg_per_min} msg/min` : s.running ? 'Running' : s.running === false ? 'Stopped' : 'Not reported';
-  if (!s.running || !s.socket_buffer_drops) return base;
-  return `${base} · ${s.socket_buffer_drops.toLocaleString()} lost in the UDP socket buffer since start`;
+  const parts = [base];
+  if (s.running && s.socket_buffer_drops) {
+    parts.push(`${s.socket_buffer_drops.toLocaleString()} lost in the UDP socket buffer since start`);
+  }
+  if (s.refused_sources) {
+    parts.push(`${s.refused_sources.toLocaleString()} unknown ${s.refused_sources === 1 ? 'source' : 'sources'} refused by the host allowlist (see Logs)`);
+  }
+  return parts.join(' · ');
 }
 
 /** Who notices when Nodeglow itself stops: nobody, unless a monitor outside is requested. */
