@@ -124,7 +124,7 @@ for longer but has not been through that test yet. Details are in the
 | **Home Assistant** | Entities per domain, unavailable entities, pending updates, automations, recovery or safe mode | Home Assistant 2026.12.3 (2026-12-24) |
 | **Gitea** | Repos, users, organisations, open issues per repo, version | Gitea 1.25.3 (2026-12-24) |
 | **phpIPAM** | Subnets with usage and phpIPAM thresholds, addresses (Offline ones as inactive); import into Hosts with a button and an optional interval | phpIPAM 1.9.5 (2026-12-24) |
-| **Speedtest** | Download, upload, latency — Ookla CLI if bundled (`BUNDLE_OOKLA=1`, own builds only), otherwise `speedtest-cli` (often reports no latency) | `speedtest-cli` 2.1.3 against the public speedtest.net servers (2026-12-25); the Ookla CLI not yet |
+| **Speedtest** | Download, upload, latency — Ookla CLI if bundled (`BUNDLE_OOKLA=1`, own builds only), otherwise `speedtest-cli` (often reports no latency; [pin a close server](docs/OPERATIONS.md#speedtest)) | `speedtest-cli` 2.1.3 against the public speedtest.net servers (2026-12-25); the Ookla CLI not yet |
 | **UPS / NUT** | Battery charge, runtime, load, voltages, on battery, low battery, battery to replace, overload, forced shutdown | Network UPS Tools 2.8.2 (2026-12-24) |
 | **Redfish / iDRAC** | Server health (incl. rolled-up memory and CPU faults), temperatures, fans, power supplies, power draw, system info | DMTF Redfish Mockup Server 1.3.0 (public-rackmount1, simulated BMC, 2026-12-25); not yet against a real iDRAC, iLO or other BMC |
 | **Swisscom Internet-Box** | WAN status, connected devices, device info | Not yet tested here |

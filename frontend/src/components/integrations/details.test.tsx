@@ -167,6 +167,31 @@ describe('integration detail views', () => {
     expect(t).not.toMatch(/\d+ error/);
   });
 
+  it('speedtest says why speedtest-cli has no ping and how to pin a close server', () => {
+    const legacy = { ...speedtest, ping_ms: null, tool: 'speedtest-cli', server_id: '12345', server_distance_km: 852 };
+    const t = text(SpeedtestDetail, legacy);
+    expect(t).toContain('Not measured: speedtest-cli could not test latency');
+    expect(t).toContain('BUNDLE_OOKLA=1');
+    expect(t).toContain('Server ID | 12345');
+    expect(t).toContain('Distance | 852 km');
+    expect(t).toContain('speedtest-cli --list');
+  });
+
+  it('speedtest with a measured ping shows no explanation', () => {
+    const t = text(SpeedtestDetail, { ...speedtest, tool: 'speedtest-cli' });
+    expect(t).toContain(`${speedtest.ping_ms.toFixed(1)} | ms | Ping`);
+    expect(t).not.toContain('Not measured');
+    expect(t).not.toContain('speedtest-cli --list');
+  });
+
+  it('speedtest from the Ookla CLI or an older reading does not blame speedtest-cli', () => {
+    for (const data of [{ ...speedtest, ping_ms: null, tool: 'ookla' }, { ...speedtest, ping_ms: null }]) {
+      const t = text(SpeedtestDetail, data);
+      expect(t).toContain('Not measured: the speedtest tool returned no usable latency.');
+      expect(t).not.toContain('speedtest-cli');
+    }
+  });
+
   it('speedtest names the server operator and its location correctly', () => {
     const t = text(SpeedtestDetail, speedtest);
     expect(t).toContain(`Server | ${speedtest.server_name}`);
