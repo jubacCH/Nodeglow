@@ -481,12 +481,13 @@ async def run_ping_checks():
                 "latency_ms": 0 if success else None,
             })
             agent_updates.append((host.id, host.name, success, 0 if success else None))
-        _asyncio.create_task(_broadcast_ping_updates(agent_updates, current_tenant_id()))
 
         try:
             await insert_ping_checks(agent_ping_rows)
         except Exception as ch_exc:
             logger.error("ClickHouse insert (agent ping_checks) failed: %s", ch_exc)
+        # After the insert: a page that refetches on the event must find it.
+        _asyncio.create_task(_broadcast_ping_updates(agent_updates, current_tenant_id()))
 
     active_hosts = ping_hosts
 
@@ -584,17 +585,19 @@ async def run_ping_checks():
 
         await db.commit()
 
-    # Broadcast live updates via WebSocket — one task for the whole cycle
-    # rather than one per host.
-    if ws_updates:
-        _asyncio.create_task(_broadcast_ping_updates(ws_updates, current_tenant_id()))
-
     # ClickHouse is the authoritative store for ping check time-series.
     if icmp_rows:
         try:
             await insert_ping_checks(icmp_rows)
         except Exception as ch_exc:
             logger.error("ClickHouse insert (ping_checks) failed: %s", ch_exc)
+
+    # Broadcast live updates via WebSocket — one task for the whole cycle
+    # rather than one per host. Only after the insert: an open host page
+    # refetches its state on the event (the first result of a new host), and
+    # the server derives that state from the rows written above.
+    if ws_updates:
+        _asyncio.create_task(_broadcast_ping_updates(ws_updates, current_tenant_id()))
 
     # No offline / back-online notification from here: the correlation
     # engine opens a host_down incident (services.correlation), for hosts

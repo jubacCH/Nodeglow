@@ -523,6 +523,15 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   check left on web hosts in 2.0.0 are cleared where the audit log shows
   that origin; ports entered by hand stay. The certificate detail and
   refresh, and probe agents, follow the same port rule.
+- Domain expiry: a host name such as `www.example.com` raised a critical
+  "Domain not found" incident (registries answer 404 for names below a
+  domain), and for .org and .dev it was silently listed as unknown (those
+  registries answer 400). Host names are now checked as the registered domain
+  they lie below; a name below a public suffix such as `co.uk` that is not
+  registered still counts as not found. A lookup that fails (HTTP error,
+  timeout, bad answer) now raises a "Domain expiry not readable" warning
+  instead of only listing the domain as unknown. Tested against the public
+  RDAP servers of .com, .org, .dev, .uk, .fr, .nl and .swiss.
 - Integration detail pages: when the latest collection failed, the page said
   "No data collected yet" and hid everything collected before. It now shows
   the last successful collection under the error, with its time.

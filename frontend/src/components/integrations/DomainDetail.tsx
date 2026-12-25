@@ -17,6 +17,8 @@ interface DomainRecord {
   status?: string[];
   rdap_server?: string;
   reason?: string;
+  /** Set when the entry is a host name: the registered domain whose data is shown. */
+  registered_domain?: string;
 }
 
 interface DomainData {
@@ -54,6 +56,7 @@ function daysLeft(expiry: string | null | undefined, collectedAt: string | undef
 function rowState(rec: DomainRecord, days: number | null): HealthState {
   if (rec.kind === 'not_found') return 'down';
   if ((rec.status ?? []).some(isHold)) return 'down';
+  if (rec.kind === 'error') return 'warning';
   if (rec.kind !== 'ok' || days === null) return 'unknown';
   if (days <= CRIT_DAYS) return 'down';
   if (days <= WARN_DAYS) return 'warning';
@@ -63,6 +66,7 @@ function rowState(rec: DomainRecord, days: number | null): HealthState {
 function rowLabel(rec: DomainRecord, days: number | null): string {
   if (rec.kind === 'not_found') return 'Not found';
   if ((rec.status ?? []).some(isHold)) return 'On hold';
+  if (rec.kind === 'error') return 'Lookup failed';
   if (rec.kind !== 'ok' || days === null) return 'No expiry data';
   if (days < 0) return 'Expired';
   if (days === 0) return 'Expires today';
@@ -116,7 +120,14 @@ export function DomainDetail({ data }: { data: DomainData }) {
                 const days = daysLeft(d.expiry, data.collected_at);
                 return (
                   <Tr key={d.name}>
-                    <Td className="font-mono">{d.name}</Td>
+                    <Td>
+                      <span className="font-mono">{d.name}</span>
+                      {d.registered_domain && (
+                        <p className="mt-0.5 text-meta text-fg-3">
+                          Registered domain <span className="font-mono">{d.registered_domain}</span>
+                        </p>
+                      )}
+                    </Td>
                     <Td>
                       <StateLabel status={rowState(d, days)}>{rowLabel(d, days)}</StateLabel>
                       {d.kind !== 'ok' && d.reason && <p className="mt-0.5 text-meta text-fg-3">{d.reason}</p>}
@@ -134,10 +145,10 @@ export function DomainDetail({ data }: { data: DomainData }) {
 
       {unavailable.length > 0 && (
         <Card as="section">
-          <CardHeader title="Could not ask" meta={`${unavailable.length}`} />
+          <CardHeader title="No expiry date" meta={`${unavailable.length}`} />
           <p className="mb-2 text-ui text-fg-2">
-            These domains were not checked: the registry has no RDAP service or publishes no expiry date. They are
-            not healthy, only unknown.
+            The expiry of these domains is unknown: the registry has no RDAP service, publishes no expiry date, or
+            the lookup failed (the reason is in the table). They are not healthy, only unknown.
           </p>
           <p className="wrap-break-word font-mono text-ui text-fg">{unavailable.join(', ')}</p>
         </Card>

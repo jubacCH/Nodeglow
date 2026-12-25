@@ -35,3 +35,8 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 node_modules/
+
+# Playwright suite (e2e/)
+/e2e/test-results/
+/e2e/report/
+/e2e/.stack-*.env
