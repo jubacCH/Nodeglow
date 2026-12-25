@@ -5,26 +5,41 @@ time the agent logged them. With a clock hours behind, its lines were stored
 hours in the past: missing from "last 15 minutes" views and from log alert
 rules over a recent window, and nothing told the operator why.
 
-Each log batch measures the agent's clock against the receive time. The agent
-reads its journal or event log from a cursor and sends right after each
-heartbeat, so with a correct clock the newest line of a batch is at most one
-report interval old (30 s by default). That newest line, not the median, is
-the measure: a burst at the start of a long interval or one late writer does
-not move it. A batch whose newest line is more than ``MAX_BEHIND`` behind or
-``MAX_AHEAD`` ahead of the receive time means the clock is off: the offset is
-stored on the agent and shown, and the batch's times are shifted by it, which
-keeps the order and the spacing of its lines. The next batch within the
-tolerance clears it.
+Each log batch measures the agent's clock on its newest line against the
+receive time. The agent reads its journal or event log from a cursor right
+before each heartbeat, so with a correct clock the lines of a batch were
+written after the previous collection, which came with the previous heartbeat.
+
+- More than ``MAX_AHEAD`` ahead: the clock is off. No delay explains a line
+  from the future.
+- Behind: the server does not know the report interval (``interval`` has no
+  upper bound), and lines can legitimately arrive late, e.g. forwarded Windows
+  events (``ForwardedEvents``) keep the source machine's time and Windows Event
+  Forwarding batches them for up to 15 minutes. So a batch is judged against
+  the agent's previous heartbeat (``agents.previous_seen``), not against a
+  fixed interval: only a newest line more than ``MAX_BEHIND`` older than that
+  heartbeat is suspicious. One such batch is only a suspicion
+  (``agents.clock_suspect_seconds``); the clock counts as behind when the next
+  suspicious batch agrees with it, or with the offset already stored. Until
+  then the lines keep their own times, as before this check.
+
+An off clock is stored on the agent and shown, and its batches are shifted by
+the offset, which keeps the order and the spacing of their lines. A batch
+within the tolerance clears both.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Iterable, Optional
 
 from models.agent import Agent
 
-MAX_AHEAD = 300    # seconds; like services.syslog._RELAY_MAX_FUTURE
-MAX_BEHIND = 600   # seconds; one report interval plus collection and network
+MAX_AHEAD = 300     # seconds; like services.syslog._RELAY_MAX_FUTURE
+# Seconds the newest line may be older than the previous heartbeat; above the
+# 15 minutes Windows Event Forwarding may hold events back. Two suspicious
+# batches agree when they are this close.
+MAX_BEHIND = 1800
 # A stored offset is rewritten only when it moved by more than this, so a
 # skewed agent does not cause a write per batch.
 REWRITE_STEP = 30
@@ -42,17 +57,43 @@ def batch_offset(times: Iterable[Optional[datetime]], now: datetime) -> Optional
         return None
 
 
-def is_off(offset: Optional[float]) -> bool:
-    return offset is not None and (offset > MAX_AHEAD or -offset > MAX_BEHIND)
+def _bounded(seconds: float) -> int:
+    # An absurd timestamp must not overflow the integer column.
+    return int(max(-2**31 + 1, min(2**31 - 1, round(seconds))))
 
 
-def stored_offset(measured: Optional[float]) -> Optional[int]:
-    """What ``agents.clock_offset_seconds`` holds after a batch: the offset
-    when the clock is off, None when it is within the tolerance."""
-    if not is_off(measured):
-        return None
-    # Bounded: an absurd timestamp must not overflow the integer column.
-    return int(max(-2**31 + 1, min(2**31 - 1, round(measured))))
+@dataclass(frozen=True)
+class Verdict:
+    offset: Optional[int]    # agents.clock_offset_seconds after the batch
+    suspect: Optional[int]   # agents.clock_suspect_seconds after the batch
+    shift: float             # seconds to take off the batch's times
+
+
+def judge(measured: Optional[float], now: datetime, previous_seen: Optional[datetime],
+          stored: Optional[int], suspect: Optional[int]) -> Verdict:
+    """What a log batch whose newest line is ``measured`` seconds off ``now``
+    says about the agent's clock, given its previous heartbeat and what the
+    earlier batches said."""
+    if measured is None:  # no usable time: nothing learnt
+        return Verdict(stored, suspect, 0.0)
+    if measured > MAX_AHEAD:
+        return Verdict(_bounded(measured), None, measured)
+    if measured >= -MAX_BEHIND:
+        return Verdict(None, None, 0.0)
+    if previous_seen is not None:
+        try:
+            newest = now + timedelta(seconds=measured)
+        except OverflowError:
+            newest = None
+        # Written after the previous collection: a long report interval or
+        # a pause of the agent, not its clock.
+        if newest is not None and newest >= previous_seen - timedelta(seconds=MAX_BEHIND):
+            return Verdict(None, None, 0.0)
+    for earlier in (stored, suspect):
+        if earlier is not None and earlier < 0 and abs(measured - earlier) <= MAX_BEHIND:
+            return Verdict(_bounded(measured), None, measured)
+    # A first suspicious batch: late lines, or a clock behind. Kept as it came.
+    return Verdict(stored, _bounded(measured), 0.0)
 
 
 def needs_write(stored: Optional[int], new: Optional[int]) -> bool:

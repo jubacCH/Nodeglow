@@ -58,7 +58,13 @@ class Agent(TenantScoped, Base):
     # last log batch showed; NULL while it is within the tolerance or no log
     # batch came yet (see services.agent_clock).
     clock_offset_seconds = Column(Integer, nullable=True)
+    # A first log batch whose lines looked too old: a clock behind or lines
+    # that came late. It counts once the next such batch agrees.
+    clock_suspect_seconds = Column(Integer, nullable=True)
     last_seen  = Column(DateTime, nullable=True)
+    # The heartbeat before last_seen: with a correct clock, the lines of a log
+    # batch were written after it (services.agent_clock).
+    previous_seen = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     site_id    = Column(Integer, nullable=True)
 

@@ -11,8 +11,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 
 ### Added
 - An agent whose clock is wrong is no longer silent. Every log batch checks
-  the agent's clock against the receive time; more than 10 minutes behind or
-  5 minutes ahead, the agent list, the agent page and the host's agent card
+  the agent's clock against the receive time; more than 5 minutes ahead, or
+  in two batches in a row more than 30 minutes behind the agent's previous
+  heartbeat (so a long report interval or late forwarded events are not
+  mistaken for a wrong clock), the agent list, the agent page and the host's agent card
   show "Clock is 3 h behind the server", and the batch's log lines are stored
   at the time they arrived instead of hours in the past, where recent log
   views and log alert rules did not see them.

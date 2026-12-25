@@ -487,6 +487,9 @@ def _host_metrics(body: dict) -> dict:
 async def _handle_report(db, agent: Agent, body: dict):
     """The heartbeat after authentication, inside the agent's tenant scope."""
     # Update agent metadata
+    # The previous heartbeat bounds how old the lines of the next log batch
+    # can be with a correct clock (services.agent_clock).
+    agent.previous_seen = agent.last_seen
     agent.last_seen = datetime.utcnow()
     agent.hostname = body.get("hostname", agent.hostname)
     agent.platform = body.get("platform", agent.platform)
@@ -836,9 +839,10 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
     own_times = [syslog_svc.parse_agent_time(e.get("timestamp"))
                  for e in batch if isinstance(e, dict) and "raw" not in e]
     measured = agent_clock.batch_offset(own_times, now) if own_times else None
-    shift = measured if agent_clock.is_off(measured) else 0.0
-    if own_times and measured is not None:
-        await _store_clock_offset(agent, agent_clock.stored_offset(measured))
+    verdict = agent_clock.judge(measured, now, agent.previous_seen,
+                                agent.clock_offset_seconds, agent.clock_suspect_seconds)
+    shift = verdict.shift
+    await _store_clock_offset(agent, verdict)
 
     for entry in batch:
         if not isinstance(entry, dict):
@@ -902,20 +906,25 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
     return {"ok": True, "count": count, "dropped": sum(dropped.values())}
 
 
-async def _store_clock_offset(agent: Agent, offset: int | None) -> None:
-    """Keep the measured clock offset on the agent, writing only on a change;
-    a failed write costs the warning, never the batch."""
-    if not agent_clock.needs_write(agent.clock_offset_seconds, offset):
+async def _store_clock_offset(agent: Agent, verdict: "agent_clock.Verdict") -> None:
+    """Keep the measured clock offset (and a first suspicion of a clock
+    behind) on the agent, writing only on a change; a failed write costs the
+    warning, never the batch."""
+    offset_changed = agent_clock.needs_write(agent.clock_offset_seconds, verdict.offset)
+    if not offset_changed and not agent_clock.needs_write(agent.clock_suspect_seconds,
+                                                          verdict.suspect):
         return
-    if offset is not None:
+    if offset_changed and verdict.offset is not None:
         logger.warning("Agent %d: its clock is off by %+d s; its log times are "
-                       "corrected by that", agent.id, offset)
+                       "corrected by that", agent.id, verdict.offset)
     try:
         async with AsyncSessionLocal() as db:
             await db.execute(update(Agent).where(Agent.id == agent.id)
-                             .values(clock_offset_seconds=offset))
+                             .values(clock_offset_seconds=verdict.offset,
+                                     clock_suspect_seconds=verdict.suspect))
             await db.commit()
-        agent.clock_offset_seconds = offset
+        agent.clock_offset_seconds = verdict.offset
+        agent.clock_suspect_seconds = verdict.suspect
     except Exception:
         logger.warning("Agent %d: storing its clock offset failed", agent.id, exc_info=True)
 

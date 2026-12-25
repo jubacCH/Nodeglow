@@ -4,13 +4,23 @@ Its log lines kept the agent's time: with a clock three hours behind they were
 stored three hours in the past, missing from recent views and log alert rules,
 and nothing said why. The log batch now measures the clock, shows the offset on
 the agent and stores the lines at the server's time.
+
+Lines that are merely old must not count as a clock behind: with a long report
+interval, or events forwarded late from other machines, a correct clock was
+reported as behind and its correct times were overwritten (review of #229).
+Behind is therefore judged against the previous heartbeat and needs a second
+batch that agrees.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from sqlalchemy import update
+
+from models.agent import Agent
 from services import syslog
-from tests.test_routers.test_probe_syslog_relay_api import _env, _relay
+from services.tenancy import system_scope
+from tests.test_routers.test_probe_syslog_relay_api import _env, _relay, _report
 
 AGENT_ID = 11  # "plain-a", a plain agent of tenant A
 
@@ -27,6 +37,17 @@ async def _send(client, times):
     return resp
 
 
+async def _heartbeat(client, sf, previous_ago: timedelta):
+    """A heartbeat whose predecessor came ``previous_ago`` before it."""
+    async with sf() as s:
+        with system_scope("test: previous heartbeat", audit=False):
+            await s.execute(update(Agent).where(Agent.id == AGENT_ID)
+                            .values(last_seen=datetime.utcnow() - previous_ago))
+            await s.commit()
+    resp = await _report(client, "plain-a", hostname="plain-a.example")
+    assert resp.status_code == 200, resp.text
+
+
 async def _clock(client):
     detail = (await client.get(f"/api/v1/agents/{AGENT_ID}")).json()
     (listed,) = [a for a in (await client.get("/api/v1/agents")).json() if a["id"] == AGENT_ID]
@@ -37,9 +58,17 @@ async def _clock(client):
 async def test_a_clock_three_hours_behind_is_shown_and_its_lines_land_now():
     async with _env() as (client, sf, captured):
         assert await _clock(client) is None
+        await _heartbeat(client, sf, timedelta(seconds=30))
+        behind = datetime.utcnow() - timedelta(hours=3)
+        # One batch is only a suspicion: its lines keep their own times.
+        await _send(client, [behind - timedelta(minutes=1), behind])
+        assert await _clock(client) is None
+        assert captured[1]["timestamp"] == behind
+
+        captured.clear()
+        await _heartbeat(client, sf, timedelta(seconds=30))
         behind = datetime.utcnow() - timedelta(hours=3)
         await _send(client, [behind - timedelta(minutes=1), behind])
-
         clock = await _clock(client)
         assert clock is not None
         assert abs(clock["offset_seconds"] + 3 * 3600) <= 5
@@ -55,6 +84,36 @@ async def test_a_clock_three_hours_behind_is_shown_and_its_lines_land_now():
         await _send(client, [logged])
         assert await _clock(client) is None
         assert captured[0]["timestamp"] == logged
+
+
+async def test_a_long_report_interval_is_not_a_clock_behind():
+    async with _env() as (client, sf, captured):
+        for _ in range(3):
+            captured.clear()
+            # interval = 3600: the only line was written right after the
+            # previous collection, almost an hour ago.
+            await _heartbeat(client, sf, timedelta(hours=1))
+            logged = datetime.utcnow() - timedelta(minutes=59)
+            await _send(client, [logged])
+            assert await _clock(client) is None
+            assert captured[0]["timestamp"] == logged
+
+
+async def test_lines_that_came_late_are_not_a_clock_behind():
+    async with _env() as (client, sf, captured):
+        # A correct clock, collecting forwarded events: now and then a batch
+        # holds only events another machine logged long ago.
+        for _ in range(3):
+            captured.clear()
+            await _heartbeat(client, sf, timedelta(seconds=30))
+            late = datetime.utcnow() - timedelta(hours=2)
+            await _send(client, [late])
+            assert await _clock(client) is None
+            assert captured[0]["timestamp"] == late
+
+            await _heartbeat(client, sf, timedelta(seconds=30))
+            await _send(client, [datetime.utcnow() - timedelta(seconds=10)])
+            assert await _clock(client) is None
 
 
 async def test_a_clock_ahead_is_shown_and_corrected_not_flattened():
@@ -78,7 +137,7 @@ async def test_lines_within_the_tolerance_raise_nothing():
 
 async def test_a_batch_without_usable_times_keeps_the_stored_offset():
     async with _env() as (client, sf, captured):
-        await _send(client, [datetime.utcnow() - timedelta(hours=3)])
+        await _send(client, [datetime.utcnow() + timedelta(hours=3)])
         assert (await _clock(client)) is not None
         resp = await _relay([{"message": "no time"}, {"timestamp": "garbage", "message": "x"}],
                             who="plain-a", client=client, hostname="plain-a.example")
