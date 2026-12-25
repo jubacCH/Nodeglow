@@ -451,17 +451,21 @@ hash and then requires a signature according to its **trust mode**:
 
 Agent metrics are stamped with the server's time. Agent log lines keep the
 time the agent logged them, so the server checks the agent's clock on every
-log batch, on the newest line of the batch:
+log batch:
 
-- **More than 5 minutes ahead** of the time the batch arrived: the clock is off
-  at once. No delay explains a line from the future.
+- **More than 5 minutes ahead** of the time the batch arrived, with even the
+  oldest line of the batch: the clock is off at once. No delay explains lines
+  from the future. A single future line among lines in time, e.g. a forwarded
+  Windows event from a machine whose clock is ahead, does not count; such a
+  line alone is stored at the time it arrived.
 - **Behind**: lines can be old for good reasons. With a long report interval
   (`interval`) a line can be written right after the previous collection, and
   forwarded Windows events (`ForwardedEvents`) keep the source machine's time
   and can arrive many minutes late. So a batch counts as behind only when its
   newest line is more than **30 minutes older than the agent's previous
-  heartbeat**, and only once a second such batch agrees with it. A single
-  late batch is stored with its own times and changes nothing.
+  heartbeat**, and only once a second such batch agrees with it, or one batch
+  while that offset is already known. A single late batch is stored with its
+  own times and changes nothing.
 
 An agent whose clock is off:
 
@@ -472,7 +476,9 @@ An agent whose clock is off:
   they arrived, in their order and spacing, and show up in recent log views
   and log alert rules. The agent's own times are not kept.
 
-A clock less than 30 minutes behind is not detected.
+A clock less than 30 minutes behind is not detected, and neither is a clock
+ahead in a batch that also carries an older line (e.g. a late forwarded
+event); the next batch of only its own lines detects it.
 The next batch within the tolerance clears the warning. An agent that sends no
 logs is not checked. The fix is time sync (NTP, `systemd-timesyncd`, Windows
 Time) on the agent's host. Lines a probe relays for other devices are not

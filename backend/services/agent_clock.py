@@ -5,13 +5,19 @@ time the agent logged them. With a clock hours behind, its lines were stored
 hours in the past: missing from "last 15 minutes" views and from log alert
 rules over a recent window, and nothing told the operator why.
 
-Each log batch measures the agent's clock on its newest line against the
+Each log batch measures the agent's clock on its own lines against the
 receive time. The agent reads its journal or event log from a cursor right
 before each heartbeat, so with a correct clock the lines of a batch were
 written after the previous collection, which came with the previous heartbeat.
 
-- More than ``MAX_AHEAD`` ahead: the clock is off. No delay explains a line
-  from the future.
+- Ahead: judged on the *oldest* line. With a clock ahead every line of the
+  batch is in the future, the oldest too, and no delay explains that. A
+  single future line is not enough: forwarded Windows events keep the source
+  machine's time, and one bogus time must not shift the agent's correct lines
+  (review of #229). Such lines are clamped one by one, as before this check.
+  The shift is the newest line's offset, but no more than puts the oldest line
+  at the previous heartbeat, so one far-future line among lines of a clock
+  ahead cannot push them into the past.
 - Behind: the server does not know the report interval (``interval`` has no
   upper bound), and lines can legitimately arrive late, e.g. forwarded Windows
   events (``ForwardedEvents``) keep the source machine's time and Windows Event
@@ -45,16 +51,29 @@ MAX_BEHIND = 1800
 REWRITE_STEP = 30
 
 
+def _seconds_from(ts: Optional[datetime], now: datetime) -> Optional[float]:
+    if ts is None:
+        return None
+    try:
+        return (ts - now).total_seconds()
+    except OverflowError:
+        return None
+
+
 def batch_offset(times: Iterable[Optional[datetime]], now: datetime) -> Optional[float]:
     """Seconds the newest of ``times`` is ahead of ``now`` (negative: behind);
     None when the batch carries no usable time."""
-    newest = max((t for t in times if t is not None), default=None)
-    if newest is None:
-        return None
-    try:
-        return (newest - now).total_seconds()
-    except OverflowError:
-        return None
+    return batch_offsets(times, now)[1]
+
+
+def batch_offsets(times: Iterable[Optional[datetime]],
+                  now: datetime) -> tuple[Optional[float], Optional[float]]:
+    """Seconds the oldest and the newest of ``times`` are ahead of ``now``;
+    (None, None) when the batch carries no usable time."""
+    usable = [t for t in times if t is not None]
+    if not usable:
+        return None, None
+    return _seconds_from(min(usable), now), _seconds_from(max(usable), now)
 
 
 def _bounded(seconds: float) -> int:
@@ -70,14 +89,26 @@ class Verdict:
 
 
 def judge(measured: Optional[float], now: datetime, previous_seen: Optional[datetime],
-          stored: Optional[int], suspect: Optional[int]) -> Verdict:
+          stored: Optional[int], suspect: Optional[int],
+          oldest: Optional[float] = None) -> Verdict:
     """What a log batch whose newest line is ``measured`` seconds off ``now``
-    says about the agent's clock, given its previous heartbeat and what the
-    earlier batches said."""
+    (and its oldest ``oldest``; the newest when not given) says about the
+    agent's clock, given its previous heartbeat and what the earlier batches
+    said."""
     if measured is None:  # no usable time: nothing learnt
         return Verdict(stored, suspect, 0.0)
-    if measured > MAX_AHEAD:
-        return Verdict(_bounded(measured), None, measured)
+    if oldest is None:
+        oldest = measured
+    if oldest > MAX_AHEAD:
+        shift = measured
+        if previous_seen is not None:
+            # The oldest line was written after the previous collection, so
+            # the clock is at most this far ahead.
+            try:
+                shift = min(shift, oldest + (now - previous_seen).total_seconds())
+            except OverflowError:
+                pass
+        return Verdict(_bounded(shift), None, shift)
     if measured >= -MAX_BEHIND:
         return Verdict(None, None, 0.0)
     if previous_seen is not None:

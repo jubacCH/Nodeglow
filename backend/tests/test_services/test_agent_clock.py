@@ -14,9 +14,33 @@ def test_the_newest_line_measures_the_clock():
     assert agent_clock.batch_offset([], NOW) is None
 
 
-def _judge(measured, previous_ago=30, stored=None, suspect=None):
+def test_the_oldest_and_the_newest_line():
+    times = [NOW - timedelta(hours=4), None, NOW + timedelta(hours=1)]
+    assert agent_clock.batch_offsets(times, NOW) == (-4 * 3600, 3600)
+    assert agent_clock.batch_offsets([None], NOW) == (None, None)
+
+
+def _judge(measured, previous_ago=30, stored=None, suspect=None, oldest=None):
     previous = None if previous_ago is None else NOW - timedelta(seconds=previous_ago)
-    return agent_clock.judge(measured, NOW, previous, stored, suspect)
+    return agent_clock.judge(measured, NOW, previous, stored, suspect, oldest=oldest)
+
+
+def test_ahead_needs_the_oldest_line_ahead_too():
+    # One future line (a forwarded event, a bogus time) among lines in time.
+    assert _judge(3600.0, oldest=-10.0) == agent_clock.Verdict(None, None, 0.0)
+    assert _judge(3600.0, oldest=-10.0, stored=3600) == agent_clock.Verdict(None, None, 0.0)
+    assert _judge(3600.0, oldest=3570.0).shift == 3600.0
+
+
+def test_ahead_shifts_no_further_than_the_previous_heartbeat_allows():
+    # Lines of a clock an hour ahead plus one far in the future: the oldest
+    # line cannot have been written before the previous heartbeat.
+    v = _judge(1e9, previous_ago=30, oldest=3570.0)
+    assert (v.offset, v.shift) == (3600, 3600.0)
+    # interval = 900: the full span of the batch is allowed.
+    assert _judge(3600.0, previous_ago=900, oldest=2700.0).shift == 3600.0
+    # No previous heartbeat known: the newest line.
+    assert _judge(3600.0, previous_ago=None, oldest=3000.0).shift == 3600.0
 
 
 def test_ahead_counts_at_once():

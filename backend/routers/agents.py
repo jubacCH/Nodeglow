@@ -838,9 +838,10 @@ async def _handle_logs(request: Request, agent: Agent, body: dict):
     # offset is shown on the agent.
     own_times = [syslog_svc.parse_agent_time(e.get("timestamp"))
                  for e in batch if isinstance(e, dict) and "raw" not in e]
-    measured = agent_clock.batch_offset(own_times, now) if own_times else None
+    oldest, measured = agent_clock.batch_offsets(own_times, now)
     verdict = agent_clock.judge(measured, now, agent.previous_seen,
-                                agent.clock_offset_seconds, agent.clock_suspect_seconds)
+                                agent.clock_offset_seconds, agent.clock_suspect_seconds,
+                                oldest=oldest)
     shift = verdict.shift
     await _store_clock_offset(agent, verdict)
 

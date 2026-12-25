@@ -155,3 +155,32 @@ async def test_relayed_device_lines_do_not_measure_the_probes_clock():
         probe = (await client.get("/api/v1/agents/10")).json()
         assert probe["clock"] is None
         assert captured[0][syslog.TENANT_KEY] == 1
+
+
+async def test_a_future_line_among_lines_in_time_is_not_a_clock_ahead():
+    async with _env() as (client, sf, captured):
+        # A collector with a correct clock reads forwarded events; one source
+        # machine runs an hour ahead (review of #229).
+        for _ in range(2):
+            captured.clear()
+            await _heartbeat(client, sf, timedelta(seconds=30))
+            logged = datetime.utcnow() - timedelta(seconds=10)
+            await _send(client, [logged, datetime.utcnow() + timedelta(hours=1)])
+            assert await _clock(client) is None
+            own, future = captured
+            assert own["timestamp"] == logged
+            # The future line alone is clamped to the receive time, as before.
+            assert future["timestamp"] == future["received_at"]
+
+
+async def test_one_absurd_line_does_not_push_a_clock_ahead_into_the_past():
+    async with _env() as (client, sf, captured):
+        await _heartbeat(client, sf, timedelta(seconds=30))
+        ahead = datetime.utcnow() + timedelta(hours=1)
+        await _send(client, [ahead - timedelta(seconds=20), ahead, datetime(2100, 1, 1)])
+        offset = (await _clock(client))["offset_seconds"]
+        assert 3600 - 5 <= offset <= 3600 + 35
+        first, second, _absurd = captured
+        assert second["timestamp"] - first["timestamp"] == timedelta(seconds=20)
+        # Near the receive time, not an hour or decades before it.
+        assert abs((second["timestamp"] - second["received_at"]).total_seconds()) <= 40
