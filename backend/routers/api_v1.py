@@ -1061,7 +1061,17 @@ async def bulk_update_hosts(
         select(PingHost.id).where(PingHost.id.in_(host_ids))
     )).all()]
     if values and existing:
+        cleared_ports: list[int] = []
+        if values.get("check_type") in ("http", "https"):
+            # A plain tcp check's port must not become the web check's port.
+            from utils.ping import port_after_check_change
+            cleared_ports = [hid for hid, ct, port in (await db.execute(
+                select(PingHost.id, PingHost.check_type, PingHost.port)
+                .where(PingHost.id.in_(existing))
+            )).all() if port and port_after_check_change(ct, values["check_type"], port) is None]
         await db.execute(update(PingHost).where(PingHost.id.in_(existing)).values(**values))
+        if cleared_ports:
+            await db.execute(update(PingHost).where(PingHost.id.in_(cleared_ports)).values(port=None))
         if "check_type" in values:
             from scheduler import reset_port_error_state
             await db.execute(
@@ -1073,7 +1083,8 @@ async def bulk_update_hosts(
         await log_action(db, request, "host.bulk_update", "host", None,
                          f"{len(existing)} hosts",
                          details={"ids": existing,
-                                  "changes": {k: _audit_value(v) for k, v in values.items()}})
+                                  "changes": {k: _audit_value(v) for k, v in values.items()},
+                                  **({"port_cleared": cleared_ports} if cleared_ports else {})})
     await db.commit()
     missing = sorted(set(host_ids) - set(existing))
     return {"ok": True, "updated": len(existing) if values else 0,
@@ -1129,6 +1140,12 @@ async def update_host(
             if before != val:
                 changes[field] = {"from": _audit_value(before), "to": _audit_value(val)}
             setattr(host, field, val)
+    if "check_type" in body and "port" not in body:
+        from utils.ping import port_after_check_change
+        port = port_after_check_change(old_check_type, host.check_type, host.port)
+        if port != host.port:
+            changes["port"] = {"from": _audit_value(host.port), "to": _audit_value(port)}
+            host.port = port
     # Reset port_error state when check types change. The scheduler's
     # hysteresis streaks have to go with it — they describe the old check set,
     # and a stale fail streak would re-latch the flag on the next cycle.

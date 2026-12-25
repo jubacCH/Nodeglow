@@ -1,4 +1,4 @@
-"""Clear the port that unmonitoring a discovered port left on web hosts.
+"""Clear the port a removed plain tcp check left on web hosts.
 
 Up to 2.0.0, monitoring a discovered port added a plain ``tcp`` check and put
 the port into the host's empty port field; unmonitoring removed the ``tcp``
@@ -14,7 +14,16 @@ that very port (not one the operator had already entered), followed by a
 with a port change) stays. ``host.create`` and the legacy edit form log no
 port, so a port entered there and then monitored and unmonitored as a
 discovered port is cleared too; the web check then runs on 80/443 as it did in
-2.0.0. Without audit entries nothing is changed; such a host's web check then
+2.0.0.
+
+The same goes for a ``host.update`` whose check type change took out the
+plain ``tcp`` check (the host page's checks card removes it, or turns it into
+``tcp:PORT``, and leaves the port): the port belonged to that check, and the
+web check ignored it in 2.0.0. A later port change, a monitor, or a change
+that adds a plain ``tcp`` again ends that. Bulk edits log no previous check
+type and are not considered.
+
+Without audit entries nothing is changed; such a host's web check then
 uses the port, and a wrong one shows as a failed check with the port in the
 error.
 
@@ -52,21 +61,33 @@ def _details(raw) -> dict:
 
 
 def _left_by_unmonitor(port: int, events) -> bool:
-    """Whether ``port`` was put there by a monitor that was undone since.
+    """Whether ``port`` is a leftover of a plain ``tcp`` check removed since.
 
     ``events``: (action, details) of the host in log order.
     """
     known = None       # the port field as far as an edit shows it
     from_monitor = False
     undone = False
+    dropped = False    # an edit took out the plain tcp check that owned the field
     for action, details in events:
         if action == "host.update":
-            change = (details.get("changes") or {}).get("port")
+            changes = details.get("changes") or {}
+            change = changes.get("port")
             if isinstance(change, dict):
                 known = change.get("to")
-                from_monitor = False
-                undone = False
+                from_monitor = undone = dropped = False
+                continue
+            types = changes.get("check_type")
+            if isinstance(types, dict):
+                had, has = "tcp" in _types(types.get("from")), "tcp" in _types(types.get("to"))
+                if had and not has:
+                    # The checks card (and the API) removed the plain tcp
+                    # check, or turned it into tcp:PORT, and left its port.
+                    dropped = True
+                elif has:
+                    dropped = False
         elif action == "host.monitor.port":
+            dropped = False  # 2.0.0 added a plain tcp check, which owns the field again
             if details.get("port") != port:
                 continue
             if from_monitor:
@@ -76,7 +97,7 @@ def _left_by_unmonitor(port: int, events) -> bool:
                 from_monitor, undone, known = True, False, port
         elif action == "host.unmonitor.port" and from_monitor:
             undone = True
-    return from_monitor and undone
+    return dropped or (from_monitor and undone)
 
 
 def _clear(bind) -> list[int]:

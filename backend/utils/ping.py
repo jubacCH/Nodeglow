@@ -412,6 +412,24 @@ def http_port(host: "PingHost") -> int | None:
     return None if "tcp" in types else int(port)
 
 
+def port_after_check_change(old_check_type: str | None, new_check_type: str | None,
+                            port: int | None) -> int | None:
+    """The port field after a check type change that does not set the port.
+
+    While the host has a plain ``tcp`` check the field is that check's (see
+    :func:`http_port`). A change that drops the plain ``tcp`` but keeps an
+    http/https check (removing the TCP check, or turning it into ``tcp:PORT``)
+    takes the port with it; left behind, it would become the web checks'
+    port and move them onto e.g. port 22.
+    """
+    def types(ct):
+        return {t.strip().lower() for t in (ct or "").split(",") if t.strip()}
+    old, new = types(old_check_type), types(new_check_type)
+    if port and "tcp" in old and "tcp" not in new and new & {"http", "https"}:
+        return None
+    return port
+
+
 def _url_host(hostname: str) -> str:
     """The hostname as a URL netloc: IPv6 literals in brackets."""
     if ":" in hostname and not hostname.startswith("["):

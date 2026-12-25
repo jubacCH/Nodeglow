@@ -27,6 +27,10 @@ def _edit(old, new):
     return ("host.update", {"changes": {"port": {"from": old, "to": new}}})
 
 
+def _types(old, new):
+    return ("host.update", {"changes": {"check_type": {"from": old, "to": new}}})
+
+
 # host id -> (check_type, port, audit events in order, port after the upgrade)
 _HOSTS = {
     # The 2.0.0 leftover: monitored 22 into an empty field, then unmonitored.
@@ -49,6 +53,24 @@ _HOSTS = {
     9: ("icmp", 22, [_monitor(22), _unmonitor(22)], 22),
     # The field holds another port than the one that was monitored.
     10: ("https", 8080, [_monitor(22), _unmonitor(22)], 8080),
+    # 2.0.0 checks card: the TCP check removed (no unmonitor in the log).
+    11: ("https", 22, [_monitor(22), _types("https,tcp", "https")], None),
+    # 2.0.0 checks card: a second port added, the plain tcp became tcp:22.
+    12: ("https,tcp:22,tcp:3306", 22, [_monitor(22), _types("https,tcp", "https,tcp:22,tcp:3306")], None),
+    # Created with a plain tcp check (no monitor), later switched to https.
+    13: ("https", 8443, [_types("tcp", "https")], None),
+    # The operator set the port after dropping tcp.
+    14: ("https", 8443, [_types("https,tcp", "https"), _edit(22, 8443)], 8443),
+    # Dropped and set in the same edit.
+    15: ("https", 8443, [("host.update", {"changes": {"check_type": {"from": "https,tcp", "to": "https"},
+                                                      "port": {"from": 22, "to": 8443}}})], 8443),
+    # Dropped, then a plain tcp added again: the field is that check's again.
+    16: ("https", 22, [_types("https,tcp", "https"), _types("https", "https,tcp"),
+                       ("host.update", {"changes": {"name": {"from": "a", "to": "b"}}})], 22),
+    # A check type change that never had a plain tcp.
+    17: ("https", 8443, [_types("http", "https")], 8443),
+    # Dropped, then monitored again (2.0.0 added a plain tcp) and the field kept.
+    18: ("https", 22, [_types("https,tcp", "https"), _monitor(3306)], 22),
 }
 
 
@@ -82,7 +104,7 @@ def test_upgrade_clears_only_ports_left_by_an_unmonitor():
         cleared = mod._clear(c)
         ports = dict(c.execute(sa.text("SELECT id, port FROM ping_hosts")).all())
     assert ports == {h: after for h, (_, _, _, after) in _HOSTS.items()}
-    assert sorted(cleared) == [1, 2, 3]
+    assert sorted(cleared) == [1, 2, 3, 11, 12, 13]
 
 
 def test_upgrade_is_idempotent():

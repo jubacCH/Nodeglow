@@ -515,10 +515,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   a port adds a TCP check with its own port instead of taking that port.
   Unmonitoring a discovered port removes the port it had put into the host's
   port field, so the web check does not move onto it, and leaves a TCP check
-  on another port in place. On upgrade, ports that unmonitoring left on web
-  hosts in 2.0.0 are cleared where the audit log shows that origin; ports
-  entered by hand stay. The certificate detail and refresh, and probe agents,
-  follow the same port rule.
+  on another port in place (a host that had a port of its own before 2.0.0
+  monitored a discovered port keeps its TCP check on that port). Removing
+  the TCP check on the host page, or adding a second TCP port there, takes
+  the TCP check's port out of the port field as well, through the API and
+  bulk edits too. On upgrade, ports that unmonitoring or removing the TCP
+  check left on web hosts in 2.0.0 are cleared where the audit log shows
+  that origin; ports entered by hand stay. The certificate detail and
+  refresh, and probe agents, follow the same port rule.
 - Integration detail pages: when the latest collection failed, the page said
   "No data collected yet" and hid everything collected before. It now shows
   the last successful collection under the error, with its time.
