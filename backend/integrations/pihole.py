@@ -6,7 +6,7 @@ import logging
 
 import httpx
 
-from utils.net_safety import safe_async_client
+from utils.net_safety import connection_reason, safe_async_client
 
 from integrations._base import Alert, BaseIntegration, CollectorResult, ConfigField
 
@@ -233,8 +233,10 @@ class PiholeAPI:
                     return result
                 return await self._try_v5(client)
             except httpx.TransportError as exc:
-                # Often without text, and the text could carry a v5 token URL.
-                raise PiholeError(f"{type(exc).__name__} while requesting {self.base}") from None
+                # Often without text, and the text could carry a v5 token URL:
+                # name the cause from the exception chain instead.
+                why = connection_reason(exc) or type(exc).__name__
+                raise PiholeError(f"{why} while requesting {self.base}") from None
 
     async def health_check(self) -> bool:
         try:

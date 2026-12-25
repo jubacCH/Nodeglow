@@ -39,7 +39,7 @@ import ssl
 from datetime import datetime, timezone
 from typing import Any
 
-from utils.net_safety import safe_async_client
+from utils.net_safety import cert_failure, cert_reason, connection_reason, safe_async_client
 
 from integrations._base import Alert, BaseIntegration, CollectorResult, ConfigField, Threshold
 
@@ -484,18 +484,6 @@ class _Forbidden(KubernetesError):
     """HTTP 403: the service account lacks the permission for one resource."""
 
 
-def _cert_failure(exc: BaseException) -> ssl.SSLCertVerificationError | None:
-    """The certificate verification error behind an httpx exception, if any."""
-    seen: set[int] = set()
-    cur: BaseException | None = exc
-    while cur is not None and id(cur) not in seen:
-        if isinstance(cur, ssl.SSLCertVerificationError):
-            return cur
-        seen.add(id(cur))
-        cur = cur.__cause__ or cur.__context__
-    return None
-
-
 class KubernetesAPI:
     def __init__(self, host: str, token: str, verify_ssl: bool = True, namespace: str = "",
                  ca_cert: str = ""):
@@ -547,19 +535,18 @@ class KubernetesAPI:
         try:
             resp = await client.get(f"{self.base}{path}", headers=self._headers(), params=params)
         except Exception as exc:
-            bad_cert = _cert_failure(exc)
+            bad_cert = cert_failure(exc)
             if bad_cert is not None:
-                # verify_message is OpenSSL's reason ("self-signed certificate in
-                # certificate chain", "Hostname mismatch, ..."), never the URL.
-                why = str(bad_cert.verify_message or "not trusted")[:160]
+                why = cert_reason(bad_cert)
                 fix = ("check the CA certificate field" if self.ca_cert else
                        "paste the cluster's CA certificate (ca.crt) into the CA certificate field")
                 raise KubernetesError(
                     f"TLS certificate verify failed while requesting {path}: {why}; {fix}",
                     short="TLS certificate not trusted") from None
             # No exception text: it could carry the request URL.
-            raise KubernetesError(f"{type(exc).__name__} while requesting {path}",
-                                  short=type(exc).__name__) from None
+            why = connection_reason(exc)
+            raise KubernetesError(f"{why or type(exc).__name__} while requesting {path}",
+                                  short=why or type(exc).__name__) from None
         status = resp.status_code
         if status == 401:
             raise _Unauthorized("Authentication failed (HTTP 401): check the service account token")

@@ -24,7 +24,7 @@ import logging
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from utils.net_safety import safe_async_client
+from utils.net_safety import connection_reason, safe_async_client
 
 from integrations._base import Alert, BaseIntegration, CollectorResult, ConfigField, backend_only
 
@@ -264,8 +264,8 @@ class NetBoxAPI:
             resp = await client.get(f"{self.base}{path}", headers=self._headers(), params=params)
         except Exception as exc:
             # No exception text: it could carry the request URL.
-            raise NetBoxError(f"{type(exc).__name__} while requesting {path}",
-                              short=type(exc).__name__) from None
+            why = connection_reason(exc) or type(exc).__name__
+            raise NetBoxError(f"{why} while requesting {path}", short=why) from None
         status = resp.status_code
         if status in (401, 403):
             # NetBox answers an invalid token with 403, a missing permission too.

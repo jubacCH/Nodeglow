@@ -25,9 +25,11 @@ refused too, RFC1918 and ULA included.
 from __future__ import annotations
 
 import asyncio
+import errno
 import ipaddress
 import logging
 import socket
+import ssl
 from typing import Any, Iterable
 from urllib.parse import urlparse
 
@@ -341,3 +343,72 @@ def safe_async_client(*, public_only: bool = False, **kwargs: Any) -> httpx.Asyn
     kwargs.setdefault("follow_redirects", False)
     return httpx.AsyncClient(
         transport=GuardedAsyncTransport(public_only=public_only, **transport_kwargs), **kwargs)
+
+
+# ── Describing connection failures ──────────────────────────────────────────
+#
+# httpx reports a certificate that is not trusted, a name that does not
+# resolve and a refused port all as ``ConnectError``; the real cause is further
+# down the exception chain (``__cause__``/``__context__``). Callers that hide
+# the exception text (it can carry a URL with a token) used to name only the
+# class, so every one of these read as "no connection", and operators checked
+# the address and the firewall instead of the certificate or the DNS name.
+# These texts never contain the request URL or the exception text itself, only
+# OpenSSL's verification reason, which names the certificate problem. They
+# live here because the probe's collector pack ships this module.
+
+NAME_DOES_NOT_RESOLVE = "name does not resolve"
+NAME_LOOKUP_FAILED = "name lookup failed (DNS server not answering)"
+
+
+def _chain(exc: BaseException | None):
+    seen: set[int] = set()
+    cur = exc
+    while cur is not None and id(cur) not in seen:
+        yield cur
+        seen.add(id(cur))
+        cur = cur.__cause__ or cur.__context__
+
+
+def cert_failure(exc: BaseException | None) -> ssl.SSLCertVerificationError | None:
+    """The certificate verification error behind an exception, if any."""
+    return next((e for e in _chain(exc) if isinstance(e, ssl.SSLCertVerificationError)), None)
+
+
+def cert_reason(err: ssl.SSLCertVerificationError) -> str:
+    """OpenSSL's reason ("self-signed certificate", "Hostname mismatch, ..."),
+    never the URL."""
+    return str(err.verify_message or "not trusted")[:160]
+
+
+def resolution_failure(exc: BaseException | None) -> str | None:
+    """``NAME_DOES_NOT_RESOLVE`` or ``NAME_LOOKUP_FAILED`` when the exception
+    comes from resolving the host name, else None."""
+    for e in _chain(exc):
+        if isinstance(e, socket.gaierror):
+            # EAI_AGAIN: the DNS server did not answer, the name may well exist.
+            temporary = e.errno == getattr(socket, "EAI_AGAIN", None)
+            return NAME_LOOKUP_FAILED if temporary else NAME_DOES_NOT_RESOLVE
+        # The SSRF guard (utils.net_safety) raises this when getaddrinfo
+        # returns no address at all.
+        if type(e).__name__ == "ConnectError" and str(e).startswith("Could not resolve "):
+            return NAME_DOES_NOT_RESOLVE
+    return None
+
+
+def connection_reason(exc: BaseException | None) -> str | None:
+    """A short, URL-free reason for a failed connection, or None if the
+    exception chain says nothing more specific than its class name."""
+    bad_cert = cert_failure(exc)
+    if bad_cert is not None:
+        return f"TLS certificate verify failed ({cert_reason(bad_cert)})"
+    name = resolution_failure(exc)
+    if name is not None:
+        return name
+    for e in _chain(exc):
+        if isinstance(e, ConnectionRefusedError) or (
+                isinstance(e, OSError) and e.errno == errno.ECONNREFUSED):
+            return "connection refused"
+        if isinstance(e, OSError) and e.errno in (errno.EHOSTUNREACH, errno.ENETUNREACH):
+            return "host unreachable"
+    return None

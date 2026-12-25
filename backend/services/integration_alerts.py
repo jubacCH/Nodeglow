@@ -354,12 +354,19 @@ def explain_failure(error: str | None) -> str:
     elif "certificate verify" in low:
         # A TLS failure ("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify
         # failed: ..."), not any message that names certificates.
-        hint = ("The TLS certificate is not trusted. Renew it, or turn certificate "
-                "verification off in the integration's settings.")
+        hint = ("The TLS certificate is not trusted. Renew it or replace it with a trusted "
+                "one, or switch off \"Verify SSL\" in the integration's settings.")
+    elif "name lookup failed" in low or "temporary failure in name resolution" in low:
+        hint = ("The DNS server did not answer. Check the DNS server Nodeglow uses; "
+                "it should recover by itself.")
+    elif any(word in low for word in ("does not resolve", "name or service not known",
+                                      "could not resolve", "getaddrinfo", "nodename nor servname",
+                                      "name resolution")):
+        hint = ("The host name does not resolve. Check the address in the integration's "
+                "settings and the DNS server Nodeglow uses.")
     elif "timed out" in low or "timeout" in low:
         hint = "No answer in time. Check that the system is running and reachable from Nodeglow."
-    elif any(word in low for word in ("connect", "refused", "unreachable", "name or service",
-                                      "getaddrinfo", "name resolution")):
+    elif any(word in low for word in ("connect", "refused", "unreachable")):
         hint = "No connection. Check the address and that the system is reachable from Nodeglow."
     else:
         hint = ""
