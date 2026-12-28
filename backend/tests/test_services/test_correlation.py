@@ -532,15 +532,22 @@ async def _run_group_rules(db, offline):
 
 
 async def test_a_few_down_hosts_in_a_healthy_subnet_are_no_network_issue(db):
-    """#245: 3 down next to 50 up in one /24 are separate failures, a warning."""
+    """#245: 3 down next to 50 up in one /24 are separate failures, not a network issue.
+
+    They are as offline as a single host down, so the incident and its
+    notification stay critical: a channel that only takes critical alerts
+    must not go quiet because a third host failed.
+    """
     _reset_streaks()
     await _add_up_hosts(db, [f"10.0.0.{i}" for i in range(100, 150)])
     offline = [_host(i, hostname=f"10.0.0.{i}") for i in (1, 2, 3)]
-    await _run_group_rules(db, offline)
+    notify = await _run_group_rules(db, offline)
 
     incidents = await _open(db, "multi_host_down")
     assert [(i.title, i.severity) for i in incidents] == [
-        ("Multiple hosts down in 10.0.0.0/24", "warning")]
+        ("Multiple hosts down in 10.0.0.0/24", "critical")]
+    assert [(c.args[0], c.kwargs["severity"]) for c in notify.await_args_list] == [
+        ("🔴 Incident: Multiple hosts down in 10.0.0.0/24", "critical")]
     events = [e.summary for e in await _events(db, incidents[0].id)]
     assert events == ["3 of 53 hosts offline in 10.0.0.0/24, the others answer: h1, h2, h3"]
 
@@ -592,26 +599,39 @@ async def test_a_failed_ping_counts_even_when_a_port_answers(db):
     assert corr._address_answers(timed_out, set()) is False
 
 
-async def test_an_outage_that_spreads_escalates_to_critical(db):
-    """Warning while most of the /24 answers, critical once half is down, notified."""
+async def test_an_outage_near_half_the_subnet_notifies_once(db):
+    """Crossing the 50 % line back and forth changes the title, not the severity.
+
+    3 of 9 down, then 6 of 9, then 3 of 9, then 6 of 9 again: one incident,
+    critical throughout, one notification (when it opened), and each change
+    of the count in the timeline.
+    """
     _reset_streaks()
     up = await _add_up_hosts(db, [f"10.0.0.{i}" for i in range(10, 16)])
     await db.commit()
-    notify = await _run_group_rules(db, [_host(i, hostname=f"10.0.0.{i}") for i in (1, 2, 3)])
-    assert [i.severity for i in await _open(db, "multi_host_down")] == ["warning"]
-    assert notify.await_count == 1
+    few = [_host(i, hostname=f"10.0.0.{i}") for i in (1, 2, 3)]
+    many = few + [_host(i, hostname=f"10.0.0.{i}") for i in (10, 11, 12)]
 
-    # Three of the healthy hosts go down too: 6 of 9.
-    for row in up[:3]:
-        row.enabled = False
-    await db.commit()
-    offline = [_host(i, hostname=f"10.0.0.{i}") for i in (1, 2, 3, 10, 11, 12)]
-    notify = await _run_group_rules(db, offline)
-    incidents = await _open(db, "multi_host_down")
-    assert [(i.title, i.severity) for i in incidents] == [
-        ("Network issue: 6 hosts down in 10.0.0.0/24", "critical")]
-    assert [c.args[0] for c in notify.await_args_list] == [
-        "🔴 Incident: Network issue: 6 hosts down in 10.0.0.0/24"]
+    notifications = []
+    for offline, title in (
+        (few, "Multiple hosts down in 10.0.0.0/24"),
+        (many, "Network issue: 6 hosts down in 10.0.0.0/24"),
+        (few, "Multiple hosts down in 10.0.0.0/24"),
+        (many, "Network issue: 6 hosts down in 10.0.0.0/24"),
+    ):
+        # The hosts of `many` beyond `few` are down: not up in the table.
+        for row in up[:3]:
+            row.enabled = offline is few
+        await db.commit()
+        notify = await _run_group_rules(db, offline)
+        notifications += [c.args[0] for c in notify.await_args_list]
+        incidents = await _open(db, "multi_host_down")
+        assert [(i.title, i.severity) for i in incidents] == [(title, "critical")]
+
+    assert notifications == ["🔴 Incident: Multiple hosts down in 10.0.0.0/24"]
+    events = [e.summary for e in await _events(db, incidents[0].id)]
+    assert len(events) == 4, events
+    assert events[1].startswith("6 hosts offline in 10.0.0.0/24")
 
 
 async def test_host_down_stays_open_while_the_host_is_down(db):

@@ -5,8 +5,8 @@ into Incidents. Supports deduplication and auto-resolve.
 Rules:
 1. host_down         – A host is offline (every source: core, probe, agent)
    upstream_failure  – Hosts offline behind a parent that is offline itself
-2. multi_host_down   – 3+ hosts offline in one /24 (critical when at least half
-                       of it) or across subnets
+2. multi_host_down   – 3+ hosts offline in one /24 (a "network issue" when at
+                       least half of it) or across subnets
 3. integration_host  – Integration unreachable + associated host offline
 4. syslog_spike      – Syslog error rate 5x above baseline
 5. log_anomaly       – Per-host log volume > baseline + 3σ
@@ -581,8 +581,9 @@ async def _rule_multi_host_down(
 ):
     """3+ hosts offline at once, per /24 or across subnets.
 
-    Critical "Network issue" only when at least half of the hosts checked in
-    the /24 are down; otherwise a warning. Excludes hosts already explained by
+    Titled "Network issue" only when at least half of the hosts checked in
+    the /24 are down, otherwise "Multiple hosts down in <subnet>"; both are
+    critical, like a single host down. Excludes hosts already explained by
     upstream failure and hosts whose address answers (see ``_down_groups``)."""
     if offline_hosts is None:
         offline_hosts = await _get_offline_hosts(db, min_failures)
@@ -610,8 +611,10 @@ async def _rule_multi_host_down(
         elif subnet:
             # Most of the subnet answers: separate failures, not an outage.
             checked = len(hosts) + sum(1 for h in up_hosts if _subnet_of(h) == subnet)
+            # Still critical: the hosts are as offline as a single host down,
+            # which is critical too. Only the "network" claim would be wrong.
             title = f"Multiple hosts down in {subnet}"
-            severity = "warning"
+            severity = "critical"
             summary = (f"{len(hosts)} of {checked} hosts offline in {subnet}, "
                        f"the others answer: {names}")
         else:
@@ -641,18 +644,12 @@ async def _rule_multi_host_down(
             confirmed=confirmed,
             cause=cause,
         )
-        # The same outage with one host more or less: keep the count current,
-        # and the severity, which follows the share of the subnet that is down.
-        escalated = incident.severity != "critical" and severity == "critical"
+        # The same outage with one host more or less: keep the count current.
+        # The severity of a group never changes (critical per /24, warning
+        # across subnets), so an outage near the 50 % line does not notify
+        # again each time it crosses it; the changed summary goes into the
+        # timeline.
         incident.title = title
-        incident.severity = severity
-        if escalated and not is_silent_rule("multi_host_down"):
-            try:
-                from notifications import notify
-                await notify(f"🔴 Incident: {title}", summary, severity=severity,
-                             link_path=f"/incidents/{incident.id}")
-            except Exception as exc:
-                log.warning("Failed to send incident notification: %s", exc)
 
 
 # ── Rule 3: Integration + Host ──────────────────────────────────────────────
