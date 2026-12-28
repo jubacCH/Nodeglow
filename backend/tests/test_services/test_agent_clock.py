@@ -28,7 +28,32 @@ def _judge(measured, previous_ago=30, stored=None, suspect=None, oldest=None):
 def test_ahead_needs_the_oldest_line_ahead_too():
     # One future line (a forwarded event, a bogus time) among lines in time.
     assert _judge(3600.0, oldest=-10.0) == agent_clock.Verdict(None, None, 0.0)
-    assert _judge(3600.0, oldest=-10.0, stored=3600) == agent_clock.Verdict(None, None, 0.0)
+
+
+def test_a_batch_with_only_its_newest_line_ahead_says_nothing():
+    # Its oldest line may be a late forwarded event among lines of a clock
+    # ahead, or its newest a future forwarded event among lines in time
+    # (third review of #229): it neither clears what is known nor counts as
+    # a batch in time, which would start the hold.
+    for stored, suspect in ((None, None), (3600, None), (None, 3600), (-3600, None)):
+        v = _judge(3600.0, oldest=-600.0, stored=stored, suspect=suspect)
+        assert v == agent_clock.Verdict(stored, suspect, 0.0)
+        assert not v.in_time
+    # The newest line within the tolerance: in time, as before.
+    assert _judge(agent_clock.MAX_AHEAD, oldest=-600.0, stored=3600).in_time
+
+
+def test_a_confirmed_clock_ahead_survives_a_mixed_batch():
+    # The reviewer's sequence: confirmed +2 h, one batch with a late line,
+    # then batches of only its own lines, still 2 h ahead.
+    previous = NOW - timedelta(seconds=30)
+    v = agent_clock.judge(7200.0, NOW, previous, 7200, None, oldest=-600.0, ok_at=None)
+    assert (v.offset, v.in_time) == (7200, False)
+    assert not agent_clock.needs_ok_write(None, v, NOW)
+    t = NOW + timedelta(seconds=30)
+    v = agent_clock.judge(7200.0, t, t - timedelta(seconds=30), v.offset, v.suspect,
+                          oldest=7170.0, ok_at=None)
+    assert (v.offset, v.shift) == (7200, 7200.0)
     assert _judge(3600.0, oldest=3570.0, stored=3600).shift == 3600.0
 
 

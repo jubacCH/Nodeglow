@@ -278,3 +278,38 @@ async def test_a_clock_that_goes_off_is_found_once_the_hold_has_passed():
             await _send(client, [ahead - timedelta(seconds=10), ahead])
             clock = await _clock(client)
             assert (clock is not None) is expected_set
+
+
+async def test_a_clock_ahead_stays_found_after_a_batch_with_a_late_line():
+    # Third review of #229: a batch whose newest line is ahead but whose
+    # oldest is a late forwarded event must not clear a confirmed offset nor
+    # start the hold, or the clock ahead would go unreported for 6 hours.
+    async with _env() as (client, sf, captured):
+        for _ in range(2):
+            await _heartbeat(client, sf, timedelta(seconds=30))
+            ahead = datetime.utcnow() + timedelta(hours=2)
+            await _send(client, [ahead - timedelta(seconds=10), ahead])
+        assert abs((await _clock(client))["offset_seconds"] - 2 * 3600) <= 5
+
+        captured.clear()
+        await _heartbeat(client, sf, timedelta(seconds=30))
+        late = datetime.utcnow() - timedelta(minutes=10)
+        await _send(client, [late, datetime.utcnow() + timedelta(hours=2)])
+        assert abs((await _clock(client))["offset_seconds"] - 2 * 3600) <= 5
+        # Lines kept as they came: the late one its own time, the future one
+        # clamped.
+        assert captured[0]["timestamp"] == late
+        assert captured[1]["timestamp"] == captured[1]["received_at"]
+        async with sf() as s:
+            with system_scope("test: no hold", audit=False):
+                (ok_at,) = (await s.execute(select(Agent.clock_ok_at)
+                                            .where(Agent.id == AGENT_ID))).one()
+        assert ok_at is None
+
+        for _ in range(2):
+            captured.clear()
+            await _heartbeat(client, sf, timedelta(seconds=30))
+            ahead = datetime.utcnow() + timedelta(hours=2)
+            await _send(client, [ahead - timedelta(seconds=10), ahead])
+            assert abs((await _clock(client))["offset_seconds"] - 2 * 3600) <= 5
+            assert abs((captured[1]["timestamp"] - captured[1]["received_at"]).total_seconds()) <= 5

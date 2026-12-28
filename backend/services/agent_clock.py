@@ -22,7 +22,9 @@ written after the previous collection, which came with the previous heartbeat.
   batch is only a suspicion: the clock counts as ahead when the next batch
   ahead agrees with it, or with the offset already stored. A collector whose
   batches alternate between such events and its own lines in time is never
-  reported.
+  reported. A batch whose newest line is ahead but whose oldest is not says
+  nothing about the clock: it keeps a stored offset and does not start the
+  hold below.
 - Behind: the server does not know the report interval (``interval`` has no
   upper bound), and lines can legitimately arrive late, e.g. forwarded Windows
   events (``ForwardedEvents``) keep the source machine's time and Windows Event
@@ -177,6 +179,13 @@ def _judge_off(measured: float, now: datetime, previous_seen: Optional[datetime]
         # A first batch ahead: a clock ahead, or only events forwarded from a
         # machine that is. Its future lines are clamped one by one.
         return Verdict(stored, _bounded(shift), 0.0)
+    if measured > MAX_AHEAD:
+        # The newest line is ahead but the oldest is not: a late forwarded
+        # event among lines of a clock ahead, or a future forwarded event
+        # among lines in time. Neither is known, so the batch says nothing
+        # about the clock: it neither clears a stored offset nor starts the
+        # hold (third review of #229). Its future lines are clamped one by one.
+        return Verdict(stored, suspect, 0.0)
     if measured >= -MAX_BEHIND:
         return Verdict(None, None, 0.0, in_time=True)
     if previous_seen is not None:
