@@ -199,6 +199,17 @@ describe('integration detail views', () => {
     expect(t).toContain(`${speedtest.download_mbps.toFixed(1)} | Mbps | Download`);
   });
 
+  it('speedtest shows an unmeasured direction as not measured, not as 0', () => {
+    // null from current readings, 0 from readings stored before that.
+    for (const download_mbps of [null, 0]) {
+      const t = text(SpeedtestDetail, { ...speedtest, download_mbps });
+      expect(t).toContain('— | Download | Not measured');
+      expect(t).not.toContain('0.0 | Mbps | Download');
+      expect(t).toContain('Not measured: the speedtest tool reported no transfer in this direction');
+      expect(t).toContain(`${speedtest.upload_mbps.toFixed(1)} | Mbps | Upload`);
+    }
+  });
+
   it('phpipam shows the address counts', () => {
     const t = text(PhpipamDetail, phpipam);
     expect(t).toContain(`${phpipam.addresses_total} | Total addresses`);

@@ -8,6 +8,8 @@ output shape differs in a way that is easy to get wrong: bandwidth is given in
 Both parsers are kept so an existing installation without the Ookla binary
 keeps working rather than losing its speedtest on upgrade.
 """
+import json
+
 from integrations.speedtest import parse_legacy_result, parse_ookla_result
 
 # Trimmed from real `speedtest --format=json` output.
@@ -73,7 +75,7 @@ def test_both_parsers_produce_the_same_shape():
 def test_missing_fields_do_not_raise():
     for parser in (parse_ookla_result, parse_legacy_result):
         result = parser({})
-        assert result["download_mbps"] == 0.0
+        assert result["download_mbps"] is None
         assert result["ping_ms"] is None
 
 
@@ -187,3 +189,50 @@ def test_unusable_server_id_and_distance_are_empty():
     assert result["server_id"] == ""
     assert result["server_distance_km"] is None
     assert parse_legacy_result({**LEGACY, "server": {"d": -1}})["server_distance_km"] is None
+
+
+# speedtest-cli 2.1.3 on 2026-12-25 (values replaced): exit 0, a normal
+# upload, no download at all.
+LEGACY_NO_DOWNLOAD = {**LEGACY, "download": 0.0, "bytes_received": 0, "bytes_sent": 26000000}
+
+
+def test_a_direction_without_bandwidth_is_not_measured():
+    """0.0 Mbit/s was stored as a reading: the view showed 0.0, the chart a
+    dead line, and the minimum alert stayed silent."""
+    result = parse_legacy_result(LEGACY_NO_DOWNLOAD)
+    assert result["download_mbps"] is None
+    assert result["upload_mbps"] == 20.53
+    ookla = parse_ookla_result({**OOKLA, "upload": {"bandwidth": 0, "bytes": 0, "elapsed": 9000}})
+    assert ookla["upload_mbps"] is None
+    assert ookla["download_mbps"] == 209.0
+
+
+def test_a_direction_that_transferred_nothing_is_not_measured():
+    assert parse_legacy_result({**LEGACY, "bytes_received": 0})["download_mbps"] is None
+    assert parse_ookla_result({**OOKLA, "download": {**OOKLA["download"], "bytes": 0}})["download_mbps"] is None
+    # A missing byte count says nothing: the bandwidth stands.
+    assert parse_legacy_result(LEGACY)["download_mbps"] == 209.0
+
+
+def _tool_prints(monkeypatch, payload):
+    import subprocess
+
+    from integrations import speedtest
+
+    monkeypatch.setattr(speedtest, "_available", lambda b: b == speedtest.LEGACY_BIN)
+    monkeypatch.setattr(speedtest.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(payload), ""))
+    return speedtest.SpeedtestIntegration({})
+
+
+async def test_a_run_that_measured_nothing_fails(monkeypatch):
+    payload = {**LEGACY_NO_LATENCY, "download": 0.0, "upload": 0.0, "bytes_received": 0, "bytes_sent": 0}
+    result = await _tool_prints(monkeypatch, payload).collect()
+    assert result.success is False
+    assert result.error == "speedtest-cli measured no download or upload against server Example Net (ID 12345)"
+
+
+async def test_a_run_with_one_direction_is_kept(monkeypatch):
+    result = await _tool_prints(monkeypatch, LEGACY_NO_DOWNLOAD).collect()
+    assert result.success is True
+    assert (result.data["download_mbps"], result.data["upload_mbps"]) == (None, 20.53)

@@ -6,8 +6,9 @@ import { BigNumber } from '@/components/ui/BigNumber';
 import { KV, KVGrid, fixed, formatDate, isNum } from './parts';
 
 interface SpeedtestData {
-  download_mbps: number;
-  upload_mbps: number;
+  /** null when that direction was not measured. Older readings stored 0 instead. */
+  download_mbps: number | null;
+  upload_mbps: number | null;
   ping_ms: number | null;
   server_name: string;
   server_location: string;
@@ -47,8 +48,17 @@ function pingNote(data: SpeedtestData): ReactNode {
   return 'Not measured: the speedtest tool returned no usable latency.';
 }
 
+/** A bandwidth reading, or null if the direction was not measured (older readings: 0). */
+function bandwidth(v: number | null | undefined): number | null {
+  return isNum(v) && v > 0 ? v : null;
+}
+
+const NOT_MEASURED = 'Not measured: the speedtest tool reported no transfer in this direction.';
+
 export function SpeedtestDetail({ data }: { data: SpeedtestData }) {
   const distance = isNum(data.server_distance_km) ? `${Math.round(data.server_distance_km)} km` : null;
+  const download = bandwidth(data.download_mbps);
+  const upload = bandwidth(data.upload_mbps);
   // Without a latency test speedtest-cli picks a server by distance alone and
   // the bandwidth then depends on a long path. Pinning a close one helps.
   const pinHint = data.tool === 'speedtest-cli' && !isNum(data.ping_ms);
@@ -56,8 +66,8 @@ export function SpeedtestDetail({ data }: { data: SpeedtestData }) {
     <div className="space-y-6">
       {/* Speed cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <SpeedCard label="Download" value={data.download_mbps} unit="Mbps" />
-        <SpeedCard label="Upload" value={data.upload_mbps} unit="Mbps" />
+        <SpeedCard label="Download" value={download} unit="Mbps" note={download === null ? NOT_MEASURED : null} />
+        <SpeedCard label="Upload" value={upload} unit="Mbps" note={upload === null ? NOT_MEASURED : null} />
         <SpeedCard label="Ping" value={data.ping_ms} unit="ms" note={pingNote(data)} />
       </div>
 

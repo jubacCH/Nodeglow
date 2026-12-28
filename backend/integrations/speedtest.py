@@ -72,6 +72,22 @@ def _num(value, default: float = 0.0) -> float:
         return default
 
 
+def measured_mbps(bits_per_second, transferred=None) -> float | None:
+    """Mbit/s, or None when the direction was not measured.
+
+    Both tools can exit 0 with a bandwidth of 0 when a direction failed:
+    speedtest-cli 2.1.3 printed "download": 0.0 with bytes_received 0. Stored
+    as 0.0 it showed as a measurement, drew a dead line in the chart and kept
+    the minimum alert silent. A reported transfer of 0 bytes means the same.
+    """
+    mbps = _num(bits_per_second)
+    if mbps <= 0:
+        return None
+    if transferred is not None and _num(transferred, default=1.0) <= 0:
+        return None
+    return round(mbps / 1_000_000, 2)
+
+
 def _as_dict(value) -> dict:
     return value if isinstance(value, dict) else {}
 
@@ -102,9 +118,10 @@ def parse_ookla_result(raw: dict) -> dict:
     location = ", ".join(
         p for p in (server.get("location", ""), server.get("country", "")) if p
     )
+    down, up = _as_dict(raw.get("download")), _as_dict(raw.get("upload"))
     return {
-        "download_mbps": round(_num(_as_dict(raw.get("download")).get("bandwidth")) * 8 / 1_000_000, 2),
-        "upload_mbps": round(_num(_as_dict(raw.get("upload")).get("bandwidth")) * 8 / 1_000_000, 2),
+        "download_mbps": measured_mbps(_num(down.get("bandwidth")) * 8, down.get("bytes")),
+        "upload_mbps": measured_mbps(_num(up.get("bandwidth")) * 8, up.get("bytes")),
         "ping_ms": plausible_ping(_as_dict(raw.get("ping")).get("latency")),
         "server_name": server.get("name", ""),
         "server_location": location,
@@ -127,8 +144,8 @@ def parse_legacy_result(raw: dict) -> dict:
         p for p in (server.get("name", ""), server.get("country", "")) if p
     )
     return {
-        "download_mbps": round(_num(raw.get("download")) / 1_000_000, 2),
-        "upload_mbps": round(_num(raw.get("upload")) / 1_000_000, 2),
+        "download_mbps": measured_mbps(raw.get("download"), raw.get("bytes_received")),
+        "upload_mbps": measured_mbps(raw.get("upload"), raw.get("bytes_sent")),
         "ping_ms": plausible_ping(raw.get("ping")),
         "server_name": server.get("sponsor", ""),
         "server_location": location,
@@ -141,6 +158,21 @@ def parse_legacy_result(raw: dict) -> dict:
         "server_id": _server_id(server.get("id")),
         "server_distance_km": _distance_km(server.get("d")),
     }
+
+
+def require_bandwidth(result: dict, tool: str) -> dict:
+    """Fail the run when it measured neither direction.
+
+    Such a run is a failed collection, not a reading: reported as an error it
+    reaches the integration's failure reporting instead of being stored.
+    """
+    if result.get("download_mbps") is None and result.get("upload_mbps") is None:
+        server = result.get("server_name") or ""
+        if result.get("server_id"):
+            server = f"{server} (ID {result['server_id']})" if server else f"ID {result['server_id']}"
+        raise RuntimeError(f"{tool} measured no download or upload"
+                           + (f" against server {server}" if server else ""))
+    return result
 
 
 def _available(binary: str) -> bool:
@@ -181,7 +213,8 @@ async def run_speedtest(server_id: str | None = None) -> dict:
             ) from None
 
     raw = await asyncio.get_event_loop().run_in_executor(None, _run)
-    return parse_ookla_result(raw) if use_ookla else parse_legacy_result(raw)
+    result = parse_ookla_result(raw) if use_ookla else parse_legacy_result(raw)
+    return require_bandwidth(result, cmd[0])
 
 
 async def check_speedtest_available() -> bool:
@@ -226,7 +259,7 @@ class SpeedtestIntegration(BaseIntegration):
         for field, key, title in (("download_mbps", "min_download_mbps", "Download below minimum"),
                                   ("upload_mbps", "min_upload_mbps", "Upload below minimum")):
             limit, value = self.threshold(key), data.get(field)
-            # A failed run reports 0; that is a collection problem, not a slow line.
+            # An unmeasured direction is None (shown as not measured), not a slow line.
             if limit > 0 and isinstance(value, (int, float)) and 0 < value < limit:
                 alerts.append(Alert(severity="warning", title=title,
                                     detail=f"{value} Mbit/s, minimum {limit:g} Mbit/s"))

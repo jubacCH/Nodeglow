@@ -355,8 +355,9 @@ async def section_internet(db, base: Base) -> dict | None:
             d = _json(raw)
             history.append({
                 "at": hs.iso(ts),
-                "download_mbps": d.get("download_mbps"),
-                "upload_mbps": d.get("upload_mbps"),
+                # Readings before #232 stored an unmeasured direction as 0.0.
+                "download_mbps": d.get("download_mbps") or None,
+                "upload_mbps": d.get("upload_mbps") or None,
                 "latency_ms": d.get("ping_ms"),
             })
         if history:

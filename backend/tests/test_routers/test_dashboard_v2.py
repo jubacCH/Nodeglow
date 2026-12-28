@@ -376,6 +376,17 @@ async def test_without_a_gateway_result_the_link_of_the_host_is_suspected():
     assert inet["limit"] == {"kind": "link_speed", "link_mbps": 1000}
 
 
+async def test_an_unmeasured_direction_is_a_gap_not_zero():
+    """Readings before #232 stored a direction the tool did not measure as
+    0.0; the speed history drew it as a dead line."""
+    for stored in (0.0, None):
+        async with make_client() as (client, sf):
+            inet = await _internet(sf, client, gateway_age_h=0, gateway=None, host=(stored, 98.0))
+        assert inet["latest"]["download_mbps"] is None
+        assert inet["latest"]["upload_mbps"] == 98.0
+        assert inet["limit"] is None
+
+
 def test_which_host_results_look_limited():
     from services.dashboard_v2 import speed_limit
 
