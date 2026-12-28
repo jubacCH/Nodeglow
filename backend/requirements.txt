@@ -4,7 +4,7 @@ uvicorn[standard]==0.58.0
 sqlalchemy[asyncio]==2.1.10
 jinja2==3.1.6
 python-multipart==0.0.37
-apscheduler==3.11.3
+apscheduler==3.11.4
 cryptography==51.0.1
 asyncssh==2.25.0
 # Id token verification for single sign-on (owner decision 5, SSO spec).
@@ -21,9 +21,9 @@ alembic==1.20.1
 psutil==7.2.2
 clickhouse-connect==0.9.1
 maxminddb==3.3.0
-anthropic==2.23.0
+anthropic==2.25.0
 ldap3==2.9.1
-google-re2==1.1.20251105
+google-re2==1.1.20261208
 redis==8.2.1
 prometheus-client==0.27.0
 opentelemetry-api==1.45.2
