@@ -12,8 +12,28 @@ export function focusableIn(root: HTMLElement): HTMLElement[] {
   );
 }
 
+// Inputs that take typed text. Checkboxes, radios and buttons are left out:
+// a space typed into them would toggle or press them.
+const NON_TEXT_INPUT = ['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'range', 'color'];
+
+function isFormField(el: HTMLElement): boolean {
+  if (el instanceof HTMLInputElement) return !el.readOnly && !NON_TEXT_INPUT.includes(el.type);
+  if (el instanceof HTMLTextAreaElement) return !el.readOnly;
+  return el instanceof HTMLSelectElement || el.isContentEditable;
+}
+
+/**
+ * Element a dialog focuses when it opens: the first form field, so that
+ * typing right away fills it in, else the first focusable element (which is
+ * usually the header's close button), else the dialog itself.
+ */
+export function initialFocusTarget(dialog: HTMLElement): HTMLElement {
+  const items = focusableIn(dialog);
+  return items.find(isFormField) ?? items[0] ?? dialog;
+}
+
 interface Options {
-  /** Element to focus on open. Defaults to the first focusable element. */
+  /** Element to focus on open. Defaults to `initialFocusTarget(dialog)`. */
   initialFocus?: RefObject<HTMLElement | null>;
   /** Close on Escape (default true). */
   closeOnEscape?: boolean;
@@ -55,7 +75,7 @@ export function useModalBehavior(
     }
 
     const focusFirst = () => {
-      const target = initialFocus?.current ?? focusableIn(dialog)[0] ?? dialog;
+      const target = initialFocus?.current ?? initialFocusTarget(dialog);
       target.focus({ preventScroll: true });
     };
     // Wait a frame so enter animations have mounted the content.

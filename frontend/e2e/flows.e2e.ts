@@ -50,7 +50,11 @@ test('add host', async ({}, testInfo) => {
   await page.getByRole('button', { name: 'Add host' }).first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(hostName(testInfo.project.name));
+  // The first field has the focus: typing right away fills in the name.
+  const name = dialog.getByRole('textbox', { name: 'Name', exact: true });
+  await expect(name).toBeFocused();
+  await page.keyboard.type(hostName(testInfo.project.name));
+  await expect(name).toHaveValue(hostName(testInfo.project.name));
   // The web server `target` of compose.e2e.yml, on port 80.
   await dialog.getByRole('textbox', { name: 'Hostname or IP' }).fill(TARGET_HOST);
   await dialog.getByRole('combobox', { name: 'Check type' }).selectOption('http');
