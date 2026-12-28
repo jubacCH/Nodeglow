@@ -407,6 +407,16 @@ def _reset_streaks():
     corr._current_cycle_hits.clear()
 
 
+async def _events(db, incident_id):
+    from models.incident import IncidentEvent
+    from sqlalchemy import select
+
+    return (await db.execute(
+        select(IncidentEvent).where(IncidentEvent.incident_id == incident_id)
+        .order_by(IncidentEvent.id)
+    )).scalars().all()
+
+
 async def _open(db, rule):
     from models.incident import Incident
     from sqlalchemy import select
@@ -495,6 +505,113 @@ async def test_an_outage_that_grows_stays_one_incident(db):
     assert [i.title for i in incidents] == ["Network issue: 5 hosts down in 10.0.0.0/24"]
     assert json.loads(incidents[0].host_ids) == [1, 2, 3, 4, 5]
     assert notify.await_count == 1
+
+
+async def _add_up_hosts(db, addresses):
+    """Enabled hosts that are not offline: the healthy rest of the subnet."""
+    from models.ping import PingHost
+
+    # Ids far above the offline test hosts', which are not rows in the table.
+    rows = [PingHost(id=1000 + n, name=f"up-{n}", hostname=addr, enabled=True, check_type="icmp")
+            for n, addr in enumerate(addresses)]
+    db.add_all(rows)
+    await db.flush()
+    return rows
+
+
+async def _run_group_rules(db, offline):
+    from services import correlation as corr
+
+    with patch("services.clickhouse_client.count_syslog_by_host", new=AsyncMock(return_value={})), \
+         patch.object(corr, "_get_topology", new=AsyncMock(return_value={})), \
+         patch("notifications.notify", new=AsyncMock()) as notify:
+        await corr._rule_host_down(db, min_cycles=1, offline_hosts=offline)
+        await corr._rule_multi_host_down(db, min_cycles=1, offline_hosts=offline)
+        await db.commit()
+    return notify
+
+
+async def test_a_few_down_hosts_in_a_healthy_subnet_are_no_network_issue(db):
+    """#245: 3 down next to 50 up in one /24 are separate failures, a warning."""
+    _reset_streaks()
+    await _add_up_hosts(db, [f"10.0.0.{i}" for i in range(100, 150)])
+    offline = [_host(i, hostname=f"10.0.0.{i}") for i in (1, 2, 3)]
+    await _run_group_rules(db, offline)
+
+    incidents = await _open(db, "multi_host_down")
+    assert [(i.title, i.severity) for i in incidents] == [
+        ("Multiple hosts down in 10.0.0.0/24", "warning")]
+    events = [e.summary for e in await _events(db, incidents[0].id)]
+    assert events == ["3 of 53 hosts offline in 10.0.0.0/24, the others answer: h1, h2, h3"]
+
+
+async def test_most_of_a_subnet_down_is_still_a_network_issue(db):
+    """6 of 8 down in one /24 stays the critical network incident."""
+    _reset_streaks()
+    await _add_up_hosts(db, ["10.0.0.100", "10.0.0.101"])
+    offline = [_host(i, hostname=f"10.0.0.{i}") for i in range(1, 7)]
+    await _run_group_rules(db, offline)
+
+    assert [(i.title, i.severity) for i in await _open(db, "multi_host_down")] == [
+        ("Network issue: 6 hosts down in 10.0.0.0/24", "critical")]
+    assert await _open(db, "host_down") == []
+
+
+async def test_a_down_host_on_an_address_that_answers_is_not_counted(db):
+    """A closed port on a shared, reachable address is not a network failure.
+
+    Neither is a refused port or an HTTP status on an address of its own: the
+    host is down by its own checks and gets its own incident.
+    """
+    _reset_streaks()
+    await _add_up_hosts(db, ["10.0.0.50"])
+    offline = [
+        _host(1, hostname="10.0.0.1"), _host(2, hostname="10.0.0.2"),
+        _host(3, name="legacy-crm", hostname="10.0.0.50",
+              check_detail='{"tcp:8081": false}',
+              check_errors='{"tcp:8081": "connection refused"}'),
+        _host(4, name="web", hostname="10.0.0.4", check_detail='{"https": false}',
+              check_errors='{"https": "status 503"}'),
+    ]
+    await _run_group_rules(db, offline)
+
+    assert await _open(db, "multi_host_down") == [], "only two hosts are really gone"
+    assert sorted(i.title for i in await _open(db, "host_down")) == [
+        "Host down: h1", "Host down: h2", "Host down: legacy-crm", "Host down: web"]
+
+
+async def test_a_failed_ping_counts_even_when_a_port_answers(db):
+    """ICMP failed: the reasons of the other checks do not make it reachable."""
+    from services import correlation as corr
+
+    host = _host(1, hostname="10.0.0.1", check_detail='{"icmp": false, "https": false}',
+                 check_errors='{"https": "status 503"}')
+    assert corr._address_answers(host, set()) is False
+    timed_out = _host(2, hostname="10.0.0.2", check_detail='{"tcp:22": false}',
+                      check_errors='{"tcp:22": "timeout after 3s"}')
+    assert corr._address_answers(timed_out, set()) is False
+
+
+async def test_an_outage_that_spreads_escalates_to_critical(db):
+    """Warning while most of the /24 answers, critical once half is down, notified."""
+    _reset_streaks()
+    up = await _add_up_hosts(db, [f"10.0.0.{i}" for i in range(10, 16)])
+    await db.commit()
+    notify = await _run_group_rules(db, [_host(i, hostname=f"10.0.0.{i}") for i in (1, 2, 3)])
+    assert [i.severity for i in await _open(db, "multi_host_down")] == ["warning"]
+    assert notify.await_count == 1
+
+    # Three of the healthy hosts go down too: 6 of 9.
+    for row in up[:3]:
+        row.enabled = False
+    await db.commit()
+    offline = [_host(i, hostname=f"10.0.0.{i}") for i in (1, 2, 3, 10, 11, 12)]
+    notify = await _run_group_rules(db, offline)
+    incidents = await _open(db, "multi_host_down")
+    assert [(i.title, i.severity) for i in incidents] == [
+        ("Network issue: 6 hosts down in 10.0.0.0/24", "critical")]
+    assert [c.args[0] for c in notify.await_args_list] == [
+        "🔴 Incident: Network issue: 6 hosts down in 10.0.0.0/24"]
 
 
 async def test_host_down_stays_open_while_the_host_is_down(db):

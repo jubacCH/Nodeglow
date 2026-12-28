@@ -326,7 +326,12 @@ async def check_tcp(hostname: str, port: int, timeout: float = 3.0) -> tuple[boo
             pass
         return True, latency
     except (OSError, asyncio.TimeoutError) as exc:
-        return CheckResult(False, None, resolution_failure(exc))
+        # "connection refused" means the address answered and the port is
+        # closed; correlation tells that apart from an address that is gone.
+        reason = connection_reason(exc)
+        if reason is None and isinstance(exc, asyncio.TimeoutError):
+            reason = f"timeout after {timeout:g}s"
+        return CheckResult(False, None, reason)
 
 
 # ── DNS ───────────────────────────────────────────────────────────────────────

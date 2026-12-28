@@ -5,7 +5,8 @@ into Incidents. Supports deduplication and auto-resolve.
 Rules:
 1. host_down         – A host is offline (every source: core, probe, agent)
    upstream_failure  – Hosts offline behind a parent that is offline itself
-2. multi_host_down   – 3+ hosts offline simultaneously → network problem
+2. multi_host_down   – 3+ hosts offline in one /24 (critical when at least half
+                       of it) or across subnets
 3. integration_host  – Integration unreachable + associated host offline
 4. syslog_spike      – Syslog error rate 5x above baseline
 5. log_anomaly       – Per-host log volume > baseline + 3σ
@@ -356,23 +357,85 @@ def _subnet_of(host) -> str | None:
     return None
 
 
-def _down_groups(primary_hosts: list[PingHost]) -> list[tuple[str, str | None, list[PingHost]]]:
-    """Offline hosts that count as one outage: ``(dedup key, subnet, hosts)``.
+# Failure reasons that mean the address answered: the host is on the network,
+# one of its services is not. Such a host says nothing about the subnet.
+_ANSWERED_REASONS = (
+    "connection refused", "status ", "keyword ", "tls certificate",
+    "more than ", "redirect to ",
+)
+
+
+def _addresses(host) -> set[str]:
+    return {str(v).strip().lower() for v in (getattr(host, "ip_address", None),
+                                             getattr(host, "hostname", None)) if v and str(v).strip()}
+
+
+def _address_answers(host, up_addresses: set[str]) -> bool:
+    """True when the host is down but its address is evidently reachable.
+
+    Either another host on the same address is up this cycle, or every check
+    that failed got an answer (refused port, HTTP status, keyword, TLS).
+    """
+    if _addresses(host) & up_addresses:
+        return True
+    if getattr(host, "source", None) == "agent":
+        return False
+    try:
+        detail = json.loads(getattr(host, "check_detail", None) or "{}")
+        errors = json.loads(getattr(host, "check_errors", None) or "{}")
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(errors, dict) or not errors:
+        return False
+    if isinstance(detail, dict) and detail.get("icmp") is False:
+        return False
+    return all(str(reason).strip().lower().startswith(_ANSWERED_REASONS)
+               for reason in errors.values())
+
+
+def _down_groups(
+    primary_hosts: list[PingHost], up_hosts=(),
+) -> list[tuple[str, str | None, list[PingHost], bool]]:
+    """Offline hosts that count as one outage: ``(dedup key, subnet, hosts, network)``.
 
     Three or more in one /24 are a group each. Whatever is left forms one
     group "across subnets" if that is three or more as well. The key names the
     subnet, not the hosts, so an outage that spreads stays one incident.
+
+    Hosts whose address answers (see ``_address_answers``) are left out: they
+    are down for a reason of their own. ``network`` is True when the group is
+    at least half of the hosts checked in its /24 (``up_hosts`` are the hosts
+    that are not offline), which is what a switch or uplink outage looks like.
+    A few failures in a mostly healthy /24 are not.
     """
+    up_addresses: set[str] = set()
+    up_per_subnet: dict[str, int] = {}
+    for host in up_hosts:
+        up_addresses |= _addresses(host)
+        subnet = _subnet_of(host)
+        if subnet is not None:
+            up_per_subnet[subnet] = up_per_subnet.get(subnet, 0) + 1
+
     subnets: dict[str | None, list[PingHost]] = {}
     for host in primary_hosts:
+        if _address_answers(host, up_addresses):
+            continue
         subnets.setdefault(_subnet_of(host), []).append(host)
-    groups = [(f"mhd:{subnet}", subnet, hosts) for subnet, hosts in subnets.items()
+    groups = [(f"mhd:{subnet}", subnet, hosts, len(hosts) >= up_per_subnet.get(subnet, 0))
+              for subnet, hosts in subnets.items()
               if subnet is not None and len(hosts) >= 3]
     rest = [h for subnet, hosts in subnets.items()
             if subnet is None or len(hosts) < 3 for h in hosts]
     if len(rest) >= 3:
-        groups.append(("mhd:across", None, rest))
+        groups.append(("mhd:across", None, rest, False))
     return groups
+
+
+async def _up_hosts(db, offline_hosts: list[PingHost]) -> list[PingHost]:
+    """Enabled hosts outside maintenance that are not offline this cycle."""
+    offline_ids = {h.id for h in offline_hosts}
+    rows = (await db.execute(select(PingHost).where(PingHost.enabled == True))).scalars().all()
+    return [h for h in await without_maintenance(db, list(rows)) if h.id not in offline_ids]
 
 
 def _down_reason(host) -> str:
@@ -417,7 +480,8 @@ async def _rule_host_down(
     window = datetime.utcnow() - timedelta(minutes=5)
 
     candidates = [h for h in offline_hosts if h.id not in cascaded_ids]
-    grouped_ids = {h.id for _key, _subnet, hosts in _down_groups(candidates) for h in hosts}
+    groups = _down_groups(candidates, await _up_hosts(db, offline_hosts))
+    grouped_ids = {h.id for _key, _subnet, hosts, _network in groups for h in hosts}
     singles = [h for h in candidates if h.id not in grouped_ids]
 
     # Error-level syslog counts for every candidate in one grouped query
@@ -515,8 +579,11 @@ async def _rule_multi_host_down(
     db, min_failures: int = 3, min_cycles: int = 2,
     offline_hosts: list[PingHost] | None = None,
 ):
-    """3+ hosts offline simultaneously → likely network problem.
-    Excludes hosts already explained by upstream failure."""
+    """3+ hosts offline at once, per /24 or across subnets.
+
+    Critical "Network issue" only when at least half of the hosts checked in
+    the /24 are down; otherwise a warning. Excludes hosts already explained by
+    upstream failure and hosts whose address answers (see ``_down_groups``)."""
     if offline_hosts is None:
         offline_hosts = await _get_offline_hosts(db, min_failures)
     if len(offline_hosts) < 3:
@@ -528,17 +595,25 @@ async def _rule_multi_host_down(
     primary_ids, _ = filter_upstream_failures(offline_ids, topology)
     primary_hosts = [h for h in offline_hosts if h.id in primary_ids]
 
-    for key, subnet, hosts in _down_groups(primary_hosts):
+    up_hosts = await _up_hosts(db, offline_hosts)
+    for key, subnet, hosts, network in _down_groups(primary_hosts, up_hosts):
         host_ids = [h.id for h in hosts]
         if not _track_rule_hit(db, "multi_host_down", host_ids, min_cycles, key=key):
             continue
         names = ", ".join(h.name for h in hosts[:5])
         if len(hosts) > 5:
             names += f" (+{len(hosts) - 5} more)"
-        if subnet:
+        if subnet and network:
             title = f"Network issue: {len(hosts)} hosts down in {subnet}"
             severity = "critical"
             summary = f"{len(hosts)} hosts offline in {subnet}: {names}"
+        elif subnet:
+            # Most of the subnet answers: separate failures, not an outage.
+            checked = len(hosts) + sum(1 for h in up_hosts if _subnet_of(h) == subnet)
+            title = f"Multiple hosts down in {subnet}"
+            severity = "warning"
+            summary = (f"{len(hosts)} of {checked} hosts offline in {subnet}, "
+                       f"the others answer: {names}")
         else:
             title = f"Multiple hosts down ({len(hosts)} across subnets)"
             severity = "warning"
@@ -566,8 +641,18 @@ async def _rule_multi_host_down(
             confirmed=confirmed,
             cause=cause,
         )
-        # The same outage with one host more or less: keep the count current.
+        # The same outage with one host more or less: keep the count current,
+        # and the severity, which follows the share of the subnet that is down.
+        escalated = incident.severity != "critical" and severity == "critical"
         incident.title = title
+        incident.severity = severity
+        if escalated and not is_silent_rule("multi_host_down"):
+            try:
+                from notifications import notify
+                await notify(f"🔴 Incident: {title}", summary, severity=severity,
+                             link_path=f"/incidents/{incident.id}")
+            except Exception as exc:
+                log.warning("Failed to send incident notification: %s", exc)
 
 
 # ── Rule 3: Integration + Host ──────────────────────────────────────────────

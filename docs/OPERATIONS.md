@@ -1149,6 +1149,15 @@ answers again; both notify. Hosts behind a parent that is down are listed in
 one `upstream_failure` incident, and three or more hosts down at once in one
 subnet in one `multi_host_down` incident, instead of one incident each.
 
+That incident is a critical "Network issue" only when at least half of the
+hosts checked in the /24 are down. A few hosts down in a subnet that otherwise
+answers are "Multiple hosts down in …", a warning, which turns critical (and
+notifies again) if the outage spreads to half of the subnet. A host whose
+address answers is never counted as part of a network outage: another host on
+the same address is up, or its failing checks got an answer (connection
+refused, an HTTP status, a missing keyword, a certificate error). It gets its
+own `host_down` incident.
+
 ### Health at a glance
 
 ```bash
