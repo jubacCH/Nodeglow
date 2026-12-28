@@ -32,7 +32,7 @@ ed25519-dalek = "3"
 # without default features (ECDSA keys, passphrase-protected key files, DH,
 # ML-KEM, AES) and adds the NIST curve key exchange that hardened sshd configs
 # often restrict themselves to (see ssh_config in src/deploy.rs).
-russh = { version = "=0.66.2", default-features = false, features = [
+russh = { version = "=0.67.1", default-features = false, features = [
     "ring",
     "key-ecdsa",
     "key-encryption",

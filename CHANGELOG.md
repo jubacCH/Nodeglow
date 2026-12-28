@@ -1053,6 +1053,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   as "last seen" for addresses never seen.
 
 ### Security
+- Agent SSH deploys: russh 0.67.1. A deploy target can no longer grow the
+  agent's memory by opening channels towards it (GHSA-m769-ww2m-fh88), and a
+  host key that changes during a re-key is now refused instead of accepted
+  (GHSA-2g9f-8rqf-xc75). The pinned host key check, the key exchange list and
+  the timeouts are unchanged.
 - Updater image: docker CLI 29.10.2, Compose v5.8.1, buildx v0.39.1 and
   cosign v3.1.7 replace older builds that carried 41 fixable high advisories
   in the Go standard library (crypto/x509, crypto/tls, net/http) and in Go

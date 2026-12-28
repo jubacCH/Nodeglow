@@ -376,14 +376,15 @@ const KEX_ORDER: &[russh::kex::Name] = &[
 ];
 
 fn ssh_config() -> Arc<client::Config> {
-    Arc::new(client::Config {
-        inactivity_timeout: Some(COMMAND_TIMEOUT),
-        preferred: russh::Preferred {
-            kex: std::borrow::Cow::Borrowed(KEX_ORDER),
-            ..Default::default()
-        },
+    // `client::Config` is non-exhaustive: start from the defaults (which also
+    // cap how many channels a server may open towards us) and set our fields.
+    let mut config = client::Config::default();
+    config.inactivity_timeout = Some(COMMAND_TIMEOUT);
+    config.preferred = russh::Preferred {
+        kex: std::borrow::Cow::Borrowed(KEX_ORDER),
         ..Default::default()
-    })
+    };
+    Arc::new(config)
 }
 
 /// The host key `host:port` presents, without authenticating.
@@ -1033,9 +1034,16 @@ mod ssh_tests {
         async fn channel_eof(&mut self, channel: ChannelId,
                              session: &mut server::Session) -> Result<(), Self::Error> {
             let (cmd, stdin) = self.current.lock().unwrap().remove(&channel).unwrap_or_default();
-            let reply = if cmd.contains("uname -m") { "x86_64\n".to_string() } else { format!("ran {cmd}\n") };
+            let reply = if cmd.contains("uname -m") {
+                b"x86_64\n".to_vec()
+            } else if cmd == "big-output" {
+                // Several times the SSH receive window.
+                vec![b'x'; BIG]
+            } else {
+                format!("ran {cmd}\n").into_bytes()
+            };
             self.seen.lock().unwrap().stdin.insert(cmd, stdin);
-            session.data(channel, reply.into_bytes())?;
+            session.data(channel, reply)?;
             session.exit_status_request(channel, 0)?;
             session.eof(channel)?;
             session.close(channel)?;
@@ -1059,13 +1067,12 @@ mod ssh_tests {
         -> (u16, Arc<StdMutex<Seen>>, String)
     {
         let fp = fingerprint(key.public_key());
-        let config = Arc::new(server::Config {
-            keys: vec![key],
-            preferred,
-            auth_rejection_time: Duration::from_millis(1),
-            auth_rejection_time_initial: Some(Duration::from_millis(0)),
-            ..Default::default()
-        });
+        let mut config = server::Config::default();
+        config.keys = vec![key];
+        config.preferred = preferred;
+        config.auth_rejection_time = Duration::from_millis(1);
+        config.auth_rejection_time_initial = Some(Duration::from_millis(0));
+        let config = Arc::new(config);
         let seen = Arc::new(StdMutex::new(Seen::default()));
         let mut srv = TestServer { seen: seen.clone(), current: Default::default(), login_key };
         let socket = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -1114,6 +1121,24 @@ mod ssh_tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.commands, vec![proc.arch(), write.clone()]);
         assert_eq!(seen.stdin[&write], b"{\"server\":\"s\"}".to_vec());
+    }
+
+    const BIG: usize = 12 * 1024 * 1024;
+
+    /// russh refills the receive window only as the channel is read: output
+    /// and stdin larger than the window must still flow to the end.
+    #[tokio::test]
+    async fn output_and_stdin_larger_than_the_window_complete() {
+        let (port, seen, fp) = start().await;
+        let s = connect("127.0.0.1", port, &root(), &fp).await.unwrap();
+        let (code, out) = s.run("big-output", b"").await.unwrap();
+        assert_eq!(code, 0);
+        assert!(out.len() >= 64 * 1024 && out.len() < BIG, "{}", out.len());
+        let stdin = vec![7u8; BIG];
+        let write = Procedure::host(s.sudo).write("/opt/nodeglow/big.bin", "755");
+        s.must(&write, &stdin, "binary").await.unwrap();
+        s.close().await;
+        assert_eq!(seen.lock().unwrap().stdin[&write].len(), BIG);
     }
 
     #[tokio::test]
