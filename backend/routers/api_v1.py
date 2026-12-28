@@ -475,6 +475,7 @@ async def get_host(
                 "arch": agent.arch,
                 "agent_version": agent.agent_version,
                 "update_error": update_view(agent),
+                "clock": clock_view(agent),
                 "last_seen": iso(agent.last_seen),
                 "cpu_pct": snap.get("cpu_pct") if snap else None,
                 "mem_pct": snap.get("mem_pct") if snap else None,
@@ -1210,6 +1211,12 @@ def update_view(agent: Agent) -> dict | None:
     return view(agent)
 
 
+def clock_view(agent: Agent) -> dict | None:
+    from services.agent_clock import clock_view as view
+
+    return view(agent)
+
+
 def _deploy_view(agent: Agent) -> dict | None:
     from services.agent_commands import capability
 
@@ -1232,6 +1239,9 @@ def _probe_fields(agent: Agent, now: datetime, host_count: int | None = None) ->
         # The self-update keeps failing: {error, failed_since, attempts}; None
         # while updates work.
         "update_error": update_view(agent),
+        # The agent's clock is off ({offset_seconds}, positive: ahead), as its
+        # last log batch showed; None while it is right or unknown.
+        "clock": clock_view(agent),
     }
     if agent.is_probe:
         st = ProbeState(

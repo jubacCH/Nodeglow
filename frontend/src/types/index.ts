@@ -167,6 +167,14 @@ export interface Agent {
   deploy?: { enabled: boolean; credentials: string[]; arch: string[] } | null;
   /** The agent's self-update keeps failing; null while updates work. */
   update_error?: AgentUpdateError | null;
+  /** The agent's clock is off, as its last log batch showed; null while it is right. */
+  clock?: AgentClock | null;
+}
+
+/** An agent clock that is off by more than the tolerance. */
+export interface AgentClock {
+  /** Seconds the agent's clock is ahead of the server (negative: behind). */
+  offset_seconds: number;
 }
 
 /** A self-update that keeps failing, as the agent last reported it. */

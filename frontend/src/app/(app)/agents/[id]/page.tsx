@@ -23,6 +23,7 @@ import { useChartTheme } from '@/lib/chart-theme';
 import { get, patch, post, put, apiErrorMessage } from '@/lib/api';
 import { formatUptime, timeAgo } from '@/lib/utils';
 import { updateErrorText } from '@/lib/agentUpdate';
+import { clockText } from '@/lib/agentClock';
 import type { HealthState } from '@/lib/status';
 import { MAX_WATCHED_SERVICES, parseServiceList, serviceBadge } from '@/lib/agentServices';
 import { useToastStore } from '@/stores/toast';
@@ -157,6 +158,16 @@ export default function AgentDetailPage() {
                 {data.update_error.attempts != null && data.update_error.attempts > 1 && ` (${data.update_error.attempts} attempts)`}
                 . The agent stays on {data.agent_version ? `v${data.agent_version}` : 'its current version'} until this is fixed:
                 check its log on the host, or reinstall it.
+              </span>
+            </p>
+          )}
+
+          {data?.clock && (
+            <p role="status" className="mb-4 flex items-start gap-2 rounded-ctl border border-warning/30 bg-warning-soft px-3 py-2 text-ui text-warning">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span className="min-w-0 break-words">
+                {clockText(data.clock)}. Its log lines are stored at the time they arrive until this is fixed:
+                turn on time sync (NTP) on the host.
               </span>
             </p>
           )}
