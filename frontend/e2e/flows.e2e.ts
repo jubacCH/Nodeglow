@@ -82,6 +82,9 @@ test('host check results', async ({}, testInfo) => {
   await shot(page, testInfo, 'hosts-list');
 });
 
+// The page of the host above, deleted at the end of the suite.
+let unreachableUrl = '';
+
 test('host with a failing first check', async ({}, testInfo) => {
   test.slow();
   // A typo in the address: the first result is a failure, and the open page
@@ -100,21 +103,7 @@ test('host with a failing first check', async ({}, testInfo) => {
   await expect(hero).toBeVisible({ timeout: 150_000 });
   await page.waitForLoadState('networkidle');
   await shot(page, testInfo, 'host-detail-down');
-});
-
-test('delete a host from its own page', async ({}, testInfo) => {
-  // Still on the unreachable host of the previous test.
-  const name = `${hostName(testInfo.project.name)} unreachable`;
-  await expect(page.getByRole('heading', { name })).toBeVisible();
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: `Delete host “${name}”?` });
-  await expect(dialog).toBeVisible();
-  await shot(page, testInfo, 'host-delete-confirm');
-  await dialog.getByRole('button', { name: 'Delete host' }).click();
-  await page.waitForURL(/\/hosts$/);
-  await expect(page.getByText(`Deleted ${name}.`)).toBeVisible();
-  await page.waitForLoadState('networkidle');
-  await expect(page.getByText(name, { exact: true }).filter({ visible: true })).toHaveCount(0);
+  unreachableUrl = page.url();
 });
 
 test('logs live tail', async ({}, testInfo) => {
@@ -141,6 +130,8 @@ test('overview with hosts', async ({}, testInfo) => {
   await expect(page.getByRole('main')).toBeVisible();
   await page.waitForLoadState('networkidle');
   await expect(page.locator('#dash-groups h2')).toBeVisible();
+  // The unreachable host is still there (it is deleted only at the end).
+  await expect(page.locator('#dash-needs').getByText(/^1 host with issues/)).toBeVisible();
   await expectTitlesUncut(page);
   // "Hosts by checker" explains what "Direct" means: the description must be
   // readable in full, not cut while the card has room (#248).
@@ -149,4 +140,21 @@ test('overview with hosts', async ({}, testInfo) => {
   const clipped = await direct.evaluate((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
   expect(clipped, 'Direct description cut off').toBe(false);
   await shot(page, testInfo, 'overview-hosts');
+});
+
+test('delete a host from its own page', async ({}, testInfo) => {
+  // Last, so that "overview with hosts" still sees the down host.
+  const name = `${hostName(testInfo.project.name)} unreachable`;
+  expect(unreachableUrl, 'unreachable host was added').toBeTruthy();
+  await page.goto(unreachableUrl);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: `Delete host “${name}”?` });
+  await expect(dialog).toBeVisible();
+  await shot(page, testInfo, 'host-delete-confirm');
+  await dialog.getByRole('button', { name: 'Delete host' }).click();
+  await page.waitForURL(/\/hosts$/);
+  await expect(page.getByText(`Deleted ${name}.`)).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByText(name, { exact: true }).filter({ visible: true })).toHaveCount(0);
 });
