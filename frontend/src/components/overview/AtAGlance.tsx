@@ -157,8 +157,16 @@ export function AtAGlance({ incidents, syslog, availability, health, loading, er
 
 const GROUP_CAP = 6;
 
-/** Row layout shared by the checker and the site view. */
-const ROW = 'grid w-full grid-cols-[minmax(0,170px)_minmax(0,1fr)_auto] items-center gap-4 rounded-tile px-3 py-2.5 text-left hover:bg-surface-2 max-[759px]:grid-cols-[minmax(0,1fr)_auto] max-[759px]:gap-y-1.5';
+/**
+ * Row layout shared by the checker and the site view. The list owns the
+ * columns and every row is a subgrid of it, so the label column takes the
+ * width the longest label needs (up to 340px, then the description wraps)
+ * while the bars of all rows still start at the same x. On narrow cards the
+ * bar moves below the label.
+ */
+const LIST = 'grid grid-cols-[fit-content(340px)_minmax(120px,1fr)_auto] gap-y-0.5 max-[759px]:grid-cols-[minmax(0,1fr)_auto]';
+const ITEM = 'col-span-full grid grid-cols-subgrid';
+const ROW = 'col-span-full grid grid-cols-subgrid items-center gap-x-4 rounded-tile px-3 py-2.5 text-left hover:bg-surface-2 max-[759px]:gap-y-1.5';
 const BAR = 'h-3.5 rounded-pill max-[759px]:col-span-2 max-[759px]:row-start-2';
 
 function StateLegend() {
@@ -204,16 +212,16 @@ function HostsBySite({ sites, loading, error, className }: {
   const hidden = sites.length - ranked.length;
   return (
     <DashboardCard id="dash-groups" title="Hosts by site" meta={`${total} hosts · own site, else the probe's`} loading={loading} error={error} className={className}>
-      <ul className="flex flex-col gap-0.5">
+      <ul className={LIST}>
         {shown.map((s) => {
           const g = siteAsGroup(s);
           const silent = g.fresh === false;
           return (
-            <li key={s.id}>
+            <li key={s.id} className={ITEM}>
               <Link href={`/hosts?site=${s.id}`} className={ROW}>
                 <span className="min-w-0">
-                  <span className="block truncate text-ui font-semibold text-fg">{s.name}</span>
-                  <span className="block truncate text-meta text-fg-2">{s.host_count} hosts · {siteCheckers(s)}</span>
+                  <span className="block truncate text-ui font-semibold text-fg" title={s.name}>{s.name}</span>
+                  <span className="line-clamp-2 break-words text-meta text-fg-2" title={`${s.host_count} hosts · ${siteCheckers(s)}`}>{s.host_count} hosts · {siteCheckers(s)}</span>
                 </span>
                 {silent ? (
                   <span aria-hidden="true" className={cn('ng-hatch block', BAR)} />
@@ -253,19 +261,19 @@ function HostsByChecker({ groups, loading, error, className }: {
   const total = ranked.reduce((a, g) => a + g.host_count, 0);
   return (
     <DashboardCard id="dash-groups" title="Hosts by checker" meta={`${total} hosts · Direct or per probe`} loading={loading} error={error} className={className}>
-      <ul className="flex flex-col gap-0.5">
+      <ul className={LIST}>
         {shown.map((g) => {
           const silent = g.fresh === false && g.host_count > 0;
           return (
-            <li key={`${g.kind}-${g.id ?? 'direct'}`}>
+            <li key={`${g.kind}-${g.id ?? 'direct'}`} className={ITEM}>
               <button
                 type="button"
                 onClick={() => open({ kind: 'group', group: g })}
                 className={ROW}
               >
                 <span className="min-w-0">
-                  <span className="block truncate text-ui font-semibold text-fg">{g.name}</span>
-                  <span className="block truncate text-meta text-fg-2">{g.host_count} hosts · {g.description}</span>
+                  <span className="block truncate text-ui font-semibold text-fg" title={g.name}>{g.name}</span>
+                  <span className="line-clamp-2 break-words text-meta text-fg-2" title={`${g.host_count} hosts · ${g.description}`}>{g.host_count} hosts · {g.description}</span>
                 </span>
                 {silent ? (
                   <span aria-hidden="true" className={cn('ng-hatch block', BAR)} />

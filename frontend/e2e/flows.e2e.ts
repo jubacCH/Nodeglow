@@ -127,5 +127,11 @@ test('overview with hosts', async ({}, testInfo) => {
   await page.waitForLoadState('networkidle');
   await expect(page.locator('#dash-groups h2')).toBeVisible();
   await expectTitlesUncut(page);
+  // "Hosts by checker" explains what "Direct" means: the description must be
+  // readable in full, not cut while the card has room (#248).
+  const direct = page.locator('#dash-groups li', { hasText: 'Direct' }).getByText(/Checked by this Nodeglow instance/);
+  await expect(direct).toBeVisible();
+  const clipped = await direct.evaluate((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
+  expect(clipped, 'Direct description cut off').toBe(false);
   await shot(page, testInfo, 'overview-hosts');
 });
