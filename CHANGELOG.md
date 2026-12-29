@@ -20,7 +20,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   ([Agent disks](docs/OPERATIONS.md#agent-disks)).
 
 ### Fixed
-
+- An expanded incident on the overview no longer shows an empty latency
+  chart when its hosts are down: without any latency in the window it says
+  in one line since when the hosts do not answer, and below a chart with
+  earlier samples it names the minute the answers stopped. The "Rule-based"
+  and "Confirmed" tags appear once, in the row header only while it is
+  closed.
 - Proxmox VE: standalone nodes were all given the same cluster name and
   grouped as one cluster, so a second, unrelated node became a passive
   member ("Standby") of the first and its data and alerts were dropped. Only

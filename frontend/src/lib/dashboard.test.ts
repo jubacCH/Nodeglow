@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  availabilityScale, changeHref, changeTiles, describeLatency, describeStates, formatDuration,
-  glyphFor, groupFreshness, healthSegments, hostState, incidentDayBars, incidentHostsLabel,
+  availabilityScale, changeHref, changeTiles, describeLatency, describeStates, formatClock, formatDuration, formatWhen,
+  glyphFor, groupFreshness, latencySilence, latencySilenceText, healthSegments, hostState, incidentDayBars, incidentHostsLabel,
   isEmptyInstall, isStale, reachabilityFlipped, sectionError, speedBars, speedLimitHint, speedSourceLabel,
   speedStaleAfterSeconds, stateSegments, syslogLevel, topologyColumns, upcomingView, wanState,
 } from './dashboard';
@@ -283,11 +283,69 @@ describe('describeLatency', () => {
         { t: '2026-10-10T14:07:00Z', median_ms: 14.2, max_ms: 40, ok: 1, failed: 1 },
       ],
     };
-    const text = describeLatency(l);
+    const text = describeLatency(l, Date.parse('2026-10-10T14:10:00Z'));
     expect(text).toContain('2 hosts of incident #1071');
     expect(text).toContain('Median 0.31 ms before the onset');
     expect(text).toContain('Highest 40 ms');
     expect(text).toContain('Failed checks from');
+  });
+});
+
+describe('latencySilence', () => {
+  const base: LatencySection = {
+    incident_id: 7, title: 'Network issue', severity: 'critical', host_ids: [1, 2], host_names: ['a', 'b'],
+    host_count: 2, onset_at: '2026-10-10T14:05:00Z', window_hours: 2, median_before_ms: null, median_since_ms: null,
+    points: [],
+  };
+  const down = (t: string) => ({ t, median_ms: null, max_ms: null, ok: 0, failed: 2 });
+  const up = (t: string) => ({ t, median_ms: 0.4, max_ms: 0.6, ok: 2, failed: 0 });
+
+  it('reports hosts that never answered from their first failed minute', () => {
+    const l = { ...base, points: [down('2026-10-10T14:03:00Z'), down('2026-10-10T14:07:00Z')] };
+    expect(latencySilence(l)).toEqual({ samples: 0, silentSince: '2026-10-10T14:03:00Z' });
+    // Down since before the window: the onset says since when.
+    const old = { ...base, onset_at: '2026-10-10T11:00:00Z', points: l.points };
+    expect(latencySilence(old).silentSince).toBe('2026-10-10T11:00:00Z');
+    const now = Date.parse('2026-10-10T14:08:00Z');
+    expect(describeLatency(l, now)).toContain('No latency since');
+    expect(describeLatency(l, now)).toContain('the 2 hosts do not answer');
+    expect(describeLatency(l, now)).not.toContain('Highest');
+  });
+
+  it('marks where answers stopped after earlier samples', () => {
+    const l = { ...base, points: [up('2026-10-10T14:03:00Z'), up('2026-10-10T14:04:00Z'), down('2026-10-10T14:05:00Z'), down('2026-10-10T14:06:00Z')] };
+    expect(latencySilence(l)).toEqual({ samples: 2, silentSince: '2026-10-10T14:05:00Z' });
+    expect(describeLatency(l, Date.parse('2026-10-10T14:07:00Z'))).toContain('No latency since');
+  });
+
+  it('stays quiet while the hosts still answer', () => {
+    const l = { ...base, points: [up('2026-10-10T14:03:00Z'), down('2026-10-10T14:05:00Z'), up('2026-10-10T14:06:00Z')] };
+    expect(latencySilence(l)).toEqual({ samples: 2, silentSince: null });
+    expect(latencySilence({ ...base, points: [] })).toEqual({ samples: 0, silentSince: null });
+  });
+
+  it('dates an onset that lies on an earlier day', () => {
+    const onset = '2026-10-07T20:10:00Z';
+    const now = Date.parse('2026-10-10T14:08:00Z');
+    const l = { ...base, onset_at: onset, points: [down('2026-10-10T12:08:00Z'), down('2026-10-10T14:07:00Z')] };
+    expect(latencySilence(l).silentSince).toBe(onset);
+    const when = formatWhen(onset, now);
+    expect(when).not.toBe(formatClock(onset));
+    expect(latencySilenceText(l, onset, now)).toBe(`No latency since ${when}: the 2 hosts do not answer.`);
+    expect(describeLatency(l, now)).toContain(`No latency since ${when}:`);
+  });
+
+  it('uses the singular for one host, visibly and for screen readers', () => {
+    const l = { ...base, host_count: 1, host_ids: [1], host_names: ['a'], points: [down('2026-10-10T14:06:00Z')] };
+    const now = Date.parse('2026-10-10T14:08:00Z');
+    expect(latencySilenceText(l, '2026-10-10T14:06:00Z', now)).toContain('the host does not answer');
+    expect(describeLatency(l, now)).toContain('the host does not answer');
+    expect(describeLatency(l, now)).not.toContain('hosts do not answer');
+  });
+
+  it('falls back to the first silent minute without an onset', () => {
+    const l = { ...base, onset_at: null, points: [down('2026-10-10T14:06:00Z')] };
+    expect(latencySilence(l).silentSince).toBe('2026-10-10T14:06:00Z');
   });
 });
 
