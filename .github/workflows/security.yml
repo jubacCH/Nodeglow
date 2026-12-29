@@ -27,7 +27,7 @@ permissions:
 
 jobs:
   pip-audit:
-    name: pip-audit (backend)
+    name: pip-audit (backend, site)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -42,6 +42,15 @@ jobs:
       - name: Audit backend/requirements.txt
         working-directory: backend
         run: pip-audit -r requirements.txt --desc on
+
+      # The website build (site/build.py) only crops two PNG screenshots from
+      # the repository; nothing of it ships in an image. Ignored:
+      # CVE-2026-137940 - Pillow ImageMath integer divide/modulo overflow, no
+      # fixed release yet. build.py never calls ImageMath and reads no
+      # untrusted images. Drop the ignore once a fixed Pillow is pinned.
+      - name: Audit site/requirements.txt
+        working-directory: site
+        run: pip-audit -r requirements.txt --desc on --ignore-vuln CVE-2026-137940
 
   npm-audit:
     name: npm audit (frontend)
