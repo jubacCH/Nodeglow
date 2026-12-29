@@ -676,6 +676,10 @@ named below:
   or OPNsense API secret no longer gets the misleading hint "No connection"
   appended. With package v2, a user without the needed REST API privilege
   is told its name (e.g. `api-v2-status-gateways-get`).
+  An assigned but disabled interface (a spare port) is listed by pfSense
+  as down; it no longer raises "Firewall interface down". Package v2
+  reads this from the interface configuration, which needs the privilege
+  `api-v2-interfaces-get`. The detail page shows it as Disabled.
 - Redfish: power supplies were never read, so a power supply the BMC reports
   as Warning or Critical stayed green; they are now listed on the detail page
   and raise an incident. A fault the BMC reports only in the health rollup

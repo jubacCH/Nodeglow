@@ -130,6 +130,9 @@ PFSENSE_PATHS = {
         "hostname": "/api/v2/system/hostname",
         "interfaces": "/api/v2/status/interfaces",
         "gateways": "/api/v2/status/gateways",
+        # The status endpoint reports enable=false for every interface (v2.4.3);
+        # whether an interface is enabled comes from its configuration.
+        "interface_config": "/api/v2/interfaces",
     },
     # v1 endpoints are directories: without the trailing slash nginx redirects
     # to the default port, which breaks any setup behind a port forward.
@@ -152,7 +155,7 @@ def pfsense_privilege(path: str) -> str | None:
     """
     if not path.startswith("/api/v2/"):
         return None
-    return "api-v2-" + path[len("/api/v2/"):].strip("/").replace("/", "-") + "-get"
+    return "api-v2-" + path[len("/api/v2/"):].strip("/").replace("/", "-").replace("_", "-") + "-get"
 
 
 def _pfsense_http_error(path: str, resp: httpx.Response) -> PfsenseError:
@@ -406,6 +409,16 @@ def parse_pfsense_data(raw: dict) -> dict:
     if hostname.get("hostname") and hostname.get("domain"):
         name = f"{hostname['hostname']}.{hostname['domain']}"
 
+    # v2: enable from the interface configuration, keyed by the interface ID
+    # (wan, lan, opt1) that the status rows carry as "name". v1 status rows
+    # carry a usable "enable" themselves.
+    config = raw.get("interface_config")
+    enabled_by_id = {
+        row["id"]: bool(row.get("enable"))
+        for row in (config if isinstance(config, list) else [])
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+
     interfaces = []
     for row in raw.get("interfaces") or []:
         if not isinstance(row, dict) or not row.get("name"):
@@ -415,9 +428,11 @@ def parse_pfsense_data(raw: dict) -> dict:
         interfaces.append({
             "name": f"{descr} ({device})" if device else descr,
             "status": row.get("status") or None,
-            # Not read from "enable": package v2.4.3 reports false for enabled interfaces.
-            # pfSense lists assigned interfaces only, and a disabled one has no link.
-            "enabled": True,
+            # pfSense lists disabled interfaces too, as "down" or "no carrier".
+            # Unknown (configuration not readable) counts as enabled; the
+            # unreadable section raises its own warning.
+            "enabled": (enabled_by_id.get(row["name"], True) if api == "v2"
+                        else bool(row.get("enable", True))),
             "ipaddr": row.get("ipaddr") or row.get("ipaddrv6") or "",
             "media": row.get("media") or "",
         })

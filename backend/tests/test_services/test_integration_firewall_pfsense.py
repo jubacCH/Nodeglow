@@ -35,6 +35,9 @@ V2 = {
          "delay": 3.059, "stddev": 10.037, "loss": 0, "status": "online", "substatus": "none"},
         {"id": 1, "name": "WAN_DHCP", "srcip": "10.0.2.15", "monitorip": "10.0.2.2", "delay": 2.364,
          "stddev": 6.73, "loss": 0, "status": "online", "substatus": "none"}]},
+    "/api/v2/interfaces": {"code": 200, "status": "ok", "data": [
+        {"id": "wan", "if": "em0", "enable": True, "descr": "WAN", "typev4": "dhcp"},
+        {"id": "lan", "if": "em1", "enable": True, "descr": "LAN", "typev4": "static"}]},
 }
 
 V1 = {
@@ -100,7 +103,8 @@ async def test_v2_collects_system_interfaces_and_gateways(serve):
     assert d["cpu_pct"] == 42.5
     assert d["mem_pct"] == 16
     assert d["uptime_s"] == 9 * 60 + 2
-    # v2.4.3 reports enable=false for enabled interfaces; they must still alert.
+    # v2.4.3 status reports enable=false for enabled interfaces; the
+    # configuration says they are enabled, so they must still alert.
     assert [(i["name"], i["status"], i["enabled"]) for i in d["interfaces"]] == [
         ("WAN (em0)", "up", True), ("LAN (em1)", "up", True)]
     assert [(g["name"], g["status"], g["address"]) for g in d["gateways"]] == [
@@ -175,6 +179,69 @@ async def test_lost_link_and_down_gateway_alert(serve):
         ("critical", "Firewall gateway down", "gateway: WAN_DHCP"),
         ("warning", "Firewall gateway degraded", "gateway: WAN_DHCP6"),
     }
+
+
+def _with_disabled_opt1(answers: dict, status: str) -> dict:
+    """An assigned but disabled spare port: pfSense still lists it, without link."""
+    answers = copy.deepcopy(answers)
+    answers["/api/v2/status/interfaces"]["data"].append(
+        {"id": 2, "name": "opt1", "descr": "OPT1", "hwif": "em2", "enable": False, "status": status,
+         "ipaddr": None, "ipaddrv6": None, "media": ""})
+    answers["/api/v2/interfaces"]["data"].append(
+        {"id": "opt1", "if": "em2", "enable": False, "descr": "OPT1", "typev4": "none"})
+    return answers
+
+
+@pytest.mark.parametrize("status", ["down", "no carrier"])
+async def test_disabled_interface_does_not_alert(serve, status):
+    serve(FakePfsense(_with_disabled_opt1(V2, status)))
+    integ = _integration()
+    result = await integ.collect()
+    assert result.success, result.error
+    opt1 = result.data["interfaces"][2]
+    assert (opt1["name"], opt1["status"], opt1["enabled"]) == ("OPT1 (em2)", status, False)
+    assert integ.parse_alerts(result.data) == []
+
+
+async def test_enabled_interface_without_link_alerts_next_to_a_disabled_one(serve):
+    answers = _with_disabled_opt1(V2, "no carrier")
+    answers["/api/v2/status/interfaces"]["data"][1]["status"] = "no carrier"
+    serve(FakePfsense(answers))
+    integ = _integration()
+    result = await integ.collect()
+    assert [a.entity for a in integ.parse_alerts(result.data)] == ["interface: LAN (em1)"]
+
+
+async def test_unreadable_interface_config_names_the_privilege(serve):
+    # Without the configuration an interface counts as enabled; the operator
+    # is told which privilege is missing.
+    serve(FakePfsense(V2, status={"/api/v2/interfaces": 403}))
+    integ = _integration()
+    result = await integ.collect()
+    assert result.success, result.error
+    assert result.data["unreadable"] == ["interface_config"]
+    assert result.data["missing_privileges"] == ["api-v2-interfaces-get"]
+    assert all(i["enabled"] for i in result.data["interfaces"])
+    assert [a.title for a in integ.parse_alerts(result.data)] == ["Firewall data not readable"]
+
+
+async def test_v1_disabled_interface_does_not_alert(serve):
+    answers = copy.deepcopy(V1)
+    answers["/api/v1/status/interface/"]["data"].append(
+        {"name": "opt1", "descr": "OPT1", "hwif": "em2", "enable": False, "if": "em2", "status": "no carrier",
+         "ipaddr": None, "media": ""})
+    serve(FakePfsense(answers))
+    integ = _integration()
+    result = await integ.collect()
+    assert [i["enabled"] for i in result.data["interfaces"]] == [True, False]
+    assert integ.parse_alerts(result.data) == []
+
+
+def test_privilege_names_follow_the_package():
+    # Endpoint.inc: slashes and underscores become hyphens.
+    assert firewall.pfsense_privilege("/api/v2/status/interfaces") == "api-v2-status-interfaces-get"
+    assert firewall.pfsense_privilege("/api/v2/status/carp_status") == "api-v2-status-carp-status-get"
+    assert firewall.pfsense_privilege("/api/v1/status/system/") is None
 
 
 async def test_timeout_is_named(serve):
