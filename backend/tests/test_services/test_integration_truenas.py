@@ -110,15 +110,15 @@ def test_expired_key_is_named():
         run(api_with(ws).fetch_all())
 
 
-def test_without_user_uses_key_only_login_until_26():
+def test_without_user_uses_the_deprecated_key_only_login():
     ws = FakeWS(handlers(**{"auth.login_with_api_key": True}))
     data = run(api_with(ws, username="").fetch_all())
     assert ws.calls[0] == ("auth.login_with_api_key", ["1-secret"])
     assert data["system"]["hostname"] == "nas1"
 
 
-def test_without_user_on_27_asks_for_the_user():
-    ws = FakeWS(handlers())  # no auth.login_with_api_key on 27
+def test_without_user_on_28_asks_for_the_user():
+    ws = FakeWS(handlers())  # no auth.login_with_api_key from 28 on
     with pytest.raises(TruenasError, match="API key user"):
         run(api_with(ws, username="").fetch_all())
 
@@ -181,3 +181,47 @@ def test_truenas_alerts_and_pool_thresholds():
     assert ("critical", "Storage pool nearly full") in got
     assert ("critical", "Unhealthy storage pool") in got
     assert ("warning", "TrueNAS alert") in got
+
+
+def test_no_api_at_all_is_named(monkeypatch):
+    import httpx
+
+    api = TruenasAPI(host="https://nas.example.com", api_key="k", verify_ssl=False, username="u")
+
+    async def no_ws(url, timeout):
+        raise tn._NoJsonRpc()
+    api._connect = no_ws
+
+    def answer(request):
+        return httpx.Response(404, text="not found")
+
+    def client(**kw):
+        kw.pop("follow_redirects", None)
+        return httpx.AsyncClient(transport=httpx.MockTransport(answer), **kw)
+    monkeypatch.setattr(tn, "safe_async_client", client)
+    with pytest.raises(TruenasError, match="neither the WebSocket API"):
+        run(api.fetch_all())
+
+
+def test_rest_fallback_reads_old_systems(monkeypatch):
+    import httpx
+
+    api = TruenasAPI(host="https://nas.example.com", api_key="k", verify_ssl=False)
+
+    async def no_ws(url, timeout):
+        raise tn._NoJsonRpc()
+    api._connect = no_ws
+    answers = {"/api/v2.0/system/info": INFO, "/api/v2.0/pool": POOLS,
+               "/api/v2.0/disk": DISKS, "/api/v2.0/alert/list": ALERTS}
+
+    def answer(request):
+        assert request.headers["authorization"] == "Bearer k"
+        return httpx.Response(200, json=answers[request.url.path])
+
+    def client(**kw):
+        kw.pop("follow_redirects", None)
+        return httpx.AsyncClient(transport=httpx.MockTransport(answer), **kw)
+    monkeypatch.setattr(tn, "safe_async_client", client)
+    data = run(api.fetch_all())
+    assert data["api"] == "rest" and data["system"]["hostname"] == "nas1"
+    assert data["alerts_readable"] is True

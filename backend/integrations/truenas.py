@@ -50,7 +50,7 @@ _INSECURE = ("TrueNAS revokes an API key that is sent over plain HTTP. Use the h
 _AUTH_ERR = ("TrueNAS did not accept the API key for user \"{user}\". Check the key, that it "
              "belongs to this user, and that it is not revoked or expired (Credentials → "
              "Users → API keys)")
-_NEEDS_USER = ("TrueNAS 27 and later need the user the API key belongs to: enter it under "
+_NEEDS_USER = ("This TrueNAS needs the user the API key belongs to: enter it under "
                "\"API key user\" (e.g. truenas_admin)")
 
 
@@ -158,7 +158,7 @@ class TruenasAPI:
                 raise TruenasError("TrueNAS asks to log in on another node (HA standby). "
                                    "Use the address of the active controller")
             raise TruenasError(_AUTH_ERR.format(user=self.username))
-        # No user given: the key-only login of 25.04 to 26 (removed in 27).
+        # No user given: the key-only login (deprecated, removed in TrueNAS 28).
         try:
             ok = await rpc.call("auth.login_with_api_key", [self.api_key])
         except _RpcError as exc:
@@ -224,6 +224,10 @@ class TruenasAPI:
 
             if info_resp.status_code in (401, 403):
                 raise TruenasError(f"TrueNAS did not accept the API key (HTTP {info_resp.status_code})")
+            if info_resp.status_code == 404:
+                raise TruenasError(
+                    f"No TrueNAS API at {self.base}: neither the WebSocket API (/api/current) "
+                    "nor the REST API (/api/v2.0) answers. Check the address in the settings")
             info_resp.raise_for_status()
             pools_resp.raise_for_status()
             disks_resp.raise_for_status()
@@ -254,7 +258,7 @@ class TruenasAPI:
                 reason = "timed out"
             if reason is None:
                 raise
-            raise TruenasError(f"Cannot reach TrueNAS at {self.base}: {reason}") from exc
+            raise TruenasError(f"TrueNAS at {self.base}: {reason}") from exc
         data["api"] = self.api
         return data
 
