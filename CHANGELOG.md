@@ -9,6 +9,20 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 
 ## [Unreleased]
 
+### Fixed
+
+- Proxmox VE: standalone nodes were all given the same cluster name and
+  grouped as one cluster, so a second, unrelated node became a passive
+  member ("Standby") of the first and its data and alerts were dropped. Only
+  nodes of a real cluster are grouped now, and the default group of
+  standalone nodes is cleared on the next collection.
+- Proxmox VE: a wrong token or secret and a token that lacks a privilege
+  are named (the privilege and path Proxmox reports, and that the PVEAuditor
+  role on / is enough) instead of the raw HTTP error.
+- Proxmox VE: a guest whose newest backup run failed showed "No backup" on
+  the detail page, or the age of an older backup; it now shows "Failed" with
+  the time and the reason from the task log. Tested against Proxmox VE 9.3.1.
+
 ## [2.1.0-rc.1] - 2026-12-29
 
 Nodeglow is now fully open source: everything, including high availability,
