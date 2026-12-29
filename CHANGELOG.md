@@ -30,6 +30,13 @@ named below:
   no way back to 24.8 afterwards. Installations run from a git checkout step
   through the versions by hand, and operators who manage ClickHouse access
   themselves grant the new rollup tables; see Changed and Added.
+- An update from 2.0.0 runs 2.0.0's updater, which leaves ClickHouse on
+  24.8; the new updater moves it up in a run of its own once it has started.
+  Until that run has finished, do not run `docker compose up -d`, or
+  ClickHouse refuses to start. If 2.0.0's update page says the updater was
+  not recreated, run
+  `docker compose up -d --no-deps --force-recreate updater`. See "Release
+  installations run ClickHouse 26.8 LTS as well" under Changed.
 - Contributions need a DCO sign-off (`git commit -s`) instead of the CLA.
 
 ### Added
@@ -132,9 +139,10 @@ named below:
   New routes `POST /api/agent-deploy`, `GET /api/agent-deploy/{run_id}`,
   `GET`/`DELETE /api/ssh-host-keys` (admin, audited), new tables
   `ssh_host_keys` and `agent_deploy_jobs` (migration 056), new dependency
-  `asyncssh`. Switched by `NODEGLOW_SSH_DEPLOY` (`auto`/`on`/`off`); `auto`
-  is off in a multi-tenant installation, so such an installation sets
-  `on` to use it.
+  `asyncssh`. Switched by `NODEGLOW_SSH_DEPLOY` (`auto`/`on`/`off`). `auto`
+  is meant to be off only where one server holds many tenants, but it
+  currently turns SSH deploy off on every installation (#280); set `on` to
+  use it.
 - Reinstall an agent. "Reinstall agent" on an agent's page (and on a
   silent-agent incident) issues an install command bound to that agent: run
   on the agent's machine, it re-enrols the agent under its existing id, with
