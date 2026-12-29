@@ -21,19 +21,31 @@ class OPNsenseError(ValueError):
     """An OPNsense answer an operator has to act on, worded for the UI."""
 
 
-# Endpoints read on every collection. The first one is the auth probe: an
-# error there fails the collection. The others are best effort, and a section
-# that cannot be read is listed in ``unreadable`` instead of showing as zero.
-# The base API needs no package: these endpoints exist on OPNsense 24.1 and
-# later (checked against 26.7).
-OPNSENSE_INFO = "/api/diagnostics/system/systemInformation"
+# Endpoints read on every collection, in snake_case: OPNsense matches its
+# privileges against these spellings, so a non-admin key with the privileges
+# below is refused (403) for the camelCase aliases admins can also call. The
+# first one is the auth probe: an error there fails the collection. The others
+# are best effort, and a section that cannot be read is listed in
+# ``unreadable`` instead of showing as zero. All are part of the base system
+# (checked against 26.7).
+OPNSENSE_INFO = "/api/diagnostics/system/system_information"
 OPNSENSE_SECTIONS = {
-    "resources": "/api/diagnostics/system/systemResources",
-    "time": "/api/diagnostics/system/systemTime",
-    "activity": "/api/diagnostics/activity/getActivity",
-    "interfaces": "/api/interfaces/overview/interfacesInfo",
+    "resources": "/api/diagnostics/system/system_resources",
+    "time": "/api/diagnostics/system/system_time",
+    "activity": "/api/diagnostics/activity/get_activity",
+    "interfaces": "/api/interfaces/overview/interfaces_info",
     "gateways": "/api/routes/gateway/status",
 }
+# The OPNsense privilege (System → Access → Users → Privileges) per endpoint.
+OPNSENSE_PRIVILEGES = {
+    OPNSENSE_INFO: "Lobby: Dashboard",
+    OPNSENSE_SECTIONS["resources"]: "Lobby: Dashboard",
+    OPNSENSE_SECTIONS["time"]: "Lobby: Dashboard",
+    OPNSENSE_SECTIONS["activity"]: "Diagnostics: System Activity",
+    OPNSENSE_SECTIONS["interfaces"]: "Status: Interfaces",
+    OPNSENSE_SECTIONS["gateways"]: "System: Gateways",
+}
+SECTION_PRIVILEGES = {key: OPNSENSE_PRIVILEGES[path] for key, path in OPNSENSE_SECTIONS.items()}
 
 
 def _opnsense_http_error(path: str, resp: httpx.Response) -> OPNsenseError:
@@ -43,8 +55,10 @@ def _opnsense_http_error(path: str, resp: httpx.Response) -> OPNsenseError:
             "OPNsense refused the API key and secret (401 Authentication Failed). Check both values; "
             "keys are created under System → Access → Users, button \"Create and download API key\".")
     if code == 403:
+        priv = OPNSENSE_PRIVILEGES.get(path)
+        need = f"the privilege \"{priv}\"" if priv else "the matching privilege"
         return OPNsenseError(
-            f"The API key's user may not read {path} (403). Give the user the matching privilege under "
+            f"The API key's user may not read {path} (403). Give the user {need} under "
             "System → Access → Users, or use a member of the admins group.")
     return OPNsenseError(f"OPNsense answered {code} for {path}.")
 
@@ -185,7 +199,7 @@ def _opnsense_version(info: dict) -> str:
 
 
 def _opnsense_cpu(activity: dict) -> float | None:
-    # getActivity is one `top` run; its header carries "CPU: … 98.6% idle".
+    # get_activity is one `top` run; its header carries "CPU: … 98.6% idle".
     for line in activity.get("headers") or []:
         if isinstance(line, str) and line.startswith("CPU:"):
             m = _CPU_IDLE.search(line)
@@ -387,10 +401,11 @@ class FirewallIntegration(BaseIntegration):
                            f"loss {gw.get('loss') or '?'}, delay {gw.get('delay') or '?'}"))
         unreadable = data.get("unreadable") or []
         if unreadable:
+            privs = sorted({SECTION_PRIVILEGES[k] for k in unreadable if k in SECTION_PRIVILEGES})
             alerts.append(Alert(
                 severity="warning", title="Firewall data not readable",
                 detail="OPNsense refused or failed: " + ", ".join(unreadable)
-                       + ". Check the API key user's privileges."))
+                       + (". The API key's user needs: " + ", ".join(privs) if privs else "") + "."))
         return alerts
 
     async def health_check(self) -> bool:

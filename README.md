@@ -120,7 +120,7 @@ for longer but has not been through that test yet. Details are in the
 | **Portainer** | Containers per environment (unhealthy, restarting), stacks, environments Portainer cannot reach | Portainer CE 2.45.6 (2026-12-24) |
 | **TrueNAS** | Pools, datasets, alerts, system info | Not yet tested here |
 | **Synology DSM** | Volumes, shares, CPU, RAM, SMART | Not yet tested here |
-| **pfSense / OPNsense** | OPNsense: CPU, memory, uptime, version, assigned interfaces (link lost), gateways (down, packet loss, delay). pfSense: CPU, memory, uptime, version | OPNsense 26.7 (2026-12-29); pfSense not yet tested here |
+| **pfSense / OPNsense** | OPNsense: CPU, memory, uptime, version, assigned interfaces (link lost), gateways (down, packet loss, delay); a non-admin API user needs the privileges Lobby: Dashboard, Diagnostics: System Activity, Status: Interfaces and System: Gateways. pfSense: CPU, memory, uptime, version | OPNsense 26.7 (2026-12-29); pfSense not yet tested here |
 | **Home Assistant** | Entities per domain, unavailable entities, pending updates, automations, recovery or safe mode | Home Assistant 2026.12.3 (2026-12-24) |
 | **Gitea** | Repos, users, organisations, open issues per repo, version | Gitea 1.25.3 (2026-12-24) |
 | **phpIPAM** | Subnets with usage and phpIPAM thresholds, addresses (Offline ones as inactive); import into Hosts with a button and an optional interval | phpIPAM 1.9.5 (2026-12-24) |
