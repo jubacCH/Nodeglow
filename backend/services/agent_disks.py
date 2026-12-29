@@ -17,8 +17,8 @@ Data flow
    incident (rule ``agent_disk``, severity critical). The agent silence job
    syncs them (:func:`disk_conditions`, ``services.condition_incidents``); the
    incident is resolved once the mount was below the critical limit for that
-   many reports in a row, once the agent stops reporting the mount, or once the
-   agent is disabled or removed.
+   many reports in a row, once the agent did not report the mount for that
+   many reports in a row, or once the agent is disabled or removed.
 
 Rules
 -----
@@ -27,7 +27,8 @@ Rules
 * Read-only media and pseudo filesystems (CD/DVD images, squashfs, tmpfs) are
   always full by design and are left out.
 * A heartbeat without a disk list (an old agent, a failed read) says nothing
-  and keeps what is stored; a list without a usable volume clears it.
+  and keeps what is stored. A mount missing from a list goes, but an alerting
+  one only after that many reports in a row without it.
 * At most ``MAX_MOUNTS`` volumes per agent are kept: those already alerting,
   then the fullest. How many were left out is stored and logged.
 * While the agent's host is in maintenance no new incident is opened; one that
@@ -177,9 +178,11 @@ def merge_report(stored, reported, now: datetime, warning: int, critical: int,
     ``since`` (when the current level began).
 
     A report without a disk list (an old agent, a failed read) returns
-    ``stored`` unchanged. A list in which nothing is usable (say an unmounted
-    disk reported with size 0) means the agent no longer reports a volume
-    worth judging, so the stored mounts go and their incidents resolve.
+    ``stored`` unchanged. A mount missing from a report with a disk list (an
+    unmounted disk, one reported with size 0, a share whose read failed) goes
+    at once unless it is alerting; an alerting one is kept, with ``missing``
+    counting the reports in a row without it, and goes (so its incident
+    resolves) once that reaches ``reports``.
 
     Over ``MAX_MOUNTS`` usable volumes, the ones kept are those that alert
     already, then the fullest; ``skipped`` counts the rest, and a warning is
@@ -190,12 +193,28 @@ def merge_report(stored, reported, now: datetime, warning: int, critical: int,
     volumes = _usable(reported)
     previous = load_states(stored) or {"mounts": []}
     prev_by_mount = {m["mount"]: m for m in previous["mounts"]}
+    # An alerting mount missing from this report (a busy network share whose
+    # statvfs failed, a volume briefly unusable) keeps its incident until it
+    # was missing for ``reports`` reports in a row, so one gap does not
+    # resolve the incident and reopen it a few reports later.
+    present = {v["mount"] for v in volumes}
+    carried = []
+    for m in previous["mounts"]:
+        if m["mount"] in present or not m.get("alerting"):
+            continue
+        missing = _count(m.get("missing")) + 1
+        if missing < reports:
+            carried.append({**m, "missing": missing})
+    carried = carried[:MAX_MOUNTS]
+    # Every stored mount that alerts is either present or carried, and at most
+    # MAX_MOUNTS were stored, so the present ones that alert always fit.
+    room = MAX_MOUNTS - len(carried)
     skipped = 0
-    if len(volumes) > MAX_MOUNTS:
+    if len(volumes) > room:
         volumes.sort(key=lambda v: (not prev_by_mount.get(v["mount"], {}).get("alerting"),
                                     -v["pct"], v["mount"]))
-        skipped = len(volumes) - MAX_MOUNTS
-        volumes = volumes[:MAX_MOUNTS]
+        skipped = len(volumes) - room
+        volumes = volumes[:room]
     if skipped != _count(previous.get("skipped")):
         if skipped:
             log.warning("Agent %s reported %d usable volumes; only the %d fullest are judged",
@@ -228,6 +247,7 @@ def merge_report(stored, reported, now: datetime, warning: int, critical: int,
             "below": below,
             "alerting": alerting,
         })
+    merged.extend(carried)
     state = {"reported_at": now_iso, "mounts": merged}
     if skipped:
         state["skipped"] = skipped

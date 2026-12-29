@@ -130,6 +130,39 @@ def test_an_alerting_volume_that_turns_unusable_stops_alerting():
     assert "/mnt/usb" not in _mounts(stored)
 
 
+def test_an_alerting_volume_missing_from_one_report_keeps_alerting():
+    # A busy NFS share whose statvfs fails once is left out of one report.
+    both = [_disk("/", 40.0), _disk("/mnt/nas", 99.0)]
+    stored = _reports(None, both, N)
+    assert _mounts(stored)["/mnt/nas"]["alerting"]
+    stored = _reports(stored, [_disk("/", 40.0)], 1)
+    m = _mounts(stored)["/mnt/nas"]
+    assert m["alerting"] is True and m["missing"] == 1 and m["pct"] == 99.0
+    stored = _reports(stored, both, 1)
+    m = _mounts(stored)["/mnt/nas"]
+    assert m["alerting"] is True and "missing" not in m
+    # The missing streak starts over once the volume is back.
+    stored = _reports(stored, [_disk("/", 40.0)], N - 1)
+    assert _mounts(stored)["/mnt/nas"]["alerting"] is True
+    stored = _reports(stored, [_disk("/", 40.0)], 1)
+    assert "/mnt/nas" not in _mounts(stored)
+
+
+def test_a_volume_that_is_not_alerting_goes_at_once_when_missing():
+    stored = _reports(None, [_disk("/", 40.0), _disk("/mnt/nas", 99.0)], N - 1)
+    stored = _reports(stored, [_disk("/", 40.0)], 1)
+    assert list(_mounts(stored)) == ["/"]
+
+
+def test_missing_alerting_volumes_keep_their_place_over_the_mount_cap():
+    stored = _reports(None, [_disk("/mnt/nas", 99.0)], N)
+    many = [_disk(f"/srv/v{i}", 10.0) for i in range(ad.MAX_MOUNTS + 5)]
+    stored = _reports(stored, many, 1)
+    m = _mounts(stored)
+    assert len(m) == ad.MAX_MOUNTS and m["/mnt/nas"]["alerting"] is True
+    assert json.loads(stored)["skipped"] == 6
+
+
 def test_a_full_volume_after_the_64th_is_still_judged(caplog):
     many = [_disk(f"/srv/v{i}", 10.0) for i in range(ad.MAX_MOUNTS)] + [_disk("/", 99.0)]
     with caplog.at_level("WARNING", logger="nodeglow.agent_disks"):
@@ -213,11 +246,27 @@ async def test_a_volume_no_longer_reported_or_a_disabled_agent_resolves_it(db):
     await db.flush()
     assert len(await _sync(db)) == 2
 
-    gone.disk_states = _reports(gone.disk_states, [_disk("/", 40.0)], 1)
+    gone.disk_states = _reports(gone.disk_states, [_disk("/", 40.0)], N)
     off.enabled = False
     notes = await _sync(db)
     assert sorted(n.title for n in notes) == ["✅ Resolved: Disk almost full: gone /mnt/usb",
                                               "✅ Resolved: Disk almost full: off /"]
+
+
+async def test_a_volume_missing_from_one_report_keeps_its_incident(db):
+    both = [_disk("/", 40.0), _disk("/mnt/nas", 99.0)]
+    agent = _agent("backup-srv", _reports(None, both, N))
+    db.add(agent)
+    await db.flush()
+    assert len(await _sync(db)) == 1
+    (before,) = await _open(db)
+
+    agent.disk_states = _reports(agent.disk_states, [_disk("/", 40.0)], 1)
+    assert await _sync(db) == [], "one gap neither resolves nor notifies"
+    agent.disk_states = _reports(agent.disk_states, both, 1)
+    assert await _sync(db) == [], "back again: no new incident"
+    (after,) = await _open(db)
+    assert after.id == before.id
 
 
 async def test_many_full_volumes_in_one_run_are_one_notification(db):

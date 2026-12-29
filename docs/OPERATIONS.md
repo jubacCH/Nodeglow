@@ -526,8 +526,9 @@ Every agent reports the use of its volumes with each heartbeat. Two limits in
   row), linking to the agent.
 - **Critical**, default 95 % used: a critical incident **Disk almost full:
   agent mount** opens and is notified like other incidents. It is resolved
-  once the volume is below the critical limit again, once the agent no longer
-  reports the volume, or once the agent is disabled or removed.
+  once the volume is below the critical limit again, once the agent did not
+  report the volume for three reports in a row, or once the agent is disabled
+  or removed.
 
 Both take three reports in a row by default (the setting
 `agent_service_fail_reports`, shared with watched services), so a short peak does not alert, and recovery
@@ -545,9 +546,11 @@ run (a storage backend behind many hosts fills up), the channels get one
 message ("12 volumes nearly full") instead of one per volume; each volume keeps
 its own incident. Optical media, disk images,
 squashfs (snaps), memory filesystems and volumes reported with size 0 are
-left out. When an agent reports volumes but none of them is usable (an
-unmounted disk reported with size 0), its stored volumes are cleared and their
-incidents resolve; a heartbeat without any disk list keeps what is stored. A
+left out. A volume missing from a report (unmounted, reported with size 0, or
+a network share the agent could not read this time) is dropped; if it has an
+open incident, it is kept until it was missing for as many reports in a row,
+so one busy NFS or SMB share does not resolve the incident and open a new one
+a few minutes later. A heartbeat without any disk list keeps what is stored. A
 volume that keeps growing below the limits shows up earlier, as the "full
 within 30 days" forecast, once two weeks of history exist.
 
