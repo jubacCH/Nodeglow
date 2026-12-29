@@ -225,3 +225,70 @@ def test_rest_fallback_reads_old_systems(monkeypatch):
     data = run(api.fetch_all())
     assert data["api"] == "rest" and data["system"]["hostname"] == "nas1"
     assert data["alerts_readable"] is True
+
+
+# ── The WebSocket client against a real server (the ``websockets`` package) ──
+
+def _ws_roundtrip(monkeypatch, handler, path="/api/current", process_request=None):
+    import ipaddress
+
+    from websockets.asyncio.server import serve
+
+    async def checked(host, port, public_only=False):
+        return [ipaddress.ip_address("127.0.0.1")]
+    monkeypatch.setattr(tn, "checked_addresses", checked)
+
+    async def main():
+        async with serve(handler, "127.0.0.1", 0, process_request=process_request,
+                         compression=None) as server:
+            port = server.sockets[0].getsockname()[1]
+            ws = await tn._WebSocket.open("nas.example.com", port, path, None, 5)
+            try:
+                await ws.send(json.dumps({"n": 1, "pad": "x" * 70000}))
+                return [await ws.recv() for _ in range(3)]
+            finally:
+                await ws.close()
+    return asyncio.run(main())
+
+
+def test_websocket_client_talks_to_a_real_server(monkeypatch):
+    async def handler(conn):
+        msg = json.loads(await conn.recv())  # 70 kB: 64-bit length, masked
+        await conn.ping()
+        await conn.send("small")
+        await conn.send("y" * 200)            # 16-bit length
+        await conn.send(["a" * 10, "b" * 70000])  # fragmented, 64-bit length
+        assert msg["n"] == 1 and len(msg["pad"]) == 70000
+        await conn.wait_closed()
+
+    got = _ws_roundtrip(monkeypatch, handler)
+    assert got == ["small", "y" * 200, "a" * 10 + "b" * 70000]
+
+
+def test_websocket_404_means_no_jsonrpc(monkeypatch):
+    from websockets.datastructures import Headers
+    from websockets.http11 import Response
+
+    def no_api(conn, request):
+        return Response(404, "Not Found", Headers(), b"")
+
+    async def handler(conn):
+        pass
+    with pytest.raises(tn._HandshakeStatus) as err:
+        _ws_roundtrip(monkeypatch, handler, process_request=no_api)
+    assert err.value.status == 404
+
+
+def test_websocket_close_is_reported(monkeypatch):
+    async def handler(conn):
+        await conn.recv()
+        await conn.close(1008, "policy")
+
+    with pytest.raises(tn._WsClosed, match="1008 policy"):
+        _ws_roundtrip(monkeypatch, handler)
+
+
+@pytest.mark.parametrize("host", ["https://127.0.0.1", "https://169.254.169.254", "https://localhost:8443"])
+def test_websocket_client_applies_the_outbound_checks(host):
+    result = run(TruenasIntegration({"host": host, "api_key": "k", "username": "u"}).collect())
+    assert not result.success and "Blocked outbound connection" in result.error
