@@ -30,6 +30,8 @@ Rules
   nothing and keeps what is stored.
 * While the agent's host is in maintenance no new incident is opened; one that
   is already open stays open.
+* At most ``MAX_INCIDENTS_PER_AGENT`` incidents per agent: open ones first,
+  then the fullest. The notifications of one run are combined (:func:`bundle`).
 """
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ from datetime import datetime
 from sqlalchemy import select
 
 from models.agent import Agent
-from services.condition_incidents import Condition
+from services.condition_incidents import Condition, Note
 
 log = logging.getLogger("nodeglow.agent_disks")
 
@@ -58,6 +60,11 @@ LEVEL_CRITICAL = "critical"
 
 MAX_MOUNTS = 64
 MAX_MOUNT_LEN = 256
+# At most this many disk incidents per agent. A storage backend that fills up
+# can put dozens of mounts of one host over the limit at once, and an agent
+# token alone must not be able to open incidents without bound; the rest are
+# named in the summary of the ones that are open.
+MAX_INCIDENTS_PER_AGENT = 5
 
 # Full by design: optical media and images, compressed read-only images
 # (snaps), memory-backed filesystems.
@@ -202,14 +209,20 @@ def incident_key(agent_id: int, mount: str) -> str:
     return f"ad:{agent_id}:{digest}"
 
 
-def _condition(agent: Agent, m: dict, critical: int, host_ids: list[int]) -> Condition:
+def _condition(agent: Agent, m: dict, critical: int, host_ids: list[int],
+               others: list[str] | None = None) -> Condition:
     kind = "Probe" if agent.is_probe else "Agent"
     where = f" ({agent.hostname})" if agent.hostname and agent.hostname != agent.name else ""
+    more = ""
+    if others:
+        shown = ", ".join(others[:8]) + (f" and {len(others) - 8} more" if len(others) > 8 else "")
+        more = (f" {len(others)} more volume{'s' if len(others) != 1 else ''} of this "
+                f"{kind.lower()} are at the critical limit too: {shown}.")
     return Condition(
         f"Disk almost full: {agent.name} {m['mount']}", "critical",
         f"{m['mount']} on {kind.lower()} {agent.name}{where} is {m['pct']:g} % full, "
         f"at or above the critical limit of {critical} %. "
-        "Free up space or grow the volume before writes start to fail.",
+        f"Free up space or grow the volume before writes start to fail.{more}",
         host_ids=host_ids,
         # The fill level changes nearly every run while a volume fills up.
         refresh_timeline=False,
@@ -246,12 +259,30 @@ async def disk_conditions(db, now: datetime) -> dict[str, Condition]:
     for agent, mounts in due:
         own = hosts.get(agent.id, [])
         paused = bool(own) and all(h.id in in_maintenance for h in own)
-        for m in mounts:
-            key = incident_key(agent.id, m["mount"])
-            if paused and key not in open_keys:
-                continue
-            wanted[key] = _condition(agent, m, critical, [h.id for h in own])
+        keyed = [(incident_key(agent.id, m["mount"]), m) for m in mounts]
+        # Open incidents keep their place, so renaming mounts cannot push
+        # them out; then the fullest.
+        keyed.sort(key=lambda km: (km[0] not in open_keys, -(km[1].get("pct") or 0), km[1]["mount"]))
+        eligible = [(k, m) for k, m in keyed if not paused or k in open_keys]
+        chosen = eligible[:MAX_INCIDENTS_PER_AGENT]
+        chosen_keys = {k for k, _ in chosen}
+        others = [m["mount"] for k, m in keyed if k not in chosen_keys]
+        for key, m in chosen:
+            wanted[key] = _condition(agent, m, critical, [h.id for h in own], others)
     return wanted
+
+
+def bundle(notes: list[Note]) -> list[Note]:
+    """The notifications of one run, many of a kind combined into one.
+
+    One storage backend that fills up puts the volumes of many agents over
+    the limit within one run. Each keeps its own incident; the channels get
+    one message.
+    """
+    from services.agent_silence import bundle as _bundle
+
+    return _bundle(notes, opened="nearly full", resolved="below the critical limit again",
+                   noun="volumes", opened_severity="critical")
 
 
 # ── Overview ─────────────────────────────────────────────────────────────────

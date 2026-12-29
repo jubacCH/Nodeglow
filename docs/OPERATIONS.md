@@ -533,7 +533,12 @@ Both take three reports in a row by default (the setting
 `agent_service_fail_reports`, shared with watched services), so a short peak does not alert, and recovery
 takes as many reports below the critical limit, so a volume around the limit
 does not open and close incidents. While the agent's host is in maintenance no
-new incident opens; one already open stays. Optical media, disk images,
+new incident opens; one already open stays. One agent opens at most five
+disk incidents, for the fullest volumes; the summary names the others that are
+at the critical limit too. When several volumes cross the limit in the same
+run (a storage backend behind many hosts fills up), the channels get one
+message ("12 volumes nearly full") instead of one per volume; each volume keeps
+its own incident. Optical media, disk images,
 squashfs (snaps) and memory filesystems are full by design and left out. A
 volume that keeps growing below the limits shows up earlier, as the "full
 within 30 days" forecast, once two weeks of history exist.

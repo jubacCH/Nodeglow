@@ -176,6 +176,69 @@ async def test_a_volume_no_longer_reported_or_a_disabled_agent_resolves_it(db):
                                               "✅ Resolved: Disk almost full: off /"]
 
 
+async def test_many_full_volumes_in_one_run_are_one_notification(db):
+    many = [_disk(f"/mnt/pv{i:02d}", 99.0) for i in range(ad.MAX_MOUNTS)]
+    agents = [_agent(f"k8s-{i}", _reports(None, many, N)) for i in range(3)]
+    db.add_all(agents)
+    await db.flush()
+
+    notes = ad.bundle(await _sync(db))
+    assert len(notes) == 1, [n.title for n in notes]
+    total = 3 * ad.MAX_INCIDENTS_PER_AGENT
+    assert notes[0].title == f"🔴 Incident: {total} volumes nearly full"
+    assert notes[0].severity == "critical"
+    assert len(await _open(db)) == total
+
+    for a in agents:
+        a.disk_states = _reports(a.disk_states, [_disk(f"/mnt/pv{i:02d}", 50.0)
+                                                 for i in range(ad.MAX_MOUNTS)], N)
+    notes = ad.bundle(await _sync(db))
+    assert [n.title for n in notes] == [f"✅ Resolved: {total} volumes below the critical limit again"]
+    assert await _open(db) == []
+
+
+async def test_a_few_full_volumes_keep_their_own_notification(db):
+    db.add(_agent("backup-srv", _reports(None, [_disk("/", 99.0), _disk("/data", 97.0)], N)))
+    await db.flush()
+    notes = ad.bundle(await _sync(db))
+    assert sorted(n.title for n in notes) == ["🔴 Incident: Disk almost full: backup-srv /",
+                                              "🔴 Incident: Disk almost full: backup-srv /data"]
+
+
+async def test_one_agent_opens_at_most_a_few_incidents_and_names_the_rest(db):
+    disks = [_disk(f"/vol{i}", 96.0 + i * 0.1) for i in range(12)]
+    agent = _agent("nas", _reports(None, disks, N))
+    db.add(agent)
+    await db.flush()
+    await _sync(db)
+    opened = await _open(db)
+    assert len(opened) == ad.MAX_INCIDENTS_PER_AGENT
+    assert sorted(i.title for i in opened) == sorted(
+        f"Disk almost full: nas /vol{i}" for i in range(11, 11 - ad.MAX_INCIDENTS_PER_AGENT, -1)
+    ), "the fullest first"
+    from models.incident import IncidentEvent
+    first = (await db.execute(
+        select(IncidentEvent).where(IncidentEvent.incident_id == opened[0].id)
+    )).scalars().first()
+    assert "7 more volumes of this agent are at the critical limit too" in first.summary
+
+
+async def test_renamed_mounts_cannot_push_out_open_incidents(db):
+    agent = _agent("nas", _reports(None, [_disk(f"/old{i}", 96.0) for i in range(ad.MAX_INCIDENTS_PER_AGENT)], N))
+    db.add(agent)
+    await db.flush()
+    await _sync(db)
+    before = {i.id for i in await _open(db)}
+
+    # The old mounts stay full and many fuller new ones appear.
+    agent.disk_states = _reports(
+        agent.disk_states,
+        [_disk(f"/old{i}", 96.0) for i in range(ad.MAX_INCIDENTS_PER_AGENT)]
+        + [_disk(f"/new{i}", 100.0) for i in range(20)], N)
+    assert await _sync(db) == []
+    assert {i.id for i in await _open(db)} == before
+
+
 async def test_maintenance_opens_nothing_new_but_keeps_an_open_incident(db):
     from models.ping import PingHost
 

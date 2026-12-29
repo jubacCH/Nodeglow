@@ -1081,7 +1081,7 @@ async def check_agent_silence():
             await db.commit()
     except Exception:  # noqa: BLE001
         logger.exception("Agent disk incidents could not be synced")
-    await cond.send(disk_notes)
+    await cond.send(agent_disks.bundle(disk_notes))
 
     process_start = float(os.environ.get("NODEGLOW_START_TIME", _time.time()))
     if agent_silence.started_recently(_time.time(), process_start):
