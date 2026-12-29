@@ -50,11 +50,11 @@ GATEWAYS = {"items": [
 AUTH_FAILED = {"status": 401, "message": "Authentication Failed"}
 
 ANSWERS = {
-    "/api/diagnostics/system/systemInformation": INFO,
-    "/api/diagnostics/system/systemResources": RESOURCES,
-    "/api/diagnostics/system/systemTime": TIME,
-    "/api/diagnostics/activity/getActivity": ACTIVITY,
-    "/api/interfaces/overview/interfacesInfo": INTERFACES,
+    "/api/diagnostics/system/system_information": INFO,
+    "/api/diagnostics/system/system_resources": RESOURCES,
+    "/api/diagnostics/system/system_time": TIME,
+    "/api/diagnostics/activity/get_activity": ACTIVITY,
+    "/api/interfaces/overview/interfaces_info": INTERFACES,
     "/api/routes/gateway/status": GATEWAYS,
 }
 
@@ -126,7 +126,7 @@ async def test_does_not_download_the_package_list(serve):
 
 async def test_cpu_threshold_can_fire(serve):
     answers = copy.deepcopy(ANSWERS)
-    answers["/api/diagnostics/activity/getActivity"]["headers"][2] = (
+    answers["/api/diagnostics/activity/get_activity"]["headers"][2] = (
         "CPU: 80.1% user,  0.0% nice, 15.2% system,  0.3% interrupt,  4.4% idle")
     serve(FakeOPNsense(answers))
     d = (await _integration().collect()).data
@@ -136,7 +136,7 @@ async def test_cpu_threshold_can_fire(serve):
 
 async def test_interface_down_and_gateway_down_alert(serve):
     answers = copy.deepcopy(ANSWERS)
-    answers["/api/interfaces/overview/interfacesInfo"]["rows"][1]["status"] = "down"
+    answers["/api/interfaces/overview/interfaces_info"]["rows"][1]["status"] = "down"
     answers["/api/routes/gateway/status"]["items"][1].update(
         status="down", loss="100.0 %", delay="0.0 ms", status_translated="Offline")
     answers["/api/routes/gateway/status"]["items"][0].update(
@@ -155,7 +155,7 @@ async def test_wan_without_carrier_alerts_and_its_dhcp_gateway_vanishes(serve):
     # Recorded with the WAN link cut (QEMU set_link off): OPNsense reports
     # "no carrier", drops the DHCP gateway and keeps the v6 one without address.
     answers = copy.deepcopy(ANSWERS)
-    wan = answers["/api/interfaces/overview/interfacesInfo"]["rows"][1]
+    wan = answers["/api/interfaces/overview/interfaces_info"]["rows"][1]
     wan.update(status="no carrier", media="Ethernet autoselect", addr4="", addr6="")
     answers["/api/routes/gateway/status"]["items"] = [
         {"name": "WAN_DHCP6", "address": "~", "status": "none", "loss": "~", "delay": "~", "stddev": "~",
@@ -169,7 +169,7 @@ async def test_wan_without_carrier_alerts_and_its_dhcp_gateway_vanishes(serve):
 
 async def test_disabled_interface_and_forced_down_gateway_do_not_alert(serve):
     answers = copy.deepcopy(ANSWERS)
-    answers["/api/interfaces/overview/interfacesInfo"]["rows"][1].update(status="down", enabled=False)
+    answers["/api/interfaces/overview/interfaces_info"]["rows"][1].update(status="down", enabled=False)
     answers["/api/routes/gateway/status"]["items"][1]["status"] = "force_down"
     serve(FakeOPNsense(answers))
     d = (await _integration().collect()).data
@@ -185,7 +185,7 @@ async def test_wrong_secret_is_named(serve):
 
 
 async def test_section_the_key_may_not_read_is_reported_not_zero(serve):
-    serve(FakeOPNsense(denied=("/api/diagnostics/activity/getActivity", "/api/routes/gateway/status")))
+    serve(FakeOPNsense(denied=("/api/diagnostics/activity/get_activity", "/api/routes/gateway/status")))
     result = await _integration().collect()
     assert result.success
     d = result.data
@@ -195,6 +195,23 @@ async def test_section_the_key_may_not_read_is_reported_not_zero(serve):
     alerts = _integration().parse_alerts(d)
     assert [a.title for a in alerts] == ["Firewall data not readable"]
     assert "activity, gateways" in alerts[0].detail
+    assert "Diagnostics: System Activity, System: Gateways" in alerts[0].detail
+
+
+async def test_key_without_dashboard_privilege_names_it(serve):
+    serve(FakeOPNsense(denied=("/api/diagnostics/system/system_information",)))
+    result = await _integration().collect()
+    assert not result.success
+    assert "(403)" in result.error and '"Lobby: Dashboard"' in result.error
+
+
+async def test_uses_the_spellings_privileges_match(serve):
+    # OPNsense matches privileges against snake_case paths: a non-admin key
+    # with "Lobby: Dashboard" gets 403 for systemInformation but 200 for
+    # system_information (checked against 26.7).
+    fake = serve(FakeOPNsense())
+    await _integration().collect()
+    assert all(p == p.lower() for p in fake.paths), fake.paths
 
 
 async def test_web_page_instead_of_api_is_named(serve):
