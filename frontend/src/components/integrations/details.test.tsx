@@ -145,6 +145,24 @@ describe('integration detail views', () => {
     expect(text(ProxmoxDetail, { ...proxmox, backups: {} })).toContain('No backup');
   });
 
+  it('proxmox shows a failed newest backup run as failed, not as "No backup"', () => {
+    const utc = (d: Date) => d.toISOString().slice(0, 19).replace('T', ' ');
+    const [vm] = proxmox.vms;
+    const onlyVm = { ...proxmox, vms: [vm], containers: [] };
+    const failed = { vmid: vm.id, start: utc(new Date(Date.now() - 2 * 3_600_000)), status: 'failed',
+      error: 'start failed: QEMU exited with code 1' };
+    // Never backed up successfully: the failure is all there is.
+    const never = text(ProxmoxDetail, { ...onlyVm, backups: {}, backup_runs: [failed] });
+    expect(never).not.toContain('No backup');
+    expect(never).toContain('Failed 2h ago');
+    // An older good file and a newer failed run: the failure is the news.
+    const files = { local: [{ vmid: vm.id, ctime: Date.now() / 1000 - 5 * 86_400, size: 2e9 }] };
+    expect(text(ProxmoxDetail, { ...onlyVm, backups: files, backup_runs: [failed] })).toContain('Failed 2h ago');
+    // A good file after the failed run: the guest is backed up again.
+    const newer = { local: [{ vmid: vm.id, ctime: Date.now() / 1000 - 600, size: 2e9 }] };
+    expect(text(ProxmoxDetail, { ...onlyVm, backups: newer, backup_runs: [failed] })).not.toContain('Failed');
+  });
+
   it('unifi takes client totals from the controller, not from summing devices', () => {
     const t = text(UnifiDetail, unifi);
     expect(t).toContain(`${unifi.totals.clients_wifi} | WiFi clients`);

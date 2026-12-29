@@ -114,6 +114,36 @@ def parse_backup_log(lines: list[str], tz, *, complete: bool = True) -> list[dic
 DEFAULT_CLUSTER_NAME = "Proxmox Cluster"
 
 
+_PERMISSION = re.compile(r"Permission check failed \(([^,()]+), ([\w.]+)\)")
+
+
+def _forbidden_text(path: str, reason: str) -> str:
+    """A refused request, with the privilege Proxmox names in its answer."""
+    m = _PERMISSION.search(reason)
+    lacks = f"{m[2]} on {m[1]}" if m else (reason or "HTTP 403")
+    return (f"The API token may not read {path} (lacks {lacks}). The PVEAuditor role on / "
+            "is enough; with privilege separation, give the role to the token as well as its user")
+
+
+def _check(resp, path: str) -> None:
+    """Raise with a message that names the cause and holds no secret."""
+    if resp.status_code < 400:
+        return
+    reason = (resp.reason_phrase or "").strip()
+    if resp.status_code == 403 and not reason.startswith("Permission check failed"):
+        try:
+            reason = str((resp.json() or {}).get("message") or reason).strip()
+        except ValueError:
+            pass
+    if resp.status_code == 401:
+        raise ValueError("Proxmox rejected the API token (HTTP 401): check the token ID "
+                         "(user@realm!tokenname) and the secret")
+    if resp.status_code == 403:
+        raise ValueError(_forbidden_text(path, reason))
+    raise ValueError(f"Proxmox request {path} failed (HTTP {resp.status_code}"
+                     + (f": {reason})" if reason else ")"))
+
+
 class ProxmoxAPI:
     """Thin async client for the Proxmox REST API."""
 
@@ -130,14 +160,14 @@ class ProxmoxAPI:
         url = f"{self.base}/api2/json{path}"
         async with safe_async_client(verify=self._verify_ssl, timeout=10.0) as client:
             resp = await client.get(url, headers=self._headers)
-            resp.raise_for_status()
+            _check(resp, path.split("?")[0])
             return resp.json().get("data", [])
 
     async def post(self, path: str, data: dict | None = None) -> dict:
         url = f"{self.base}/api2/json{path}"
         async with safe_async_client(verify=self._verify_ssl, timeout=30.0) as client:
             resp = await client.post(url, headers=self._headers, data=data or {})
-            resp.raise_for_status()
+            _check(resp, path)
             return resp.json().get("data", {})
 
     async def cluster_status(self) -> list[dict]:
