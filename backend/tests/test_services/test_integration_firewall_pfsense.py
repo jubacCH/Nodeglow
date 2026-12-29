@@ -149,6 +149,16 @@ async def test_unreadable_section_is_listed_and_alerts(serve):
     alerts = integ.parse_alerts(result.data)
     assert [a.title for a in alerts] == ["Firewall data not readable"]
     assert alerts[0].detail.startswith("pfSense refused")
+    # The REST API package names its privileges after the endpoint.
+    assert result.data["missing_privileges"] == ["api-v2-status-gateways-get"]
+    assert "api-v2-status-gateways-get" in alerts[0].detail
+
+
+async def test_forbidden_probe_names_the_privilege(serve):
+    serve(FakePfsense(V2, status={"/api/v2/status/system": 403}))
+    result = await _integration().collect()
+    assert not result.success
+    assert "api-v2-status-system-get" in result.error
 
 
 async def test_lost_link_and_down_gateway_alert(serve):

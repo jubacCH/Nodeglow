@@ -143,6 +143,18 @@ PFSENSE_PATHS = {
 }
 
 
+def pfsense_privilege(path: str) -> str | None:
+    """The REST API privilege that allows reading ``path``.
+
+    Package v2 names them after the endpoint (``/api/v2/status/system`` →
+    ``api-v2-status-system-get``, as listed in its OpenAPI document). The v1
+    names are not checked here, so none is given for v1.
+    """
+    if not path.startswith("/api/v2/"):
+        return None
+    return "api-v2-" + path[len("/api/v2/"):].strip("/").replace("/", "-") + "-get"
+
+
 def _pfsense_http_error(path: str, resp: httpx.Response) -> PfsenseError:
     code = resp.status_code
     if code == 401:
@@ -150,8 +162,10 @@ def _pfsense_http_error(path: str, resp: httpx.Response) -> PfsenseError:
             "pfSense did not accept the user name or password (401 Authentication failed). Use a pfSense user "
             "(e.g. admin) and its password; the REST API package must allow Local Database authentication.")
     if code == 403:
+        priv = pfsense_privilege(path)
+        need = f"the privilege \"{priv}\"" if priv else "the REST API privilege for it"
         return PfsenseError(
-            f"The pfSense user may not read {path} (403). Give the user the REST API privilege for it "
+            f"The pfSense user may not read {path} (403). Give the user {need} "
             "(System → User Manager → Privileges), or use a member of the admins group.")
     return PfsenseError(f"pfSense answered {code} for {path}.")
 
@@ -434,6 +448,10 @@ def parse_pfsense_data(raw: dict) -> dict:
         "interfaces": interfaces,
         "gateways": gateways,
         "unreadable": list(raw.get("unreadable") or []),
+        "missing_privileges": [
+            priv for key in raw.get("unreadable") or []
+            if (priv := pfsense_privilege(PFSENSE_PATHS.get(api, {}).get(key, "")))
+        ],
     }
 
 
@@ -523,8 +541,10 @@ class FirewallIntegration(BaseIntegration):
         unreadable = data.get("unreadable") or []
         if unreadable:
             if data.get("fw_type") == "pfsense":
+                privs = data.get("missing_privileges") or []
                 detail = ("pfSense refused or failed: " + ", ".join(unreadable)
-                          + ". The user needs the REST API privileges for these endpoints.")
+                          + (". The user needs: " + ", ".join(privs) if privs
+                             else ". The user needs the REST API privileges for these endpoints") + ".")
             else:
                 privs = sorted({SECTION_PRIVILEGES[k] for k in unreadable if k in SECTION_PRIVILEGES})
                 detail = ("OPNsense refused or failed: " + ", ".join(unreadable)

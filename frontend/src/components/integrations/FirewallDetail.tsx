@@ -33,6 +33,8 @@ interface FirewallData {
   gateways?: FirewallGateway[];
   /** Sections the API key (OPNsense) or user (pfSense) could not read. */
   unreadable?: string[];
+  /** pfSense REST API v2: the privileges those sections need. */
+  missing_privileges?: string[];
   /** Older pfSense snapshots only. */
   alerts?: number;
 }
@@ -102,8 +104,10 @@ export function FirewallDetail({ data }: { data: FirewallData }) {
         <Card as="section">
           {data.fw_type === 'pfsense' ? (
             <p className="text-meta text-fg-2">
-              Not readable with this pfSense user: {unreadable.join(', ')}. Give the user the REST API privileges for
-              these endpoints (System → User Manager → Privileges).
+              Not readable with this pfSense user: {unreadable.join(', ')}. Give the user{' '}
+              {data.missing_privileges?.length
+                ? <>these privileges (System → User Manager → Privileges): {data.missing_privileges.join(', ')}.</>
+                : 'the REST API privileges for these endpoints (System → User Manager → Privileges).'}
             </p>
           ) : (
             <p className="text-meta text-fg-2">
