@@ -157,7 +157,10 @@ _DEFS: tuple[SettingDef, ...] = (
     _t("predictor_template_blacklist", "json"),
     _t("syslog_allowlist_only", "bool", "0"),
     _t("log_baseline_done_through", note="state: last hour folded into the volume baselines"),
-    _t("agent_service_fail_reports", "int", "3"),
+    _t("agent_service_fail_reports", "int", "3",
+       note="reports in a row before an agent rule (services, disks) alerts"),
+    _t("agent_disk_warning_pct", "int", "85", note="agent volume use shown under Needs a look; 0 = off"),
+    _t("agent_disk_critical_pct", "int", "95", note="agent volume use that opens an incident; 0 = off"),
     _t("integration_alert_thresholds", "json", "{}",
        note='per-integration alert limits a tenant changed, {"<type>.<key>": number}'),
     # Notifications

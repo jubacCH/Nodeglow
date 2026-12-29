@@ -136,15 +136,17 @@ def started_recently(now_ts: float, process_start: float) -> bool:
 
 
 def bundle(notes: list[Note], opened: str = "silent",
-           resolved: str = "reporting again") -> list[Note]:
+           resolved: str = "reporting again", noun: str = "agents",
+           opened_severity: str = "warning") -> list[Note]:
     """Many notifications of one kind from one run become one.
 
     The incidents stay one per agent. Only the message is combined, so a
     site that drops off the network is one notification, not one per agent.
-    ``opened`` and ``resolved`` complete "N agents ..." for the two kinds.
+    ``opened`` and ``resolved`` complete "N <noun> ..." for the two kinds;
+    ``opened_severity`` is the severity of the combined "opened" message.
     """
     out: list[Note] = []
-    for prefix, word, severity in (("🔴 Incident: ", opened, "warning"),
+    for prefix, word, severity in (("🔴 Incident: ", opened, opened_severity),
                                    ("✅ Resolved: ", resolved, "info")):
         group = [n for n in notes if n.title.startswith(prefix)]
         if len(group) < BUNDLE_FROM:
@@ -152,7 +154,7 @@ def bundle(notes: list[Note], opened: str = "silent",
             continue
         names = sorted(n.title[len(prefix):].split(": ", 1)[-1] for n in group)
         shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
-        out.append(Note(f"{prefix}{len(group)} agents {word}", f"{shown}.", severity,
+        out.append(Note(f"{prefix}{len(group)} {noun} {word}", f"{shown}.", severity,
                         group[0].incident_id, link_path="/incidents"))
     out.extend(n for n in notes if not n.title.startswith(("🔴 Incident: ", "✅ Resolved: ")))
     return out

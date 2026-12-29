@@ -1023,6 +1023,13 @@ async def build_dashboard(db, *, user_id: int | None, is_admin: bool,
         }
     if out.get("health") is not None:
         out["health"]["failing_integrations"] = integrations.get("failing", [])[:10]
+        # Agent volumes over a disk limit that no incident covers yet (#246).
+        try:
+            from services.agent_disks import full_disks
+            out["health"]["full_disks"] = await full_disks(db)
+        except Exception:
+            log.exception("dashboard v2: full disks failed")
+            out["health"]["full_disks"] = []
         # Set-up channels that get no alerts because "Send notifications" is
         # off. Only admins can turn the switch on, so only they see it.
         # no_channel: nothing is set up, so no alert reaches anybody. Also

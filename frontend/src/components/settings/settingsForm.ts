@@ -22,6 +22,8 @@ export interface SettingsData {
   proxmox_cpu_threshold: string;
   proxmox_ram_threshold: string;
   proxmox_disk_threshold: string;
+  agent_disk_warning_pct?: string;
+  agent_disk_critical_pct?: string;
   syslog_port: string;
   syslog_allowlist_only: string;
   digest_enabled: string;
@@ -131,6 +133,8 @@ export interface GeneralForm {
   cpuThreshold: string;
   ramThreshold: string;
   diskThreshold: string;
+  agentDiskWarning: string;
+  agentDiskCritical: string;
   syslogPort: string;
   syslogAllowlist: boolean;
   predictorMinConfidence: string;
@@ -155,6 +159,8 @@ export function generalFromSettings(s: SettingsData): GeneralForm {
     cpuThreshold: s.proxmox_cpu_threshold || '85',
     ramThreshold: s.proxmox_ram_threshold || '85',
     diskThreshold: s.proxmox_disk_threshold || '90',
+    agentDiskWarning: s.agent_disk_warning_pct || '85',
+    agentDiskCritical: s.agent_disk_critical_pct || '95',
     syslogPort: s.syslog_port || '1514',
     syslogAllowlist: s.syslog_allowlist_only === '1',
     predictorMinConfidence: s.predictor_min_confidence || '0.8',
@@ -179,6 +185,8 @@ export function buildGeneralParams(f: GeneralForm): URLSearchParams {
   params.set('cpu_threshold', f.cpuThreshold);
   params.set('ram_threshold', f.ramThreshold);
   params.set('disk_threshold', f.diskThreshold);
+  params.set('agent_disk_warning', f.agentDiskWarning);
+  params.set('agent_disk_critical', f.agentDiskCritical);
   params.set('syslog_port', f.syslogPort);
   params.set('syslog_allowlist_only', f.syslogAllowlist ? '1' : '0');
   params.set('predictor_min_confidence', f.predictorMinConfidence);

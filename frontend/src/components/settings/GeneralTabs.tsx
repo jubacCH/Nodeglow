@@ -115,6 +115,17 @@ export function MonitoringTab({
         </div>
       </SettingsSection>
 
+      <SettingsSection
+        id="agent-disks"
+        title="Agent disks"
+        description="A volume an agent reports above a limit for several reports in a row (3 by default) shows under Needs a look on the overview; above the critical limit an incident opens. 0 turns a limit off."
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <NumberField label="Warning (% used)" value={form.agentDiskWarning} onChange={(v) => set('agentDiskWarning', v)} min={0} max={100} />
+          <NumberField label="Critical (% used)" value={form.agentDiskCritical} onChange={(v) => set('agentDiskCritical', v)} min={0} max={100} />
+        </div>
+      </SettingsSection>
+
       <SettingsSection id="retention" title="Data retention" description="Older data is pruned nightly.">
         <div className="grid gap-4 sm:grid-cols-2">
           <NumberField label="Ping history (days)" hint={ping.hint} value={form.pingRetention} onChange={(v) => set('pingRetention', v)} min={1} max={ping.max} />

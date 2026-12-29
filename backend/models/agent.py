@@ -54,6 +54,10 @@ class Agent(TenantScoped, Base):
     # attempts} from its last heartbeat (see services.agent_update). NULL
     # while updates work, and for agents that never report it.
     update_status = Column(Text, nullable=True)
+    # Use of each reported volume against the tenant's disk limits, with the
+    # streaks that damp alerts: JSON (see services.agent_disks). NULL until
+    # the first heartbeat with a disk list.
+    disk_states = Column(Text, nullable=True)
     # How far the agent's clock is off, in seconds (positive: ahead), as its
     # last log batch showed; NULL while it is within the tolerance or no log
     # batch came yet (see services.agent_clock).

@@ -516,6 +516,45 @@ logs is not checked. The fix is time sync (NTP, `systemd-timesyncd`, Windows
 Time) on the agent's host. Lines a probe relays for other devices are not
 affected: their times are the devices', not the probe's.
 
+### Agent disks
+
+Every agent reports the use of its volumes with each heartbeat. Two limits in
+**Settings → Monitoring → Agent disks** judge them (0 turns a limit off):
+
+- **Warning**, default 85 % used: the volume shows under **Needs a look** on
+  the overview ("backup-srv · / 94.7 % full", several volumes fold into one
+  row), linking to the agent.
+- **Critical**, default 95 % used: a critical incident **Disk almost full:
+  agent mount** opens and is notified like other incidents. It is resolved
+  once the volume is below the critical limit again, once the agent did not
+  report the volume for three reports in a row, or once the agent is disabled
+  or removed.
+
+Both take three reports in a row by default (the setting
+`agent_service_fail_reports`, shared with watched services), so a short peak does not alert, and recovery
+takes as many reports below the critical limit, so a volume around the limit
+does not open and close incidents. While the agent's host is in maintenance no
+new incident opens; one already open stays. An agent whose hosts are all
+disabled opens no disk incidents, and its open ones are resolved, as for agent
+silence. Of one agent, at most 64 volumes are judged: those with an open
+incident first, then the fullest. A host with more mounts (bind mounts of a
+Docker or Kubernetes node) gets a warning in the backend log naming how many
+were left out. Volumes with an open incident and the fullest are kept
+first, so a full volume is left out only when more than 64 are full at once. One agent opens at most five
+disk incidents, for the fullest volumes; the summary names the others that are
+at the critical limit too. When several volumes cross the limit in the same
+run (a storage backend behind many hosts fills up), the channels get one
+message ("12 volumes nearly full") instead of one per volume; each volume keeps
+its own incident. Optical media, disk images,
+squashfs (snaps), memory filesystems and volumes reported with size 0 are
+left out. A volume missing from a report (unmounted, reported with size 0, or
+a network share the agent could not read this time) is dropped; if it has an
+open incident, it is kept until it was missing for as many reports in a row,
+so one busy NFS or SMB share does not resolve the incident and open a new one
+a few minutes later. A heartbeat without any disk list keeps what is stored. A
+volume that keeps growing below the limits shows up earlier, as the "full
+within 30 days" forecast, once two weeks of history exist.
+
 ---
 
 ## Backups
