@@ -64,6 +64,8 @@ export interface HealthSection {
   failing_integrations?: FailingIntegration[];
   /** Channels that are set up but get no alerts because "Send notifications" is off. */
   muted_channels?: string[];
+  /** No notification channel is set up at all, so alerts reach nobody (admins only). */
+  no_channel?: boolean;
 }
 
 export interface SpeedPoint {

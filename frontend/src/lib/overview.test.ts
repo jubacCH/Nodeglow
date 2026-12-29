@@ -123,6 +123,28 @@ describe('needItems', () => {
       .toBe('Email is set up but gets no alerts');
   });
 
+  it('warns that alerts go nowhere while no channel is set up and something is monitored', () => {
+    const totals = (hosts: number, integrations: number, agents: number) => ({
+      hosts, disabled: 0, with_current_data: hosts, agents, agents_reporting: agents, integrations, integrations_error: 0, probes: 0, probes_stale: 0,
+    });
+    const health = (no_channel: boolean, t = totals(1, 0, 0)) => ({
+      counts: { up: t.hosts, degraded: 0, warning: 0, down: 0, unknown: 0, maintenance: 0, disabled: 0 }, reasons: {}, worst: null,
+      totals: t, muted_channels: [], no_channel,
+    });
+    const items = needItems(dash({ health: health(true) } as Parameters<typeof dash>[0]), undefined, NOW);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      key: 'no-channel', tone: 'warning', icon: 'notification',
+      title: 'Alerts go nowhere: no notification channel is set up',
+      href: '/settings?tab=notifications', action: 'Set up',
+    });
+    expect(needItems(dash({ health: health(true, totals(0, 1, 0)) } as Parameters<typeof dash>[0]), undefined, NOW)[0]?.key).toBe('no-channel');
+    expect(needItems(dash({ health: health(true, totals(0, 0, 1)) } as Parameters<typeof dash>[0]), undefined, NOW)[0]?.key).toBe('no-channel');
+    // Nothing monitored yet: the welcome card leads instead.
+    expect(needItems(dash({ health: health(true, totals(0, 0, 0)) } as Parameters<typeof dash>[0]), undefined, NOW)).toEqual([]);
+    expect(needItems(dash({ health: health(false) } as Parameters<typeof dash>[0]), undefined, NOW)).toEqual([]);
+  });
+
   it('aggregates several disk forecasts into one row', () => {
     const disk = (days: number, title: string) => ({
       kind: 'disk' as const, due_at: null, days, title, estimated_due: true as const, method: 'linear', object: { kind: 'host', id: 1, name: 'x' },

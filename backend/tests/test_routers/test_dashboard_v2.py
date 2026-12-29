@@ -624,6 +624,7 @@ async def test_health_lists_channels_muted_by_the_global_switch():
         with fake_clickhouse():
             data = (await client.get("/api/v2/dashboard")).json()
         assert data["health"]["muted_channels"] == []
+        assert data["health"]["no_channel"] is True
 
         r = await client.post("/settings/notifications/save", headers={"accept": "application/json"},
                               data={"discord_webhook_url": "https://discord.com/api/webhooks/1/abc"})
@@ -632,3 +633,4 @@ async def test_health_lists_channels_muted_by_the_global_switch():
             data = (await client.get("/api/v2/dashboard")).json()
         assert data["errors"] == []
         assert data["health"]["muted_channels"] == ["discord"]
+        assert data["health"]["no_channel"] is False

@@ -189,6 +189,21 @@ export function needItems(
     });
   }
 
+  // Only once something is monitored: before that the welcome card leads.
+  const t = d.health?.totals;
+  const monitored = (t?.hosts ?? 0) + (t?.integrations ?? 0) + (t?.agents ?? 0) > 0;
+  if (d.health?.no_channel && monitored) {
+    out.push({
+      key: 'no-channel',
+      tone: 'warning',
+      icon: 'notification',
+      title: 'Alerts go nowhere: no notification channel is set up',
+      detail: 'Incidents open, but nobody is told',
+      href: '/settings?tab=notifications',
+      action: 'Set up',
+    });
+  }
+
   for (const f of d.health?.failing_integrations ?? []) {
     out.push({
       key: `integration-${f.id}`,
