@@ -452,13 +452,37 @@ export function describeLatency(l: LatencySection): string {
   const who = `${l.host_count} host${l.host_count === 1 ? '' : 's'} of incident #${l.incident_id}`;
   const parts = [`Latency of ${who}, last ${l.window_hours} h, per minute.`];
   if (!l.points.length) return `${parts[0]} No checks in this window.`;
+  const { samples, silentSince } = latencySilence(l);
+  if (!samples) return `${parts[0]} No latency${silentSince ? ` since ${formatClock(silentSince)}` : ''}: the hosts do not answer.`;
   if (l.median_before_ms !== null) parts.push(`Median ${fmtMs(l.median_before_ms)} ms before the onset at ${formatClock(l.onset_at)}.`);
   if (l.median_since_ms !== null) parts.push(`Median ${fmtMs(l.median_since_ms)} ms since.`);
   const maxes = l.points.map((p) => p.max_ms).filter((v): v is number => v !== null);
   if (maxes.length) parts.push(`Highest ${fmtMs(Math.max(...maxes))} ms.`);
   const firstFail = l.points.find((p) => p.failed > 0);
   if (firstFail) parts.push(`Failed checks from ${formatClock(firstFail.t)}.`);
+  if (silentSince) parts.push(`No answer since ${formatClock(silentSince)}.`);
   return parts.join(' ');
+}
+
+/**
+ * Where the incident's hosts stopped answering. `samples` counts minutes with
+ * a latency value; `silentSince` is the first minute of the trailing run
+ * without one in which checks failed (null while the hosts still answer).
+ * With no sample at all it is the onset if that lies before the window.
+ */
+export function latencySilence(l: Pick<LatencySection, 'points' | 'onset_at'>): { samples: number; silentSince: string | null } {
+  const has = (p: LatencySection['points'][number]) => p.median_ms !== null || p.max_ms !== null;
+  const samples = l.points.filter(has).length;
+  let i = l.points.length;
+  while (i > 0 && !has(l.points[i - 1])) i -= 1;
+  const tail = l.points.slice(i);
+  if (!tail.length || !tail.some((p) => p.failed > 0)) return { samples, silentSince: null };
+  // Without any sample the hosts may have been silent since before the
+  // window: then the onset is the better start.
+  const onset = parseTime(l.onset_at);
+  const first = parseTime(tail[0].t);
+  if (samples === 0 && onset !== null && first !== null && onset < first) return { samples, silentSince: l.onset_at };
+  return { samples, silentSince: tail[0].t };
 }
 
 // ── Syslog card ──────────────────────────────────────────────────────────

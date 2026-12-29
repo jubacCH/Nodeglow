@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import type { EChartsOption } from 'echarts';
 import { EChart } from '@/components/charts/LazyEChart';
 import { useChartTheme } from '@/lib/chart-theme';
-import { describeLatency, fmtMs, formatClock, parseTime } from '@/lib/dashboard';
+import { describeLatency, fmtMs, formatClock, latencySilence, parseTime } from '@/lib/dashboard';
 import type { LatencySection } from '@/types/dashboard';
 
 /**
@@ -69,8 +69,23 @@ export function LatencyChart({ latency, height = 170 }: { latency: LatencySectio
     };
   }, [latency, t]);
 
+  const { samples, silentSince } = latencySilence(latency);
+  const many = latency.host_count !== 1;
+  const silentLine = silentSince && (
+    <>No latency since {formatClock(silentSince)}: {many ? `the ${latency.host_count} hosts do not answer` : 'the host does not answer'}.</>
+  );
+
   if (latency.points.length === 0) {
     return <p className="text-meta text-fg-3">These hosts were not checked in the last {latency.window_hours} h.</p>;
+  }
+  // Down hosts have no latency: an empty frame would look like a failure to
+  // load, so say it in one line instead.
+  if (samples === 0) {
+    return (
+      <p className="text-meta text-fg-2">
+        {silentLine || <>No latency samples for {many ? 'these hosts' : 'this host'} in the last {latency.window_hours} h.</>}
+      </p>
+    );
   }
   return (
     <div>
@@ -85,6 +100,7 @@ export function LatencyChart({ latency, height = 170 }: { latency: LatencySectio
         <span className="flex items-center gap-1.5"><i aria-hidden="true" className="inline-block h-2 w-3.5 rounded-chip bg-accent/20" />Max</span>
       </div>
       <EChart option={option} height={height} ariaLabel={describeLatency(latency)} />
+      {silentLine && <p className="mt-1 text-meta text-fg-2">{silentLine}</p>}
     </div>
   );
 }

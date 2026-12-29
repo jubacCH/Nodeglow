@@ -9,6 +9,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 
 ## [Unreleased]
 
+### Fixed
+- An expanded incident on the overview no longer shows an empty latency
+  chart when its hosts are down: without any latency in the window it says
+  in one line since when the hosts do not answer, and below a chart with
+  earlier samples it names the minute the answers stopped. The "Rule-based"
+  and "Confirmed" tags appear once, in the row header only while it is
+  closed.
+
 ## [2.1.0-rc.1] - 2026-12-29
 
 Nodeglow is now fully open source: everything, including high availability,

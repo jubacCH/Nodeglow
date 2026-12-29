@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   availabilityScale, changeHref, changeTiles, describeLatency, describeStates, formatDuration,
-  glyphFor, groupFreshness, healthSegments, hostState, incidentDayBars, incidentHostsLabel,
+  glyphFor, groupFreshness, latencySilence, healthSegments, hostState, incidentDayBars, incidentHostsLabel,
   isEmptyInstall, isStale, reachabilityFlipped, sectionError, speedBars, speedLimitHint, speedSourceLabel,
   speedStaleAfterSeconds, stateSegments, syslogLevel, topologyColumns, upcomingView, wanState,
 } from './dashboard';
@@ -288,6 +288,43 @@ describe('describeLatency', () => {
     expect(text).toContain('Median 0.31 ms before the onset');
     expect(text).toContain('Highest 40 ms');
     expect(text).toContain('Failed checks from');
+  });
+});
+
+describe('latencySilence', () => {
+  const base: LatencySection = {
+    incident_id: 7, title: 'Network issue', severity: 'critical', host_ids: [1, 2], host_names: ['a', 'b'],
+    host_count: 2, onset_at: '2026-10-10T14:05:00Z', window_hours: 2, median_before_ms: null, median_since_ms: null,
+    points: [],
+  };
+  const down = (t: string) => ({ t, median_ms: null, max_ms: null, ok: 0, failed: 2 });
+  const up = (t: string) => ({ t, median_ms: 0.4, max_ms: 0.6, ok: 2, failed: 0 });
+
+  it('reports hosts that never answered from their first failed minute', () => {
+    const l = { ...base, points: [down('2026-10-10T14:03:00Z'), down('2026-10-10T14:07:00Z')] };
+    expect(latencySilence(l)).toEqual({ samples: 0, silentSince: '2026-10-10T14:03:00Z' });
+    // Down since before the window: the onset says since when.
+    const old = { ...base, onset_at: '2026-10-10T11:00:00Z', points: l.points };
+    expect(latencySilence(old).silentSince).toBe('2026-10-10T11:00:00Z');
+    expect(describeLatency(l)).toContain('No latency since');
+    expect(describeLatency(l)).not.toContain('Highest');
+  });
+
+  it('marks where answers stopped after earlier samples', () => {
+    const l = { ...base, points: [up('2026-10-10T14:03:00Z'), up('2026-10-10T14:04:00Z'), down('2026-10-10T14:05:00Z'), down('2026-10-10T14:06:00Z')] };
+    expect(latencySilence(l)).toEqual({ samples: 2, silentSince: '2026-10-10T14:05:00Z' });
+    expect(describeLatency(l)).toContain('No answer since');
+  });
+
+  it('stays quiet while the hosts still answer', () => {
+    const l = { ...base, points: [up('2026-10-10T14:03:00Z'), down('2026-10-10T14:05:00Z'), up('2026-10-10T14:06:00Z')] };
+    expect(latencySilence(l)).toEqual({ samples: 2, silentSince: null });
+    expect(latencySilence({ ...base, points: [] })).toEqual({ samples: 0, silentSince: null });
+  });
+
+  it('falls back to the first silent minute without an onset', () => {
+    const l = { ...base, onset_at: null, points: [down('2026-10-10T14:06:00Z')] };
+    expect(latencySilence(l).silentSince).toBe('2026-10-10T14:06:00Z');
   });
 });
 
