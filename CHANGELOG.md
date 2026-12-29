@@ -9,6 +9,8 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 
 ## [Unreleased]
 
+## [2.1.0-rc.1] - 2026-12-29
+
 Nodeglow is now fully open source: everything, including high availability,
 the AI features, multi-tenancy and single sign-on, is licensed under the
 AGPL-3.0-only, with no edition, no license key and nothing locked. For an
@@ -672,6 +674,22 @@ named below:
   Activity, Status: Interfaces, System: Gateways; a non-admin user is
   enough); the full package list is no longer downloaded on every
   collection. Tested against OPNsense 26.7; pfSense not yet.
+- pfSense: every collection failed, because the integration asked the REST
+  API package for `/api/v1/system/info`, an endpoint no version of the
+  package has. It now reads the status, version, host name, interface and
+  gateway endpoints of package v2 (`/api/v2`) and falls back to v1 for older
+  installations; CPU, memory, uptime, interfaces and gateways are shown and
+  alert like OPNsense's (v1 reports no CPU usage or uptime, shown as
+  unknown). A missing REST API package, a wrong password, a section the user
+  may not read and a timeout are named instead of an empty error. Tested
+  against pfSense CE 2.7.2 with package v2.4.3 and v1.9.1. A wrong password
+  or OPNsense API secret no longer gets the misleading hint "No connection"
+  appended. With package v2, a user without the needed REST API privilege
+  is told its name (e.g. `api-v2-status-gateways-get`).
+  An assigned but disabled interface (a spare port) is listed by pfSense
+  as down; it no longer raises "Firewall interface down". Package v2
+  reads this from the interface configuration, which needs the privilege
+  `api-v2-interfaces-get`. The detail page shows it as Disabled.
 - Redfish: power supplies were never read, so a power supply the BMC reports
   as Warning or Critical stayed green; they are now listed on the detail page
   and raise an incident. A fault the BMC reports only in the health rollup
@@ -1413,7 +1431,8 @@ named below:
   sidecar finds the database without a hard-coded container name.
 - Password hashing survives bcrypt 5's 72-byte limit.
 
-[Unreleased]: https://github.com/jubacCH/Nodeglow/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/jubacCH/Nodeglow/compare/v2.1.0-rc.1...HEAD
+[2.1.0-rc.1]: https://github.com/jubacCH/Nodeglow/compare/v2.0.0...v2.1.0-rc.1
 [2.0.0]: https://github.com/jubacCH/Nodeglow/compare/v2.0.0-rc.6...v2.0.0
 [2.0.0-rc.6]: https://github.com/jubacCH/Nodeglow/compare/v2.0.0-rc.5...v2.0.0-rc.6
 [2.0.0-rc.5]: https://github.com/jubacCH/Nodeglow/compare/v2.0.0-rc.4...v2.0.0-rc.5
