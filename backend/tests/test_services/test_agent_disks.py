@@ -135,6 +135,23 @@ async def test_a_critical_volume_opens_one_incident_and_recovery_resolves_it(db)
     assert await _open(db) == []
 
 
+async def test_a_filling_volume_adds_no_timeline_entry_per_run(db):
+    from models.incident import IncidentEvent
+    full = _agent("backup-srv", _reports(None, [_disk("/", 96.4)], N))
+    db.add(full)
+    await db.flush()
+    await _sync(db)
+    for pct in (96.5, 96.7, 97.1):
+        full.disk_states = _reports(full.disk_states, [_disk("/", pct)], 1)
+        assert await _sync(db) == []
+    (incident,) = await _open(db)
+    events = (await db.execute(
+        select(IncidentEvent).where(IncidentEvent.incident_id == incident.id)
+    )).scalars().all()
+    assert len(events) == 1, [e.summary for e in events]
+    assert "96.4 % full" in events[0].summary
+
+
 async def test_a_volume_no_longer_reported_or_a_disabled_agent_resolves_it(db):
     gone = _agent("gone", _reports(None, [_disk("/", 40.0), _disk("/mnt/usb", 99.0)], N))
     off = _agent("off", _reports(None, [_disk("/", 99.0)], N))

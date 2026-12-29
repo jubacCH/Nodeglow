@@ -118,7 +118,7 @@ export function MonitoringTab({
       <SettingsSection
         id="agent-disks"
         title="Agent disks"
-        description="A volume an agent reports above a limit for three reports in a row shows under Needs a look on the overview; above the critical limit an incident opens. 0 turns a limit off."
+        description="A volume an agent reports above a limit for several reports in a row (3 by default) shows under Needs a look on the overview; above the critical limit an incident opens. 0 turns a limit off."
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <NumberField label="Warning (% used)" value={form.agentDiskWarning} onChange={(v) => set('agentDiskWarning', v)} min={0} max={100} />

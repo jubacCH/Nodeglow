@@ -210,6 +210,8 @@ def _condition(agent: Agent, m: dict, critical: int, host_ids: list[int]) -> Con
         f"at or above the critical limit of {critical} %. "
         "Free up space or grow the volume before writes start to fail.",
         host_ids=host_ids,
+        # The fill level changes nearly every run while a volume fills up.
+        refresh_timeline=False,
     )
 
 

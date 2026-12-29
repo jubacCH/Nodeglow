@@ -529,8 +529,8 @@ Every agent reports the use of its volumes with each heartbeat. Two limits in
   once the volume is below the critical limit again, once the agent no longer
   reports the volume, or once the agent is disabled or removed.
 
-Both take three reports in a row (the setting `agent_service_fail_reports`,
-shared with watched services), so a short peak does not alert, and recovery
+Both take three reports in a row by default (the setting
+`agent_service_fail_reports`, shared with watched services), so a short peak does not alert, and recovery
 takes as many reports below the critical limit, so a volume around the limit
 does not open and close incidents. While the agent's host is in maintenance no
 new incident opens; one already open stays. Optical media, disk images,
