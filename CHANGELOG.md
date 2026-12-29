@@ -652,6 +652,16 @@ named below:
   with it, so the other web check stays on its default. After a rollback to
   2.0.0, TCP checks of discovered ports monitored under this version can be
   removed on the host's checks card only, not from the discovered ports list.
+- OPNsense: hostname, CPU, memory and uptime were always 0 or "unknown",
+  because they were read from an answer that does not carry them, so the CPU
+  and memory alerts could never fire; interfaces were fetched but never
+  shown. They now come from the system, activity and interface endpoints of
+  the OPNsense API, the detail page lists the assigned interfaces and the
+  gateways, an interface without link raises an incident, a gateway the
+  monitor reports down a critical one and packet loss or delay a warning. A
+  wrong key or secret and a key whose user may not read a section are named;
+  the full package list is no longer downloaded on every collection. Tested
+  against OPNsense 26.7; pfSense not yet.
 - Redfish: power supplies were never read, so a power supply the BMC reports
   as Warning or Critical stayed green; they are now listed on the detail page
   and raise an incident. A fault the BMC reports only in the health rollup
