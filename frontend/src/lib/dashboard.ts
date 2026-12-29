@@ -447,28 +447,41 @@ export function upcomingView(item: UpcomingItem, now: number): UpcomingView {
 
 // ── Latency card ─────────────────────────────────────────────────────────
 
-/** Text alternative for the latency chart. */
-export function describeLatency(l: LatencySection): string {
+/** Text alternative for the latency chart. `now` decides whether times carry a date. */
+export function describeLatency(l: LatencySection, now: number): string {
   const who = `${l.host_count} host${l.host_count === 1 ? '' : 's'} of incident #${l.incident_id}`;
   const parts = [`Latency of ${who}, last ${l.window_hours} h, per minute.`];
   if (!l.points.length) return `${parts[0]} No checks in this window.`;
   const { samples, silentSince } = latencySilence(l);
-  if (!samples) return `${parts[0]} No latency${silentSince ? ` since ${formatClock(silentSince)}` : ''}: the hosts do not answer.`;
-  if (l.median_before_ms !== null) parts.push(`Median ${fmtMs(l.median_before_ms)} ms before the onset at ${formatClock(l.onset_at)}.`);
+  if (!samples) {
+    const many = l.host_count !== 1;
+    return `${parts[0]} ${silentSince ? latencySilenceText(l, silentSince, now) : `No latency samples for ${many ? 'these hosts' : 'this host'}.`}`;
+  }
+  if (l.median_before_ms !== null) parts.push(`Median ${fmtMs(l.median_before_ms)} ms before the onset at ${formatWhen(l.onset_at, now)}.`);
   if (l.median_since_ms !== null) parts.push(`Median ${fmtMs(l.median_since_ms)} ms since.`);
   const maxes = l.points.map((p) => p.max_ms).filter((v): v is number => v !== null);
   if (maxes.length) parts.push(`Highest ${fmtMs(Math.max(...maxes))} ms.`);
   const firstFail = l.points.find((p) => p.failed > 0);
-  if (firstFail) parts.push(`Failed checks from ${formatClock(firstFail.t)}.`);
-  if (silentSince) parts.push(`No answer since ${formatClock(silentSince)}.`);
+  if (firstFail) parts.push(`Failed checks from ${formatWhen(firstFail.t, now)}.`);
+  if (silentSince) parts.push(latencySilenceText(l, silentSince, now));
   return parts.join(' ');
+}
+
+/**
+ * "No latency since 20:10: the 3 hosts do not answer." The time carries the
+ * date when it is not today (the onset can lie days back).
+ */
+export function latencySilenceText(l: Pick<LatencySection, 'host_count'>, silentSince: string, now: number): string {
+  const who = l.host_count === 1 ? 'the host does not answer' : `the ${l.host_count} hosts do not answer`;
+  return `No latency since ${formatWhen(silentSince, now)}: ${who}.`;
 }
 
 /**
  * Where the incident's hosts stopped answering. `samples` counts minutes with
  * a latency value; `silentSince` is the first minute of the trailing run
  * without one in which checks failed (null while the hosts still answer).
- * With no sample at all it is the onset if that lies before the window.
+ * With no sample at all it is the onset if that lies before the first
+ * point, i.e. the hosts were already silent when the window began.
  */
 export function latencySilence(l: Pick<LatencySection, 'points' | 'onset_at'>): { samples: number; silentSince: string | null } {
   const has = (p: LatencySection['points'][number]) => p.median_ms !== null || p.max_ms !== null;
