@@ -10,8 +10,6 @@ asyncssh==2.25.0
 # Id token verification for single sign-on (owner decision 5, SSO spec).
 PyJWT==2.15.1
 httpx==0.29.0
-# WebSocket client for the TrueNAS JSON-RPC API (TrueNAS 25.04 and later).
-websockets==17.4
 asyncpg==0.32.0
 bcrypt==5.1.0
 aiosmtplib==5.1.3

@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
-import socket
+import os
 import ssl
+import struct
 from urllib.parse import urlsplit
 
-from websockets.asyncio.client import connect as ws_connect
-from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
-
-from utils.net_safety import _checked_addresses, connection_reason, safe_async_client
+from utils.net_safety import checked_addresses, connection_reason, safe_async_client
 
 from integrations._base import Alert, BaseIntegration, CollectorResult, ConfigField, Threshold
 
@@ -54,24 +54,140 @@ _NEEDS_USER = ("This TrueNAS needs the user the API key belongs to: enter it und
                "\"API key user\" (e.g. truenas_admin)")
 
 
-async def _guarded_socket(host: str, port: int, timeout: float) -> socket.socket:
-    """A connected TCP socket to ``host``, after the same outbound checks the
-    HTTP client applies (no loopback, link-local or metadata addresses)."""
-    loop = asyncio.get_running_loop()
-    last: Exception | None = None
-    for addr in await _checked_addresses(host, port):
-        family = socket.AF_INET6 if addr.version == 6 else socket.AF_INET
-        sock = socket.socket(family, socket.SOCK_STREAM)
-        sock.setblocking(False)
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+_WS_MAX_MESSAGE = 32 * 1024 * 1024
+
+
+class _WsClosed(Exception):
+    """The server closed the WebSocket."""
+
+
+class _WebSocket:
+    """A minimal RFC 6455 client: text messages, ping/pong, close.
+
+    The collector pack the probe runs ships only the standard library and
+    httpx, so no WebSocket package; TrueNAS needs no more than this (no
+    extensions are offered, so frames are never compressed).
+    """
+
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        self._reader = reader
+        self._writer = writer
+
+    @classmethod
+    async def open(cls, host: str, port: int, path: str, ssl_ctx: ssl.SSLContext | None,
+                   timeout: float) -> "_WebSocket":
+        """Connect to a checked address of ``host`` (the same outbound checks
+        as the HTTP client: no loopback, link-local or metadata addresses),
+        start TLS for ``host`` and do the opening handshake."""
+        last: BaseException | None = None
+        for addr in await checked_addresses(host, port):
+            try:
+                reader, writer = await asyncio.wait_for(asyncio.open_connection(
+                    str(addr), port, ssl=ssl_ctx,
+                    server_hostname=host if ssl_ctx else None), timeout)
+                break
+            except (OSError, asyncio.TimeoutError) as exc:
+                last = exc
+        else:
+            if isinstance(last, asyncio.TimeoutError):
+                raise TimeoutError(f"connection to {host}:{port} timed out") from last
+            raise last or OSError(f"no address for {host}")
+        ws = cls(reader, writer)
         try:
-            await asyncio.wait_for(loop.sock_connect(sock, (str(addr), port)), timeout)
-            return sock
-        except (OSError, asyncio.TimeoutError) as exc:
-            sock.close()
-            last = exc
-    if isinstance(last, asyncio.TimeoutError):
-        raise TimeoutError(f"connection to {host}:{port} timed out") from last
-    raise last or OSError(f"no address for {host}")
+            await asyncio.wait_for(ws._handshake(host, port, path), timeout)
+        except BaseException:
+            writer.close()
+            raise
+        return ws
+
+    async def _handshake(self, host: str, port: int, path: str) -> None:
+        key = base64.b64encode(os.urandom(16)).decode()
+        netloc = f"[{host}]" if ":" in host else host
+        if port != 443:
+            netloc += f":{port}"
+        self._writer.write((
+            f"GET {path} HTTP/1.1\r\nHost: {netloc}\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\nUser-Agent: Nodeglow\r\n\r\n").encode())
+        await self._writer.drain()
+        head = await self._reader.readuntil(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        parts = lines[0].split(" ", 2)
+        status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+        if status != 101:
+            raise _HandshakeStatus(status)
+        headers = {}
+        for line in lines[1:]:
+            name, _, value = line.partition(":")
+            headers[name.strip().lower()] = value.strip()
+        expected = base64.b64encode(hashlib.sha1((key + _WS_GUID).encode()).digest()).decode()
+        if headers.get("sec-websocket-accept") != expected:
+            raise TruenasError("TrueNAS WebSocket handshake failed (bad Sec-WebSocket-Accept)")
+
+    async def _send_frame(self, opcode: int, payload: bytes) -> None:
+        mask = os.urandom(4)
+        n = len(payload)
+        if n < 126:
+            head = struct.pack("!BB", 0x80 | opcode, 0x80 | n)
+        elif n < 1 << 16:
+            head = struct.pack("!BBH", 0x80 | opcode, 0x80 | 126, n)
+        else:
+            head = struct.pack("!BBQ", 0x80 | opcode, 0x80 | 127, n)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self._writer.write(head + mask + masked)
+        await self._writer.drain()
+
+    async def send(self, text: str) -> None:
+        await self._send_frame(0x1, text.encode())
+
+    async def recv(self) -> str:
+        parts: list[bytes] = []
+        size = 0
+        while True:
+            b1, b2 = await self._reader.readexactly(2)
+            fin, opcode = b1 & 0x80, b1 & 0x0F
+            n = b2 & 0x7F
+            if n == 126:
+                n = struct.unpack("!H", await self._reader.readexactly(2))[0]
+            elif n == 127:
+                n = struct.unpack("!Q", await self._reader.readexactly(8))[0]
+            mask = await self._reader.readexactly(4) if b2 & 0x80 else None
+            if size + n > _WS_MAX_MESSAGE:
+                raise TruenasError("TrueNAS sent a message larger than 32 MB")
+            payload = await self._reader.readexactly(n)
+            if mask:
+                payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+            if opcode == 0x8:  # close
+                code = struct.unpack("!H", payload[:2])[0] if len(payload) >= 2 else 1005
+                raise _WsClosed(f"TrueNAS closed the connection ({code} "
+                                f"{payload[2:].decode(errors='replace')})".strip())
+            if opcode == 0x9:  # ping
+                await self._send_frame(0xA, payload)
+                continue
+            if opcode == 0xA:  # pong
+                continue
+            parts.append(payload)
+            size += n
+            if fin:
+                return b"".join(parts).decode()
+
+    async def close(self) -> None:
+        try:
+            await self._send_frame(0x8, struct.pack("!H", 1000))
+        except Exception:
+            pass
+        self._writer.close()
+        try:
+            await asyncio.wait_for(self._writer.wait_closed(), 2)
+        except Exception:
+            pass
+
+
+class _HandshakeStatus(Exception):
+    def __init__(self, status: int):
+        self.status = status
+        super().__init__(f"HTTP {status}")
 
 
 class _RpcSession:
@@ -114,30 +230,17 @@ class TruenasAPI:
 
     async def _connect(self, url, timeout: float):
         """Open the WebSocket to /api/current (separate so tests can fake it)."""
-        host = url.hostname or ""
-        port = url.port or 443
         ctx = ssl.create_default_context()
         if not self.verify_ssl:
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
-        sock = await _guarded_socket(host, port, timeout)
-        netloc = f"[{host}]" if ":" in host else host
-        if url.port:
-            netloc += f":{url.port}"
         try:
-            return await ws_connect(
-                f"wss://{netloc}{url.path.rstrip('/')}/api/current", sock=sock, ssl=ctx,
-                server_hostname=host, proxy=None, open_timeout=timeout,
-                max_size=32 * 1024 * 1024, compression=None)
-        except InvalidStatus as exc:
-            sock.close()
-            if exc.response.status_code == 404:
+            return await _WebSocket.open(url.hostname or "", url.port or 443,
+                                         f"{url.path.rstrip('/')}/api/current", ctx, timeout)
+        except _HandshakeStatus as exc:
+            if exc.status == 404:
                 raise _NoJsonRpc() from exc
-            raise TruenasError(
-                f"TrueNAS WebSocket API answered HTTP {exc.response.status_code}") from exc
-        except BaseException:
-            sock.close()
-            raise
+            raise TruenasError(f"TrueNAS WebSocket API answered HTTP {exc.status}") from exc
 
     async def _login(self, rpc: _RpcSession) -> None:
         if self.username:
@@ -250,8 +353,9 @@ class TruenasAPI:
             raise
         except _RpcError as exc:
             raise TruenasError(f"TrueNAS {exc.method} failed: {exc.reason}") from exc
-        except (InvalidHandshake, ConnectionClosed) as exc:
-            raise TruenasError(f"TrueNAS WebSocket API failed: {exc}") from exc
+        except (_WsClosed, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
+            raise TruenasError(f"TrueNAS WebSocket API failed: "
+                               f"{exc or 'connection closed'}") from exc
         except Exception as exc:
             reason = connection_reason(exc)
             if reason is None and isinstance(exc, (TimeoutError, asyncio.TimeoutError)):

@@ -297,6 +297,13 @@ async def _checked_addresses(host: str, port: int, *, public_only: bool = False)
     return addrs
 
 
+async def checked_addresses(host: str, port: int, *, public_only: bool = False) -> list:
+    """The addresses of ``host`` a non-HTTP client may connect to, after the
+    same checks the guarded HTTP client applies (raises ``httpcore.ConnectError``
+    for a blocked or unresolvable name). Connect to these, not to the name."""
+    return await _checked_addresses(host, port, public_only=public_only)
+
+
 class GuardedAsyncTransport(httpx.AsyncHTTPTransport):
     """``httpx.AsyncHTTPTransport`` that applies the SSRF guard on connect.
 
