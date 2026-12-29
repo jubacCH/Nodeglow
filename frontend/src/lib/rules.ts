@@ -124,3 +124,29 @@ export function conditionLabel(rule: Pick<AlertRule, 'field_path' | 'operator' |
   const sym = op?.symbol ?? rule.operator;
   return needsThreshold(rule.operator) ? `${rule.field_path} ${sym} ${rule.threshold ?? ''}`.trim() : `${rule.field_path} ${sym}`;
 }
+
+/** What a negated operator means for each item of a `*` path. */
+const NEGATED_ITEM_TEXT: Record<string, string> = {
+  ne: 'equals the threshold',
+  not_contains: 'contains the threshold',
+  not_regex: 'matches the pattern',
+};
+
+/** True for paths such as `disks.*.temp`, where `*` stands for every list item. */
+export function hasWildcard(path: string): boolean {
+  return path.split('.').includes('*');
+}
+
+/** How the server reads a `*` path with this operator; null without `*`. */
+export function wildcardHint(path: string, operator: string): string | null {
+  if (!hasWildcard(path)) return null;
+  const negated = NEGATED_ITEM_TEXT[operator];
+  return negated
+    ? `* checks every list item: triggers only when no item ${negated}.`
+    : '* checks every list item: triggers when any item meets the condition.';
+}
+
+/** Field picker label: `disks.*.temp (number, each list item)`. */
+export function fieldOptionLabel(path: string, type: string): string {
+  return hasWildcard(path) ? `${path} (${type}, each list item)` : `${path} (${type})`;
+}

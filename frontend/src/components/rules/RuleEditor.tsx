@@ -9,7 +9,8 @@ import { Modal } from '@/components/ui/Modal';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { api, apiErrorMessage, get, post } from '@/lib/api';
 import {
-  DEFAULT_RULE_FORM, NOTIFY_CHANNELS, OPERATORS, SEVERITIES, needsThreshold, ruleFormData, ruleToForm, validateRule,
+  DEFAULT_RULE_FORM, NOTIFY_CHANNELS, OPERATORS, SEVERITIES, fieldOptionLabel, needsThreshold, ruleFormData, ruleToForm,
+  validateRule, wildcardHint,
   type RuleFormState,
 } from '@/lib/rules';
 import type { AlertRule } from '@/types';
@@ -30,6 +31,7 @@ interface TestResult {
   current_value: unknown;
   would_trigger: boolean;
   detail: string;
+  items_checked?: number;
 }
 
 function display(v: unknown) {
@@ -84,6 +86,7 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
   const selectedSource = sources.data?.find((s) => s.type === form.source_type);
   const fieldOptions = fields.data ?? [];
   const selectedField = fieldOptions.find((f) => f.path === form.field_path);
+  const anyItemHint = wildcardHint(form.field_path, form.operator);
   const thresholdOn = needsThreshold(form.operator);
 
   function update<K extends keyof RuleFormState>(key: K, value: RuleFormState[K]) {
@@ -186,16 +189,16 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
             label="Field"
             required
             error={shown.field_path}
-            hint={selectedField && selectedField.value != null ? <>Current value: <span className="font-mono text-fg-2">{display(selectedField.value)}</span></> : undefined}
+            hint={anyItemHint ?? (selectedField && selectedField.value != null ? <>Current value: <span className="font-mono text-fg-2">{display(selectedField.value)}</span></> : undefined)}
           >
             <Select value={form.field_path} onChange={(e) => update('field_path', e.target.value)}>
               <option value="">Select a field…</option>
-              {fieldOptions.map((f) => <option key={f.path} value={f.path}>{f.path} ({f.type})</option>)}
+              {fieldOptions.map((f) => <option key={f.path} value={f.path}>{fieldOptionLabel(f.path, f.type)}</option>)}
             </Select>
           </Field>
         ) : (
-          <Field label="Field" required error={shown.field_path} hint={form.source_type ? 'No sample data yet — enter the field path by hand.' : undefined}>
-            <Input type="text" className="font-mono" placeholder="e.g. cpu_pct or data.temperature" value={form.field_path} onChange={(e) => update('field_path', e.target.value)} />
+          <Field label="Field" required error={shown.field_path} hint={anyItemHint ?? (form.source_type ? 'No sample data yet — enter the field path by hand.' : undefined)}>
+            <Input type="text" className="font-mono" placeholder="e.g. cpu_pct or disks.*.temp" value={form.field_path} onChange={(e) => update('field_path', e.target.value)} />
           </Field>
         )}
 
@@ -240,7 +243,7 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
           </div>
         </fieldset>
 
-        <Field label="Message template" hint="Optional. Placeholders: {name}, {field}, {value}, {threshold}.">
+        <Field label="Message template" hint="Optional. Placeholders: {name}, {field}, {path} (matching item, e.g. disks.2.temp), {value}, {threshold}, {source}.">
           <Textarea
             rows={2}
             className="resize-y font-mono"
@@ -258,7 +261,7 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
               {testResult.would_trigger ? 'Would trigger now' : 'Would not trigger now'}
             </p>
             <p className="mt-0.5 font-mono text-meta text-fg-2 wrap-anywhere">{testResult.detail}</p>
-            {testResult.current_value != null && (
+            {testResult.current_value != null && (testResult.items_checked ?? 1) <= 1 && (
               <p className="mt-0.5 text-meta text-fg-2">Current value: <span className="font-mono">{display(testResult.current_value)}</span></p>
             )}
           </div>
