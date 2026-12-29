@@ -1149,6 +1149,19 @@ answers again; both notify. Hosts behind a parent that is down are listed in
 one `upstream_failure` incident, and three or more hosts down at once in one
 subnet in one `multi_host_down` incident, instead of one incident each.
 
+That incident is titled "Network issue" only when at least half of the hosts
+checked in the /24 are down. A few hosts down in a subnet that otherwise
+answers are "Multiple hosts down in …". Both are critical, like a single host
+down, and notify once when the incident opens. If the outage spreads to half
+of the subnet (or shrinks again), the same incident changes its title and adds
+a timeline entry with the new count; it does not notify again. A host whose
+address answers is never counted as part of a network outage: another host on
+the same address is up, or its failing checks got an answer (connection
+refused, an HTTP status, a missing keyword, a certificate error). It gets its
+own `host_down` incident. Every failed check needs such an answer, and only
+the core's own checks count: hosts checked by a probe or an agent are always
+part of the outage when they are down.
+
 ### Health at a glance
 
 ```bash

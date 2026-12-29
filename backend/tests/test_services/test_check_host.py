@@ -218,3 +218,28 @@ async def test_check_host_offline_no_port_error():
         online, port_error, latency, detail = await check_host(host)
     assert online is False
     assert port_error is False  # offline hosts don't get port_error
+
+
+@pytest.mark.asyncio
+async def test_tcp_check_tells_a_closed_port_from_no_answer():
+    """A refused connection is named as such: the address answered (#245)."""
+    import asyncio
+    import socket
+    from unittest.mock import patch as _patch
+
+    from utils.ping import check_tcp
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        closed_port = sock.getsockname()[1]
+    res = await check_tcp("127.0.0.1", closed_port)
+    assert res[0] is False
+    assert res.reason == "connection refused"
+
+    async def never(*_a, **_k):
+        await asyncio.sleep(10)
+
+    with _patch("utils.ping.asyncio.open_connection", new=never):
+        res = await check_tcp("192.0.2.1", 80, timeout=0.05)
+    assert res[0] is False
+    assert res.reason == "timeout after 0.05s"
