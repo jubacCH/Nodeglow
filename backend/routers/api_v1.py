@@ -26,7 +26,7 @@ from models.audit import AuditLog
 from models.base import get_db
 from models.incident import Incident, IncidentEvent
 from models.integration import IntegrationConfig, Snapshot
-from services.clickhouse_client import query as ch_query, _where_clauses as ch_where
+from services.clickhouse_client import query as ch_query, query_syslog_messages, syslog_sources
 from ratelimit import rate_limit
 from services import ping as ping_svc
 from services import snapshot as snap_svc
@@ -2272,41 +2272,56 @@ async def syslog_stats(
     return result
 
 
+def _syslog_since(hours: int, minutes: int | None) -> datetime:
+    """Start of a syslog window: ``minutes`` wins over ``hours`` when given."""
+    span = timedelta(minutes=minutes) if minutes is not None else timedelta(hours=hours)
+    return datetime.utcnow() - span
+
+
+def _naive_utc(value: datetime | None) -> datetime | None:
+    if value is None or value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _iso_utc(value) -> str:
+    return (value.isoformat() + "Z") if hasattr(value, "isoformat") else str(value)
+
+
 @router.get("/syslog", summary="Query syslog messages")
 async def query_syslog(
     db: AsyncSession = Depends(get_db),
     _key: ApiKey = Depends(require_api_key),
     host_id: int = Query(None, description="Filter by host ID"),
+    hostname: str = Query(None, max_length=255, description="Exact sender hostname"),
     severity: int = Query(None, ge=0, le=7, description="Max severity (0=emergency, 7=debug)"),
-    search: str = Query(None, description="Full-text search"),
+    search: str = Query(None, max_length=500, description="Full-text search"),
     hours: int = Query(24, ge=1, le=720),
+    minutes: int = Query(None, ge=1, le=43200, description="Time range in minutes; overrides hours"),
+    before: datetime = Query(
+        None, description="Paging cursor (ISO 8601): the timestamp of the last "
+        "message received so far; returns messages received at or before it",
+    ),
+    skip: int = Query(
+        0, ge=0, le=100000, description="With before: how many messages received "
+        "so far carry exactly that timestamp, so they are not returned again",
+    ),
     limit: int = Query(100, ge=1, le=1000),
 ):
-    since = datetime.utcnow() - timedelta(hours=hours)
-    where, params = ch_where(
-        since,
-        sev=None,
+    rows = await query_syslog_messages(
+        _syslog_since(hours, minutes),
+        before=_naive_utc(before),
+        skip=skip,
+        max_severity=severity,
+        hostname=hostname or "",
         host_id=host_id,
         q=search or "",
-    )
-    extra = ""
-    if severity is not None:
-        extra = f" AND severity <= {int(severity)}"
-
-    rows = await ch_query(
-        f"""SELECT timestamp, received_at, source_ip, hostname, facility, severity,
-                   app_name, message, host_id, tags, noise_score,
-                   extracted_fields, geo_country, geo_city
-            FROM syslog_messages
-            WHERE {where}{extra}
-            ORDER BY received_at DESC
-            LIMIT {int(limit)}""",
-        params,
+        limit=limit,
     )
     return [
         {
-            "timestamp": (r["received_at"].isoformat() + "Z") if hasattr(r["received_at"], "isoformat") else str(r["received_at"]),
-            "original_timestamp": (r["timestamp"].isoformat() + "Z") if hasattr(r["timestamp"], "isoformat") else str(r["timestamp"]),
+            "timestamp": _iso_utc(r["received_at"]),
+            "original_timestamp": _iso_utc(r["timestamp"]),
             "source_ip": r["source_ip"],
             "hostname": r["hostname"],
             "facility": r["facility"],
@@ -2322,6 +2337,23 @@ async def query_syslog(
         }
         for r in rows
     ]
+
+
+@router.get("/syslog/sources", summary="Hostnames that sent syslog in a time range")
+async def list_syslog_sources(
+    db: AsyncSession = Depends(get_db),
+    _key: ApiKey = Depends(require_api_key),
+    hours: int = Query(24, ge=1, le=720),
+    minutes: int = Query(None, ge=1, le=43200, description="Time range in minutes; overrides hours"),
+):
+    rows, truncated = await syslog_sources(_syslog_since(hours, minutes))
+    return {
+        "sources": [
+            {"hostname": r["hostname"], "host_id": r["host_id"] or None, "messages": int(r["messages"])}
+            for r in rows
+        ],
+        "truncated": truncated,
+    }
 
 
 @router.get("/syslog/intelligence", summary="Syslog intelligence summary")

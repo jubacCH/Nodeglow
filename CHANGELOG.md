@@ -565,6 +565,15 @@ named below:
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- The Logs page searched only the newest 200 messages, so on a busy
+  installation a line from an hour ago could not be found. Search, host,
+  severity and a new time range (15 minutes to 30 days) are now applied by
+  the server, older messages load page by page, and the host filter lists
+  every sender of the range (`/api/v1/syslog` gained `minutes`, `hostname`,
+  `before` and `skip`; new `/api/v1/syslog/sources`). The search box now
+  matches the message text only, no longer the hostname: pick the sender in
+  the Host filter instead. While older pages are shown, the list no longer
+  refreshes itself every 10 seconds; use Refresh.
 - Discovered ports, the Discovery page, the alert rule list ("last
   triggered"), the syslog template browser and the dashboard's recent
   incidents showed times off by the browser's UTC offset: east of UTC a port

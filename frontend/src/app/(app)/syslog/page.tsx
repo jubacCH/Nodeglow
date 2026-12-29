@@ -17,10 +17,22 @@ import { Field, Input, Select } from '@/components/ui/Field';
 import { QueryErrorState, StaleDataBanner, formatAsOf } from '@/components/ui/QueryState';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { TBody, THead, Table, TableContainer, Td, Th, Tr } from '@/components/ui/Table';
-import { useSyslog } from '@/hooks/queries/useSyslog';
+import { useSyslog, useSyslogSources } from '@/hooks/queries/useSyslog';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import type { SyslogMessage } from '@/types';
 
-const LIMIT = 200;
+const PAGE_SIZE = 200;
+
+/** Time ranges of the Logs page, in minutes. The API accepts up to 30 days. */
+const RANGES: { minutes: number; label: string; phrase: string }[] = [
+  { minutes: 15, label: 'Last 15 minutes', phrase: 'the last 15 min' },
+  { minutes: 60, label: 'Last hour', phrase: 'the last hour' },
+  { minutes: 360, label: 'Last 6 hours', phrase: 'the last 6 h' },
+  { minutes: 1440, label: 'Last 24 hours', phrase: 'the last 24 h' },
+  { minutes: 10080, label: 'Last 7 days', phrase: 'the last 7 days' },
+  { minutes: 43200, label: 'Last 30 days', phrase: 'the last 30 days' },
+];
+const DEFAULT_RANGE = 1440;
 
 type SortKey = 'timestamp' | 'severity' | 'hostname';
 type SortDir = 'asc' | 'desc';
@@ -35,22 +47,36 @@ export default function SyslogPage() {
   const [search, setSearch] = useState('');
   const [selectedSeverity, setSelectedSeverity] = useState<string | undefined>(undefined);
   const [selectedHost, setSelectedHost] = useState<string>('');
+  const [rangeMinutes, setRangeMinutes] = useState<number>(DEFAULT_RANGE);
   const [liveEnabled, setLiveEnabled] = useState(false);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('timestamp');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
 
-  const { data: messages, isLoading, isError, error, refetch, dataUpdatedAt } = useSyslog({
+  // Search, host, severity and time range are applied by the server, so the
+  // search reaches every stored message in the range, not just one page.
+  const debouncedSearch = useDebouncedValue(search.trim(), 300);
+  const {
+    data, isLoading, isError, error, refetch, dataUpdatedAt, isFetching, isPlaceholderData,
+    hasNextPage, fetchNextPage, isFetchingNextPage,
+  } = useSyslog({
     severity: selectedSeverity,
-    limit: LIMIT,
+    hostname: selectedHost || undefined,
+    search: debouncedSearch || undefined,
+    minutes: rangeMinutes,
+    pageSize: PAGE_SIZE,
   });
+  const messages = useMemo(() => data?.pages.flat(), [data]);
+  const range = RANGES.find((r) => r.minutes === rangeMinutes) ?? RANGES[3];
 
-  // Unique hosts for the filter dropdown (from the loaded messages only).
+  // Every sender of the time range, so a quiet host can be picked although
+  // none of its messages is among the newest ones.
+  const { data: sources } = useSyslogSources(rangeMinutes);
   const hosts = useMemo(() => {
-    if (!messages) return [];
-    const s = new Set(messages.map((m) => m.hostname));
-    return Array.from(s).sort();
-  }, [messages]);
+    const names = new Set((sources?.sources ?? []).map((s) => s.hostname).filter(Boolean));
+    if (selectedHost) names.add(selectedHost);
+    return Array.from(names).sort();
+  }, [sources, selectedHost]);
 
   // Key every message once, then filter + sort.
   const keyed = useMemo(() => {
@@ -65,13 +91,7 @@ export default function SyslogPage() {
   }, [messages]);
 
   const filtered = useMemo(() => {
-    const q = search.toLowerCase();
-    const result = keyed.filter(({ msg: m }) => {
-      if (q && !m.message.toLowerCase().includes(q) && !m.hostname.toLowerCase().includes(q)) return false;
-      if (selectedHost && m.hostname !== selectedHost) return false;
-      return true;
-    });
-    return [...result].sort((x, y) => {
+    return [...keyed].sort((x, y) => {
       const a = x.msg;
       const b = y.msg;
       let cmp = 0;
@@ -80,7 +100,7 @@ export default function SyslogPage() {
       else if (sortKey === 'hostname') cmp = a.hostname.localeCompare(b.hostname);
       return sortDir === 'asc' ? cmp : -cmp;
     });
-  }, [keyed, search, selectedHost, sortKey, sortDir]);
+  }, [keyed, sortKey, sortDir]);
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) {
@@ -92,10 +112,15 @@ export default function SyslogPage() {
   }
 
   const sortOf = (key: SortKey) => (sortKey === key ? sortDir : 'none');
-  const hasFilters = Boolean(search || selectedSeverity !== undefined || selectedHost);
-  const resetFilters = () => { setSearch(''); setSelectedSeverity(undefined); setSelectedHost(''); };
+  const hasFilters = Boolean(search || selectedSeverity !== undefined || selectedHost || rangeMinutes !== DEFAULT_RANGE);
+  const resetFilters = () => {
+    setSearch(''); setSelectedSeverity(undefined); setSelectedHost(''); setRangeMinutes(DEFAULT_RANGE);
+  };
   const asOf = formatAsOf(dataUpdatedAt);
   const loadedCount = messages?.length ?? 0;
+  const pagesLoaded = data?.pages.length ?? 0;
+  // A new filter is on its way; the rows shown still belong to the old one.
+  const updating = isFetching && isPlaceholderData;
 
   return (
     <div>
@@ -103,7 +128,7 @@ export default function SyslogPage() {
         title="Logs"
         description={
           <>
-            Latest {LIMIT} syslog messages from all sources
+            Syslog messages from all sources, newest first
             {asOf && <> · Updated {asOf}</>}
           </>
         }
@@ -142,16 +167,26 @@ export default function SyslogPage() {
       <SyslogLiveTail enabled={liveEnabled} severity={selectedSeverity} />
 
       {/* Filters */}
-      <div role="search" aria-label="Filter log messages" className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_200px_200px]">
+      <div role="search" aria-label="Filter log messages" className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_180px_180px_180px]">
         <Field label="Search">
           <Input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Message text or host…"
+            placeholder="Message text…"
           />
         </Field>
-        <Field label="Host">
+        <Field label="Time range">
+          <Select value={rangeMinutes} onChange={(e) => setRangeMinutes(Number(e.target.value))}>
+            {RANGES.map((r) => (
+              <option key={r.minutes} value={r.minutes}>{r.label}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field
+          label="Host"
+          hint={sources?.truncated ? `First ${sources.sources.length} senders by name; narrow the time range to see others.` : undefined}
+        >
           <Select value={selectedHost} onChange={(e) => setSelectedHost(e.target.value)}>
             <option value="">All hosts</option>
             {hosts.map((h) => (
@@ -173,13 +208,23 @@ export default function SyslogPage() {
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-meta text-fg-3">
         <p aria-live="polite">
-          {messages
-            ? <>Showing <span className="num text-fg-2">{filtered.length}</span> of <span className="num text-fg-2">{loadedCount}</span> loaded messages. Search and host filter only cover these {loadedCount}.</>
-            : ' '}
+          {updating
+            ? 'Updating…'
+            : messages
+              ? hasNextPage
+                ? <>Newest <span className="num text-fg-2">{loadedCount}</span> messages in {range.phrase}. Older ones load at the end of the list.</>
+                : <><span className="num text-fg-2">{loadedCount}</span> {loadedCount === 1 ? 'message' : 'messages'} in {range.phrase}.</>
+              : ' '}
+          {pagesLoaded > 1 && !updating && <> Automatic refresh is paused while older messages are shown.</>}
         </p>
-        {hasFilters && (
-          <Button variant="ghost" size="sm" onClick={resetFilters}>Reset filters</Button>
-        )}
+        <span className="flex gap-2">
+          {pagesLoaded > 1 && (
+            <Button variant="ghost" size="sm" onClick={() => refetch()} disabled={isFetching}>Refresh</Button>
+          )}
+          {hasFilters && (
+            <Button variant="ghost" size="sm" onClick={resetFilters}>Reset filters</Button>
+          )}
+        </span>
       </div>
 
       {isError && messages && <StaleDataBanner error={error} onRetry={refetch} updatedAt={dataUpdatedAt} />}
@@ -195,7 +240,7 @@ export default function SyslogPage() {
               variant="no-results"
               icon={SearchX}
               title="No messages match these filters"
-              description={`Only the latest ${loadedCount} messages are searched. Widen the severity or clear the search.`}
+              description={`Nothing in ${range.phrase} matches. ${rangeMinutes < RANGES[RANGES.length - 1].minutes ? 'Choose a longer time range, widen' : 'Widen'} the severity or clear the search.`}
               action={<Button variant="secondary" size="sm" onClick={resetFilters}>Reset filters</Button>}
             />
           ) : (
@@ -209,7 +254,7 @@ export default function SyslogPage() {
           )
         ) : (
           <TableContainer maxHeight="calc(100vh - 300px)" className="min-h-[240px]">
-            <Table density="compact" aria-label="Log messages" aria-busy={isLoading || undefined}>
+            <Table density="compact" aria-label="Log messages" aria-busy={isLoading || updating || undefined}>
               <THead sticky>
                 <Tr>
                   <Th className="w-[1%]"><span className="sr-only">Details</span></Th>
@@ -297,6 +342,13 @@ export default function SyslogPage() {
                 })}
               </TBody>
             </Table>
+            {hasNextPage && (
+              <div className="flex justify-center border-t border-border p-3">
+                <Button variant="secondary" size="sm" onClick={() => fetchNextPage()} disabled={isFetchingNextPage}>
+                  {isFetchingNextPage ? 'Loading…' : `Load ${PAGE_SIZE} older messages`}
+                </Button>
+              </div>
+            )}
           </TableContainer>
         )}
       </Card>
