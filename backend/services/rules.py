@@ -370,7 +370,8 @@ async def _fire_rule(db: AsyncSession, rule: AlertRule, value, now: datetime):
                 source_label = f"{rule.source_type}/{cfg}"
 
     op_label = OPERATORS.get(rule.operator, ("?",))[0]
-    detail = f"{rule.field_path} = {value} ({op_label} {rule.threshold or ''}) on {source_label}"
+    condition = f"{op_label} {rule.threshold}" if rule.threshold else op_label
+    detail = f"{rule.field_path} = {value} ({condition}) on {source_label}"
     if rule.message_template:
         message = rule.message_template.format(
             value=value, field=rule.field_path, source=source_label,

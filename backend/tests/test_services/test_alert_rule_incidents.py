@@ -59,6 +59,8 @@ async def test_ping_rule_opens_one_incident_for_the_host(db):
     assert notify.call_args.args[0] == "🔴 Incident: Rule: Printer offline"
     assert notify.call_args.kwargs["channels"] == ["webhook"]
     assert notify.call_args.kwargs["link_path"] == f"/incidents/{incident.id}"
+    assert notify.call_args.args[1] == (
+        "Rule 'Printer offline' triggered: success = False (is false) on ping/Printer")
     await db.refresh(rule)
     assert rule.last_triggered_at is not None
 
