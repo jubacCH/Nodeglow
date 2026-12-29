@@ -565,6 +565,17 @@ named below:
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Alert rules on a field with `*` (such as `disks.*.temp` or
+  `preview.*.value`) checked only the first list item, so a rule stayed
+  silent when another disk, VM or series crossed the threshold. `*` now
+  checks every item: the rule triggers when any item meets the condition,
+  and for "Not equals", "Does not contain" and "Not matches regex" only when
+  no item equals, contains or matches the threshold. The alert text and the
+  rule test name the matching item (`preview.1.value = 5200000000.0 (greater
+  than 1), 1 more item`), message templates gain `{path}`, and the rule
+  editor says how `*` is read. `/api/rules/test` also returns
+  `matched_path`, `matches` and `items_checked`. Check rules with `*` and a
+  "not" condition: they used to fire as soon as the first item did not match.
 - Ping and integration alert rules (for example a Prometheus series) open an
   incident when they fire, like syslog rules: with the rule's severity, the
   ping host as affected host, a "🔴 Incident" message and a "✅ Resolved"
@@ -573,9 +584,9 @@ named below:
   long as the condition held, with nothing to acknowledge or resolve. While
   a rule's incident is open, every match keeps it open, also during the
   cooldown, which now only spaces out new incidents; its timeline keeps the
-  value that opened it instead of a new entry per changed value. Messages of all alert
-  rules, syslog ones included, go to the channels selected on the rule; a
-  syslog rule's incident used to notify every channel.
+  value that opened it instead of a new entry per changed value. Messages of
+  all alert rules, syslog ones included, go to the channels selected on the
+  rule; a syslog rule's incident used to notify every channel.
 - The Logs page searched only the newest 200 messages, so on a busy
   installation a line from an hour ago could not be found. Search, host,
   severity and a new time range (15 minutes to 30 days) are now applied by
