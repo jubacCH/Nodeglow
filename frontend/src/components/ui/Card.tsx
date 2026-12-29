@@ -62,9 +62,11 @@ export function CardHeader({ title, titleId, meta, actions, level = 2, className
   const H = level === 2 ? 'h2' : 'h3';
   return (
     <div className={cn('mb-[16px] flex min-h-[22px] items-center justify-between gap-3', className)}>
-      <div className="flex min-w-0 items-baseline gap-2">
-        <H id={titleId} className="truncate text-body font-medium text-fg">{title}</H>
-        {meta && <span className="truncate text-meta text-fg-3">{meta}</span>}
+      {/* The title never gives way to the meta: when both do not fit on one
+          line (phone), the meta wraps below the title and is cut there. */}
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <H id={titleId} className="max-w-full shrink-0 truncate text-body font-medium text-fg">{title}</H>
+        {meta && <span className="min-w-0 max-w-full truncate text-meta text-fg-3">{meta}</span>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-2 text-meta text-fg-3">{actions}</div>}
     </div>
