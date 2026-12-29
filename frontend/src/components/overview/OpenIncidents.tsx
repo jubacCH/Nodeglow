@@ -109,8 +109,9 @@ function IncidentItem({ inc, topology, latency, defaultOpen }: {
           <span className="block truncate text-body font-medium text-fg">#{inc.id} {inc.title}</span>
           <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-meta text-fg-2">
             <span>{severityLabel(inc.severity)} · {incidentHostsLabel(inc.host_count)}{acked ? ' · acknowledged' : ''}</span>
-            {cause && <span className="max-[759px]:hidden"><RelationTag kind="confirmed" /></span>}
-            <span className="max-[759px]:hidden"><RelationTag kind="rule" /></span>
+            {/* The open body lists the same tags with their reasons. */}
+            {!open && cause && <span className="max-[759px]:hidden"><RelationTag kind="confirmed" /></span>}
+            {!open && <span className="max-[759px]:hidden"><RelationTag kind="rule" /></span>}
           </span>
         </span>
         <span className="num whitespace-nowrap text-meta text-fg-2 max-[759px]:hidden">{formatDuration(inc.age_seconds)}</span>
