@@ -313,6 +313,50 @@ async def test_syslog_insert_carries_tenant_and_site(ch):
     assert rows == [{"tenant_id": A, "site_id": 7}]
 
 
+async def test_logs_search_reaches_past_the_newest_page(ch):
+    """The Logs page (#268): a quiet sender's message from 50 minutes ago is
+    found by search and listed as a source, although 250 newer messages of a
+    busy sender come after it; paging with ``before`` returns each busy
+    message exactly once."""
+    uid = _uid()
+    now = datetime.utcnow()
+    busy, quiet = f"busy-{uid}", f"quiet-{uid}"
+    rows = [
+        {"tenant_id": A, "timestamp": now - timedelta(minutes=50), "received_at": now - timedelta(minutes=50),
+         "source_ip": "10.0.0.2", "hostname": quiet, "message": f"worker crashed segfault-{uid}", "severity": 2},
+    ]
+    for i in range(250):
+        at = now - timedelta(milliseconds=100 * i)  # ten per second: the cursor needs its milliseconds
+        rows.append({"tenant_id": A, "timestamp": at, "received_at": at, "source_ip": "10.0.0.3",
+                     "hostname": busy, "message": f"GET /item/{i} req-{uid}", "severity": 6})
+    # Same marker in another tenant: never found.
+    rows.append({"tenant_id": B, "timestamp": now, "received_at": now, "source_ip": "10.0.0.2",
+                 "hostname": quiet, "message": f"worker crashed segfault-{uid}", "severity": 2})
+    await ch.insert_batch(rows)
+
+    with tenant_scope(A):
+        hour = now - timedelta(hours=1)
+        found = await ch.query_syslog_messages(hour, q=f"segfault-{uid}", limit=200)
+        assert [r["hostname"] for r in found] == [quiet]
+        assert await ch.query_syslog_messages(now - timedelta(minutes=15), q=f"segfault-{uid}") == []
+        assert [r["hostname"] for r in await ch.query_syslog_messages(hour, hostname=quiet)] == [quiet]
+        assert await ch.query_syslog_messages(hour, hostname=quiet, max_severity=1) == []
+
+        first = await ch.query_syslog_messages(hour, hostname=busy, limit=200)
+        assert len(first) == 200
+        older = await ch.query_syslog_messages(hour, hostname=busy, limit=200,
+                                               before=first[-1]["received_at"])
+        assert len(older) == 50
+        messages = [r["message"] for r in first + older]
+        assert len(set(messages)) == 250
+        assert messages[0] == f"GET /item/0 req-{uid}"
+        assert messages[-1] == f"GET /item/249 req-{uid}"
+
+        sources = {r["hostname"]: r["messages"] for r in await ch.syslog_sources(hour)}
+    assert sources[busy] == 250
+    assert sources[quiet] == 1
+
+
 # ── Purge of a deleted tenant (phase 9) ───────────────────────────────────
 
 

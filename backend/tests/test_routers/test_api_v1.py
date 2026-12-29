@@ -1,5 +1,5 @@
 """Tests for /api/v1/ endpoints — key routes for external API."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from services import rollups
 from services.tenancy import bind_session
@@ -388,6 +388,50 @@ async def test_syslog_query(client):
     assert resp.status_code == 200
     data = resp.json()
     assert "messages" in data or isinstance(data, list)
+
+
+async def test_syslog_query_passes_filters_to_the_server(client):
+    """Search, sender, severity, time range and the paging cursor reach the
+    ClickHouse query instead of being left to the browser (#268)."""
+    from unittest.mock import AsyncMock, patch
+
+    with patch("routers.api_v1.query_syslog_messages", new_callable=AsyncMock,
+               return_value=[]) as q:
+        resp = await client.get(
+            "/api/v1/syslog",
+            params={"search": "SIGSEGV", "hostname": "web-1", "severity": 3,
+                    "minutes": 15, "before": "2026-12-29T10:00:00.250Z", "limit": 200},
+        )
+    assert resp.status_code == 200
+    since = q.await_args.args[0]
+    kwargs = q.await_args.kwargs
+    assert timedelta(minutes=14) < datetime.utcnow() - since < timedelta(minutes=16)
+    assert kwargs["q"] == "SIGSEGV"
+    assert kwargs["hostname"] == "web-1"
+    assert kwargs["max_severity"] == 3
+    assert kwargs["limit"] == 200
+    assert kwargs["before"] == datetime(2026, 12, 29, 10, 0, 0, 250000)
+    assert kwargs["before"].tzinfo is None
+
+
+async def test_syslog_query_rejects_a_range_over_30_days(client):
+    resp = await client.get("/api/v1/syslog", params={"minutes": 43201})
+    assert resp.status_code == 422
+
+
+async def test_syslog_sources_lists_senders(client):
+    from unittest.mock import AsyncMock, patch
+
+    rows = [{"hostname": "quiet-switch", "host_id": 0, "messages": 3},
+            {"hostname": "web-1", "host_id": 7, "messages": 900}]
+    with patch("routers.api_v1.syslog_sources", new_callable=AsyncMock, return_value=rows) as q:
+        resp = await client.get("/api/v1/syslog/sources", params={"hours": 168})
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {"hostname": "quiet-switch", "host_id": None, "messages": 3},
+        {"hostname": "web-1", "host_id": 7, "messages": 900},
+    ]
+    assert timedelta(hours=167) < datetime.utcnow() - q.await_args.args[0] < timedelta(hours=169)
 
 
 # ── API Keys ─────────────────────────────────────────────────────────────────

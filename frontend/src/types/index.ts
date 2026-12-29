@@ -307,6 +307,12 @@ export interface SyslogMessage {
   geo_city: string;
 }
 
+export interface SyslogSource {
+  hostname: string;
+  host_id: number | null;
+  messages: number;
+}
+
 export interface LogTemplate {
   id: number;
   template_hash: string;

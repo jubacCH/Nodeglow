@@ -1694,3 +1694,68 @@ def _where_clauses(
         clauses.append(f"severity IN ({in_vals})")
 
     return " AND ".join(clauses), params
+
+
+SYSLOG_SELECT_COLUMNS = (
+    "timestamp, received_at, source_ip, hostname, facility, severity, app_name, "
+    "message, host_id, tags, noise_score, extracted_fields, geo_country, geo_city"
+)
+
+
+async def query_syslog_messages(
+    since: datetime,
+    *,
+    before: datetime | None = None,
+    max_severity: int | None = None,
+    hostname: str = "",
+    host_id: int | None = None,
+    q: str = "",
+    limit: int = 100,
+) -> list[dict]:
+    """Newest syslog messages received in ``[since, before)``, newest first.
+
+    ``before`` is the paging cursor: pass the ``received_at`` of the last row
+    of the previous page to get the next older page (naive UTC, as the rows
+    carry it). ``hostname`` matches the
+    sender's hostname exactly (the Logs page source filter); ``q`` is the
+    search syntax of :func:`_where_clauses`.
+    """
+    where, params = _where_clauses(since, host_id=host_id, q=q)
+    if before is not None:
+        # As a UTC string with milliseconds: the driver sends a datetime
+        # parameter as whole epoch seconds, and a cursor cut to the second
+        # would skip the rest of that second's messages.
+        where += " AND received_at < {before:DateTime64(3, 'UTC')}"
+        params["before"] = before.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    if max_severity is not None:
+        where += " AND severity <= {max_sev:Int8}"
+        params["max_sev"] = int(max_severity)
+    if hostname:
+        where += " AND hostname = {exact_hostname:String}"
+        params["exact_hostname"] = hostname
+    return await query(
+        f"""SELECT {SYSLOG_SELECT_COLUMNS}
+            FROM syslog_messages
+            WHERE {where}
+            ORDER BY received_at DESC
+            LIMIT {int(limit)}""",
+        params,
+    )
+
+
+async def syslog_sources(since: datetime, limit: int = 500) -> list[dict]:
+    """Hostnames that sent syslog since ``since``, with their message count.
+
+    Feeds the Logs page source filter, so a quiet sender is listed even when
+    none of its messages is among the newest ones.
+    """
+    where, params = _where_clauses(since)
+    return await query(
+        f"""SELECT hostname, max(host_id) AS host_id, count() AS messages
+            FROM syslog_messages
+            WHERE {where}
+            GROUP BY hostname
+            ORDER BY hostname
+            LIMIT {int(limit)}""",
+        params,
+    )
