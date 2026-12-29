@@ -19,6 +19,16 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   opens and is notified, resolved once the volume stays below the limit again
   ([Agent disks](docs/OPERATIONS.md#agent-disks)).
 
+### Changed
+- Agent and bandwidth metrics are written to ClickHouse in batches, every 30
+  seconds, instead of one insert per agent report. Each of those tiny inserts
+  created a part in the raw table and in every rollup, and merging them wrote
+  over 100 GB a day to disk on an installation with about 25 agents. Charts
+  can lag by up to 30 seconds; the latest values do not. A failed insert is
+  now retried instead of losing the report
+  (`NODEGLOW_METRICS_FLUSH_INTERVAL`,
+  [Advanced backend settings](docs/OPERATIONS.md#advanced-backend-settings)).
+
 ## [2.1.0-rc.1] - 2026-12-29
 
 Nodeglow is now fully open source: everything, including high availability,
