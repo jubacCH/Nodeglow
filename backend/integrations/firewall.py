@@ -114,6 +114,48 @@ class OPNsenseAPI:
 # ── pfSense API Client ───────────────────────────────────────────────────────
 
 
+class PfsenseError(ValueError):
+    """A pfSense answer an operator has to act on, worded for the UI."""
+
+
+# pfSense has no API of its own; the integration reads the REST API package
+# (github.com/jaredhendrickson13/pfsense-api). Version 2 (/api/v2) is current;
+# version 1 (/api/v1) is still read for older installations. Checked against
+# pfSense CE 2.7.2 with package v2.4.3 and v1.9.1. The first path is the auth
+# probe; the others are best effort and listed in ``unreadable`` on failure.
+PFSENSE_PATHS = {
+    "v2": {
+        "system": "/api/v2/status/system",
+        "version": "/api/v2/system/version",
+        "hostname": "/api/v2/system/hostname",
+        "interfaces": "/api/v2/status/interfaces",
+        "gateways": "/api/v2/status/gateways",
+    },
+    # v1 endpoints are directories: without the trailing slash nginx redirects
+    # to the default port, which breaks any setup behind a port forward.
+    "v1": {
+        "system": "/api/v1/status/system/",
+        "version": "/api/v1/system/version/",
+        "hostname": "/api/v1/system/hostname/",
+        "interfaces": "/api/v1/status/interface/",
+        "gateways": "/api/v1/status/gateway/",
+    },
+}
+
+
+def _pfsense_http_error(path: str, resp: httpx.Response) -> PfsenseError:
+    code = resp.status_code
+    if code == 401:
+        return PfsenseError(
+            "pfSense refused the user name or password (401 Authentication failed). Use a pfSense user "
+            "(e.g. admin) and its password; the REST API package must allow Local Database authentication.")
+    if code == 403:
+        return PfsenseError(
+            f"The pfSense user may not read {path} (403). Give the user the REST API privilege for it "
+            "(System → User Manager → Privileges), or use a member of the admins group.")
+    return PfsenseError(f"pfSense answered {code} for {path}.")
+
+
 class PfsenseAPI:
     def __init__(self, host: str, username: str, password: str, verify_ssl: bool = True):
         if not host.startswith("http://") and not host.startswith("https://"):
@@ -126,30 +168,58 @@ class PfsenseAPI:
     def _auth(self) -> tuple[str, str]:
         return (self.username, self.password)
 
+    async def _get(self, client: httpx.AsyncClient, path: str) -> object:
+        resp = await client.get(f"{self.base}{path}", auth=self._auth())
+        if resp.status_code >= 400:
+            raise _pfsense_http_error(path, resp)
+        try:
+            body = resp.json()
+        except ValueError:
+            raise PfsenseError(f"pfSense answered {path} with something other than JSON.") from None
+        return body.get("data") if isinstance(body, dict) else None
+
+    async def _probe(self, client: httpx.AsyncClient) -> tuple[str, dict]:
+        """Read the system status with v2, falling back to v1 when v2 is missing."""
+        v2 = PFSENSE_PATHS["v2"]["system"]
+        resp = await client.get(f"{self.base}{v2}", auth=self._auth())
+        if resp.status_code == 404:
+            v1 = PFSENSE_PATHS["v1"]["system"]
+            resp = await client.get(f"{self.base}{v1}", auth=self._auth())
+            if resp.status_code == 404:
+                raise PfsenseError(
+                    "pfSense has no REST API (404 for /api/v2 and /api/v1). Install the REST API package "
+                    "(github.com/jaredhendrickson13/pfsense-api) on the firewall; pfSense has no API of its own.")
+            api, path = "v1", v1
+        else:
+            api, path = "v2", v2
+        if resp.status_code >= 400:
+            raise _pfsense_http_error(path, resp)
+        try:
+            body = resp.json()
+        except ValueError:
+            raise PfsenseError(f"pfSense answered {path} with something other than JSON.") from None
+        data = body.get("data") if isinstance(body, dict) else None
+        return api, data if isinstance(data, dict) else {}
+
     async def fetch_all(self) -> dict:
         async with safe_async_client(verify=self.verify_ssl, timeout=20) as client:
-            sys_info: dict = {}
-            interfaces: dict = {}
-            # system/info is the primary auth probe: an auth/transport error here
-            # (401/403/5xx, connection failure) must fail the snapshot instead of
-            # producing a green empty result that hides a credential problem.
-            resp = await client.get(f"{self.base}/api/v1/system/info", auth=self._auth())
-            resp.raise_for_status()
-            sys_info = resp.json()
-            # Interfaces are best-effort and must not fail an authenticated collect.
-            try:
-                resp = await client.get(f"{self.base}/api/v1/interface", auth=self._auth())
-                resp.raise_for_status()
-                interfaces = resp.json()
-            except Exception:
-                logger.debug("pfSense interfaces unavailable", exc_info=True)
-        return {"fw_type": "pfsense", "sys_info": sys_info, "interfaces": interfaces}
+            api, system = await self._probe(client)
+            raw: dict = {"fw_type": "pfsense", "api": api, "system": system, "unreadable": []}
+            for key, path in PFSENSE_PATHS[api].items():
+                if key == "system":
+                    continue
+                try:
+                    raw[key] = await self._get(client, path)
+                except (PfsenseError, httpx.HTTPError):
+                    logger.debug("pfSense %s unavailable", path, exc_info=True)
+                    raw["unreadable"].append(key)
+        return raw
 
     async def health_check(self) -> bool:
         try:
             async with safe_async_client(verify=self.verify_ssl, timeout=10) as client:
-                resp = await client.get(f"{self.base}/api/v1/system/info", auth=self._auth())
-                return resp.status_code < 400
+                await self._probe(client)
+                return True
         except Exception:
             return False
 
@@ -284,36 +354,86 @@ def parse_opnsense_data(raw: dict) -> dict:
     }
 
 
-def parse_pfsense_data(info: dict) -> dict:
-    data = info.get("data", info) if isinstance(info, dict) else {}
-    hostname = data.get("hostname", data.get("name", "unknown"))
-    version = data.get("version", {})
-    if isinstance(version, dict):
-        version = version.get("version", "unknown")
-    elif not isinstance(version, str):
-        version = str(version)
+_PF_UPTIME = re.compile(r"(\d+)\s*(day|hour|minute|second)", re.IGNORECASE)
+_PF_UPTIME_UNITS = {"day": 86400, "hour": 3600, "minute": 60, "second": 1}
 
-    uptime_s = _parse_uptime(data.get("uptime", ""))
-    cpu_pct = 0.0
-    cpu_raw = data.get("cpu_usage", data.get("cpu", None))
-    if cpu_raw is not None:
-        try:
-            cpu_pct = float(cpu_raw)
-        except (TypeError, ValueError):
-            cpu_pct = 0.0
 
-    mem_pct = 0.0
-    mem_raw = data.get("mem_usage", data.get("memory", None))
-    if mem_raw is not None:
-        try:
-            mem_pct = float(mem_raw)
-        except (TypeError, ValueError):
-            mem_pct = 0.0
+def _pfsense_uptime(raw) -> int | None:
+    """pfSense words its uptime: "1 Day 02 Hours 03 Minutes 04 Seconds"."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    parts = _PF_UPTIME.findall(raw)
+    if not parts:
+        return None
+    return sum(int(n) * _PF_UPTIME_UNITS[unit.lower()] for n, unit in parts)
+
+
+def _pf_number(value) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_pfsense_data(raw: dict) -> dict:
+    api = raw.get("api", "v2")
+    system = raw.get("system") if isinstance(raw.get("system"), dict) else {}
+    version = raw.get("version") if isinstance(raw.get("version"), dict) else {}
+    hostname = raw.get("hostname") if isinstance(raw.get("hostname"), dict) else {}
+
+    mem_pct = _pf_number(system.get("mem_usage"))
+    # v1 reports memory as a fraction (0.15), v2 as a percentage (16).
+    if mem_pct is not None and api == "v1":
+        mem_pct = round(mem_pct * 100, 1)
+    # v1 has neither CPU usage nor uptime; they stay unknown, not 0.
+    cpu_pct = _pf_number(system.get("cpu_usage"))
+
+    name = hostname.get("hostname") or "unknown"
+    if hostname.get("hostname") and hostname.get("domain"):
+        name = f"{hostname['hostname']}.{hostname['domain']}"
+
+    interfaces = []
+    for row in raw.get("interfaces") or []:
+        if not isinstance(row, dict) or not row.get("name"):
+            continue
+        descr = row.get("descr") or row["name"]
+        device = row.get("hwif") or row.get("if") or ""
+        interfaces.append({
+            "name": f"{descr} ({device})" if device else descr,
+            "status": row.get("status") or None,
+            # Not read from "enable": package v2.4.3 reports false for enabled interfaces.
+            # pfSense lists assigned interfaces only, and a disabled one has no link.
+            "enabled": True,
+            "ipaddr": row.get("ipaddr") or row.get("ipaddrv6") or "",
+            "media": row.get("media") or "",
+        })
+
+    gateways = []
+    for gw in raw.get("gateways") or []:
+        if not isinstance(gw, dict) or not gw.get("name"):
+            continue
+        # dpinger state: online, down, loss, delay, highloss, highdelay, force_down
+        state = (gw.get("status") or "none").lower()
+        state = {"online": "none", "highloss": "loss", "highdelay": "delay"}.get(state, state)
+        loss, delay = gw.get("loss"), gw.get("delay")
+        gateways.append({
+            "name": gw["name"],
+            "address": gw.get("monitorip") or "",
+            "status": state,
+            "status_text": gw.get("status") or "",
+            "loss": f"{loss} %" if loss is not None else None,
+            "delay": f"{delay} ms" if delay is not None else None,
+        })
 
     return {
-        "fw_type": "pfsense", "version": version, "hostname": hostname,
-        "cpu_pct": cpu_pct, "mem_pct": mem_pct, "uptime_s": uptime_s,
-        "interfaces": [], "alerts": 0,
+        "fw_type": "pfsense", "api": api,
+        "version": version.get("version") or "unknown",
+        "hostname": name,
+        "cpu_pct": cpu_pct, "mem_pct": mem_pct,
+        "uptime_s": _pfsense_uptime(system.get("uptime")),
+        "interfaces": interfaces,
+        "gateways": gateways,
+        "unreadable": list(raw.get("unreadable") or []),
     }
 
 
@@ -361,14 +481,15 @@ class FirewallIntegration(BaseIntegration):
         try:
             fw_type = self.config.get("fw_type", "opnsense")
             if fw_type == "pfsense":
-                raw = await self._pfsense_api().fetch_all()
-                data = parse_pfsense_data(raw.get("sys_info", {}))
+                data = parse_pfsense_data(await self._pfsense_api().fetch_all())
             else:
                 raw = await self._opnsense_api().fetch_all()
                 data = parse_opnsense_data(raw)
             return CollectorResult(success=True, data=data)
+        except httpx.TimeoutException:
+            return CollectorResult(success=False, error="The firewall did not answer in time (timed out).")
         except Exception as exc:
-            return CollectorResult(success=False, error=str(exc))
+            return CollectorResult(success=False, error=str(exc) or f"{type(exc).__name__} without a message.")
 
     alert_thresholds = (
         Threshold("cpu_pct", "CPU", 90, "%", 1, 100),
@@ -401,11 +522,14 @@ class FirewallIntegration(BaseIntegration):
                            f"loss {gw.get('loss') or '?'}, delay {gw.get('delay') or '?'}"))
         unreadable = data.get("unreadable") or []
         if unreadable:
-            privs = sorted({SECTION_PRIVILEGES[k] for k in unreadable if k in SECTION_PRIVILEGES})
-            alerts.append(Alert(
-                severity="warning", title="Firewall data not readable",
-                detail="OPNsense refused or failed: " + ", ".join(unreadable)
-                       + (". The API key's user needs: " + ", ".join(privs) if privs else "") + "."))
+            if data.get("fw_type") == "pfsense":
+                detail = ("pfSense refused or failed: " + ", ".join(unreadable)
+                          + ". The user needs the REST API privileges for these endpoints.")
+            else:
+                privs = sorted({SECTION_PRIVILEGES[k] for k in unreadable if k in SECTION_PRIVILEGES})
+                detail = ("OPNsense refused or failed: " + ", ".join(unreadable)
+                          + (". The API key's user needs: " + ", ".join(privs) if privs else "") + ".")
+            alerts.append(Alert(severity="warning", title="Firewall data not readable", detail=detail))
         return alerts
 
     async def health_check(self) -> bool:

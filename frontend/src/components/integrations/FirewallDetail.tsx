@@ -30,11 +30,10 @@ interface FirewallData {
   mem_pct: number | null;
   uptime_s: number | null;
   interfaces: FirewallInterface[];
-  /** OPNsense only. */
   gateways?: FirewallGateway[];
-  /** OPNsense sections the API key could not read. */
+  /** Sections the API key (OPNsense) or user (pfSense) could not read. */
   unreadable?: string[];
-  /** pfSense only. */
+  /** Older pfSense snapshots only. */
   alerts?: number;
 }
 
@@ -47,7 +46,7 @@ const SECTION_PRIVILEGE: Record<string, string> = {
   gateways: 'System: Gateways',
 };
 
-// dpinger states as OPNsense reports them; "none" is online (or not monitored).
+// dpinger states as the collector reports them; "none" is online (or not monitored).
 function gatewayState(status: string | undefined): HealthState {
   const s = status?.toLowerCase();
   if (s === 'none') return 'ok';
@@ -101,15 +100,22 @@ export function FirewallDetail({ data }: { data: FirewallData }) {
 
       {unreadable.length > 0 && (
         <Card as="section">
-          <p className="text-meta text-fg-2">
-            Not readable with this API key: {unreadable.join(', ')}. Give its user these privileges in OPNsense
-            (System → Access → Users):{' '}
-            {Array.from(new Set(unreadable.map((k) => SECTION_PRIVILEGE[k] ?? k))).join(', ')}.
-          </p>
+          {data.fw_type === 'pfsense' ? (
+            <p className="text-meta text-fg-2">
+              Not readable with this pfSense user: {unreadable.join(', ')}. Give the user the REST API privileges for
+              these endpoints (System → User Manager → Privileges).
+            </p>
+          ) : (
+            <p className="text-meta text-fg-2">
+              Not readable with this API key: {unreadable.join(', ')}. Give its user these privileges in OPNsense
+              (System → Access → Users):{' '}
+              {Array.from(new Set(unreadable.map((k) => SECTION_PRIVILEGE[k] ?? k))).join(', ')}.
+            </p>
+          )}
         </Card>
       )}
 
-      {/* Gateways (OPNsense) */}
+      {/* Gateways */}
       {gateways && gateways.length > 0 && (
         <TableCard title="Gateways" meta={`${gateways.length}`}>
           <Table>

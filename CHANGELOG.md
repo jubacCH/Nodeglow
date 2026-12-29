@@ -664,6 +664,15 @@ named below:
   Activity, Status: Interfaces, System: Gateways; a non-admin user is
   enough); the full package list is no longer downloaded on every
   collection. Tested against OPNsense 26.7; pfSense not yet.
+- pfSense: every collection failed, because the integration asked the REST
+  API package for `/api/v1/system/info`, an endpoint no version of the
+  package has. It now reads the status, version, host name, interface and
+  gateway endpoints of package v2 (`/api/v2`) and falls back to v1 for older
+  installations; CPU, memory, uptime, interfaces and gateways are shown and
+  alert like OPNsense's (v1 reports no CPU usage or uptime, shown as
+  unknown). A missing REST API package, a wrong password, a section the user
+  may not read and a timeout are named instead of an empty error. Tested
+  against pfSense CE 2.7.2 with package v2.4.3 and v1.9.1.
 - Redfish: power supplies were never read, so a power supply the BMC reports
   as Warning or Critical stayed green; they are now listed on the detail page
   and raise an incident. A fault the BMC reports only in the health rollup
