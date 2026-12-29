@@ -20,6 +20,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   ([Agent disks](docs/OPERATIONS.md#agent-disks)).
 
 ### Fixed
+- The latency chart on a host page no longer draws its time labels on top
+  of each other on a phone: ticks are at least a minute apart, fewer of them
+  are used on a narrow screen, and a label without room is left out.
 - An expanded incident on the overview no longer shows an empty latency
   chart when its hosts are down: without any latency in the window it says
   in one line since when the hosts do not answer, and below a chart with
