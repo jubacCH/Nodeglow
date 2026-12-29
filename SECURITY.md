@@ -6,8 +6,8 @@ Please **do not open a public issue** for security problems.
 
 Report them privately through GitHub:
 [Security → Report a vulnerability](https://github.com/jubacCH/Nodeglow/security/advisories/new).
-Include what you found, how to reproduce it, the affected version (Settings →
-System or the `VERSION` file) and, if you have one, a suggested fix.
+Include what you found, how to reproduce it, the affected version (Administration →
+System status, or the `VERSION` file) and, if you have one, a suggested fix.
 
 You can expect an acknowledgement within a few days. Fixes are released as a
 new version and noted in the [CHANGELOG](CHANGELOG.md); reporters are credited

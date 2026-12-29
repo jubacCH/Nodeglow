@@ -110,6 +110,29 @@ cargo test --release
 cargo fmt --check && cargo clippy               # recommended, not yet in CI
 ```
 
+CI also runs the backend tests that need a real database: the ClickHouse
+tests (`tests/test_live_clickhouse.py`) against the ClickHouse version of
+`docker-compose.yml`, and the PostgreSQL migration and row-level security
+tests; locally they are skipped unless `NODEGLOW_TEST_CLICKHOUSE_URL` or
+`NODEGLOW_PG_TEST_URL` points at a server (see the
+`clickhouse-live` and PostgreSQL jobs in
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) for how they are
+started). It renders both compose files (`docker compose config`) and runs
+`shellcheck -s sh scripts/*.sh` and `sh scripts/test-check-dco.sh`.
+
+The main flows (setup, login, overview, adding a host, the Logs live tail)
+have a Playwright suite in `frontend/e2e/` that builds and starts a
+throwaway stack, desktop and phone, light and dark. It is not part of CI;
+run it for UI changes:
+
+```bash
+cd frontend
+npx playwright install chromium   # once
+npm run e2e
+```
+
+Details and variables: [frontend/e2e/README.md](frontend/e2e/README.md).
+
 Add or update tests with your change — a bug fix should come with a test
 that fails without it. Database changes need an Alembic migration.
 

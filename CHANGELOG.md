@@ -48,6 +48,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   with issues" while no incident is open, "7 hosts with issues, not in an
   incident" otherwise, instead of "outside every incident". The card no
   longer counts its items "besides the open incidents" when there are none.
+- "Hosts by checker" and "Hosts by site" on the overview cut the label
+  after a few letters ("Checked by this Nodeglow instance" read "Checked b"
+  on a phone). The label column now takes the width the longest label needs
+  and a long description wraps onto a second line.
 
 ## [2.1.0-rc.1] - 2026-12-29
 
@@ -82,6 +86,18 @@ named below:
 - Contributions need a DCO sign-off (`git commit -s`) instead of the CLA.
 
 ### Added
+- "Alerts go nowhere" under "Needs a look" on the overview (admins) as soon
+  as something is monitored while no notification channel is set up.
+- Syslog messages refused by the host allowlist (which setup turns on) are
+  no longer dropped silently: they are counted
+  (`nodeglow_syslog_messages_dropped_total{reason="unknown_source"}`), logged
+  with the source at a limited rate, mentioned on System status, and the
+  logs page lists the latest refused sources with a link that adds one as a
+  host.
+- Syslog UDP datagrams the kernel drops because the socket buffer is full are
+  counted (`reason="socket_buffer"`), logged and shown on System status. The
+  listener asks for a 4 MB receive buffer (`NODEGLOW_SYSLOG_UDP_RCVBUF`,
+  capped by `net.core.rmem_max`) and logs what it got.
 - An agent whose clock is wrong is no longer silent. Every log batch checks
   the agent's clock against the receive time. A clock counts as off when even
   the oldest line of a batch is more than 5 minutes ahead (so one forwarded
@@ -372,6 +388,18 @@ named below:
   probe-only.
 
 ### Changed
+- Every search field has one "Clear search" button in every browser (before,
+  the hosts page showed two and Firefox none). Escape clears the field; inside
+  a dialog a second Escape closes it.
+- A dialog focuses its first text field when it opens instead of the close
+  button, so typing right away no longer closes it.
+- The setup page shows the full password rule under every password field and
+  keeps the setup token, site name and user name after a rejected password.
+- A few hosts down in a mostly healthy /24 are no longer titled a "Network
+  issue": that title needs at least half of the checked hosts of the subnet
+  down. Hosts whose address still answers get their own host-down incident.
+  The TCP check names "connection refused" or a timeout.
+- The backend image no longer contains pip.
 - Multi-tenant mode (agents accept release-signed updates only, installers
   hand out no server-held key, SSH deploy `auto` is off) now follows the
   tenants: it is on once the installation holds a second tenant, and stays
@@ -613,6 +641,36 @@ named below:
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- The Logs live tail stayed at "0 messages" in browsers: the frontend
+  compressed the event stream and held it in its buffer. Its times are now
+  UTC like the list, so both show the same local time.
+- An untrusted certificate, a name that does not resolve and a refused
+  connection are named as such by integrations (Pi-hole, NetBox, Kubernetes) and host checks instead of a generic connection error, with a
+  hint to "Verify SSL" or to the address and DNS. A down host shows the
+  recorded reason instead of "Last check failed".
+- Agents installed with a legacy SHA-256 token got HTTP 500 on every report
+  since the tenant check; they are accepted again and their token hash is
+  migrated.
+- Speedtest: a direction `speedtest-cli` did not measure (0.0 Mbit/s, 0
+  bytes) is stored as missing instead of 0, so it no longer draws a 0 into
+  the history or hides a minimum alert; a run that measured nothing fails
+  with a named error.
+- Probe agents built HTTP/HTTPS check URLs differently from the server (port
+  after the path, IPv6 without brackets); they now request the same URL.
+- An open host page refreshes when a new host's first check result arrives,
+  also when that result is a failure.
+- Severity, facility and app name of an agent's own log entries are checked
+  before they are stored, and log text UTF-8 cannot encode is stored with the
+  bad characters replaced.
+- Integration types are named by their display name ("NetBox", not
+  "Netbox") on the list and detail pages.
+- The public URL in the notification form is an installation setting: only
+  the installation operator can change it; for tenant admins it is read-only.
+- A card title on the overview is no longer cut for its subtitle on a phone
+  ("Open in…"); the subtitle wraps below it.
+- "Needs a look" opened the host list for an integration disk forecast or a
+  failing integration; it opens the integration (and a silent probe its
+  agent page).
 - Alert rules on a field with `*` (such as `disks.*.temp` or
   `preview.*.value`) checked only the first list item, so a rule stayed
   silent when another disk, VM or series crossed the threshold. `*` now
