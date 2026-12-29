@@ -23,6 +23,15 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - The latency chart on a host page no longer draws its time labels on top
   of each other on a phone: ticks are at least a minute apart, fewer of them
   are used on a narrow screen, and a label without room is left out.
+- TrueNAS collects again from current TrueNAS versions. The integration used
+  the REST API, which TrueNAS deprecated in 25.04 and removed since, so it
+  could not collect at all from a current system. It now uses the WebSocket
+  API of TrueNAS 25.04 and later and falls back to REST on older systems.
+  Enter the user the API key belongs to under "API key user" (needed from
+  TrueNAS 28 on). The key is only sent over HTTPS, since TrueNAS revokes keys
+  sent over plain HTTP. A wrong, expired or revoked key, a missing role and
+  an unreachable system are named; disk temperatures are now read, and an
+  alert list TrueNAS does not hand out is a warning instead of silence.
 - An expanded incident on the overview no longer shows an empty latency
   chart when its hosts are down: without any latency in the window it says
   in one line since when the hosts do not answer, and below a chart with
