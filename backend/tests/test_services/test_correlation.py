@@ -599,6 +599,40 @@ async def test_a_failed_ping_counts_even_when_a_port_answers(db):
     assert corr._address_answers(timed_out, set()) is False
 
 
+async def test_old_core_reasons_do_not_exempt_a_probe_host(db):
+    """A probe writes no reasons: what is left from the core is out of date."""
+    from services import correlation as corr
+
+    host = _host(1, hostname="10.0.0.1", probe_id=7, check_detail='{"https": false}',
+                 check_errors='{"https": "status 503"}')
+    assert corr._address_answers(host, set()) is False
+    core = _host(2, hostname="10.0.0.2", probe_id=None, check_detail='{"https": false}',
+                 check_errors='{"https": "status 503"}')
+    assert corr._address_answers(core, set()) is True
+
+
+async def test_a_failed_check_without_a_reason_counts(db):
+    """Every failed check needs an answered reason, not only the recorded ones."""
+    from services import correlation as corr
+
+    host = _host(1, hostname="10.0.0.1", check_detail='{"https": false, "ping": false}',
+                 check_errors='{"https": "status 503"}')
+    assert corr._address_answers(host, set()) is False
+    no_detail = _host(2, hostname="10.0.0.2", check_errors='{"https": "status 503"}')
+    assert corr._address_answers(no_detail, set()) is False
+
+
+async def test_probe_hosts_with_old_reasons_still_make_a_network_issue(db):
+    """A remote site behind a probe goes dark: its hosts form the network issue."""
+    _reset_streaks()
+    offline = [_host(i, hostname=f"10.0.0.{i}", probe_id=7, check_detail='{"https": false}',
+                     check_errors='{"https": "status 503"}') for i in (1, 2, 3)]
+    await _run_group_rules(db, offline)
+
+    assert [(i.title, i.severity) for i in await _open(db, "multi_host_down")] == [
+        ("Network issue: 3 hosts down in 10.0.0.0/24", "critical")]
+
+
 async def test_an_outage_near_half_the_subnet_notifies_once(db):
     """Crossing the 50 % line back and forth changes the title, not the severity.
 

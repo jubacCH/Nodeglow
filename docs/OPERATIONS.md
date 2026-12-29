@@ -1158,7 +1158,9 @@ a timeline entry with the new count; it does not notify again. A host whose
 address answers is never counted as part of a network outage: another host on
 the same address is up, or its failing checks got an answer (connection
 refused, an HTTP status, a missing keyword, a certificate error). It gets its
-own `host_down` incident.
+own `host_down` incident. Every failed check needs such an answer, and only
+the core's own checks count: hosts checked by a probe or an agent are always
+part of the outage when they are down.
 
 ### Health at a glance
 

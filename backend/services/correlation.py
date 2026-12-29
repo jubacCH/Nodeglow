@@ -375,22 +375,31 @@ def _address_answers(host, up_addresses: set[str]) -> bool:
 
     Either another host on the same address is up this cycle, or every check
     that failed got an answer (refused port, HTTP status, keyword, TLS).
+
+    The reasons count only for hosts the core checks itself. A probe writes
+    ``check_detail`` but never ``check_errors``, so on a probe host they are
+    whatever the core recorded before the host moved to the probe. Every
+    failed check in ``check_detail`` needs an answered reason of its own: a
+    failed check without a reason (a ping, for one) did not get an answer.
     """
     if _addresses(host) & up_addresses:
         return True
     if getattr(host, "source", None) == "agent":
+        return False
+    if getattr(host, "probe_id", None) is not None:
         return False
     try:
         detail = json.loads(getattr(host, "check_detail", None) or "{}")
         errors = json.loads(getattr(host, "check_errors", None) or "{}")
     except (TypeError, ValueError):
         return False
-    if not isinstance(errors, dict) or not errors:
+    if not isinstance(detail, dict) or not isinstance(errors, dict):
         return False
-    if isinstance(detail, dict) and detail.get("icmp") is False:
+    failed = [label for label, ok in detail.items() if ok is False]
+    if not failed:
         return False
-    return all(str(reason).strip().lower().startswith(_ANSWERED_REASONS)
-               for reason in errors.values())
+    return all(str(errors.get(label) or "").strip().lower().startswith(_ANSWERED_REASONS)
+               for label in failed)
 
 
 def _down_groups(
@@ -406,7 +415,11 @@ def _down_groups(
     are down for a reason of their own. ``network`` is True when the group is
     at least half of the hosts checked in its /24 (``up_hosts`` are the hosts
     that are not offline), which is what a switch or uplink outage looks like.
-    A few failures in a mostly healthy /24 are not.
+    A few failures in a mostly healthy /24 are not. "Not offline" includes
+    hosts never checked yet, hosts that failed fewer than ``min_failures``
+    checks so far and hosts behind a probe that stopped reporting, so in the
+    first cycles of a real outage a group can sit just under the line. That
+    changes only the title; the severity is critical either way.
     """
     up_addresses: set[str] = set()
     up_per_subnet: dict[str, int] = {}
