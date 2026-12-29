@@ -307,6 +307,18 @@ export interface SyslogMessage {
   geo_city: string;
 }
 
+export interface SyslogSource {
+  hostname: string;
+  host_id: number | null;
+  messages: number;
+}
+
+export interface SyslogSources {
+  sources: SyslogSource[];
+  /** More senders exist than the list holds. */
+  truncated: boolean;
+}
+
 export interface LogTemplate {
   id: number;
   template_hash: string;
