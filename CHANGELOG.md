@@ -565,6 +565,16 @@ named below:
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Ping and integration alert rules (for example a Prometheus series) open an
+  incident when they fire, like syslog rules: with the rule's severity, the
+  ping host as affected host, a "🔴 Incident" message and a "✅ Resolved"
+  message once the condition no longer held for ten minutes. They used to
+  send only a message titled "Rule: …", again after every cooldown for as
+  long as the condition held, with nothing to acknowledge or resolve. While
+  a rule's incident is open, every match keeps it open, also during the
+  cooldown, which now only spaces out new incidents. Messages of all alert
+  rules, syslog ones included, go to the channels selected on the rule; a
+  syslog rule's incident used to notify every channel.
 - Discovered ports, the Discovery page, the alert rule list ("last
   triggered"), the syslog template browser and the dashboard's recent
   incidents showed times off by the browser's UTC offset: east of UTC a port

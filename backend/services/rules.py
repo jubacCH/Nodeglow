@@ -154,11 +154,18 @@ async def evaluate_rules(db: AsyncSession) -> int:
     triggered = 0
     now = datetime.utcnow()
     seen_rule_ids: set[int] = set()
+    open_ids = await _rules_with_open_incident(db)
 
     for rule in rules:
         try:
+            # A rule whose incident is open keeps it open while the condition
+            # holds: every match refreshes it, cooldown and the required
+            # consecutive matches only apply to opening a new one. Otherwise
+            # a cooldown longer than the resolve timeout closed the incident
+            # while the condition still held.
+            is_open = rule.id in open_ids
             # Cooldown check
-            if rule.last_triggered_at:
+            if rule.last_triggered_at and not is_open:
                 cooldown_end = rule.last_triggered_at + timedelta(minutes=rule.cooldown_minutes)
                 if now < cooldown_end:
                     continue
@@ -178,7 +185,7 @@ async def evaluate_rules(db: AsyncSession) -> int:
                     matched = True
                     seen_rule_ids.add(rule.id)
                     _consecutive_matches[rule.id] = _consecutive_matches.get(rule.id, 0) + 1
-                    if _consecutive_matches[rule.id] >= min_consecutive:
+                    if is_open or _consecutive_matches[rule.id] >= min_consecutive:
                         triggered += 1
                         await _fire_syslog_rule(db, rule, match_count, now)
                         _consecutive_matches[rule.id] = 0
@@ -206,7 +213,7 @@ async def evaluate_rules(db: AsyncSession) -> int:
             if op_fn[1](value, rule.threshold):
                 seen_rule_ids.add(rule.id)
                 _consecutive_matches[rule.id] = _consecutive_matches.get(rule.id, 0) + 1
-                if _consecutive_matches[rule.id] >= min_consecutive:
+                if is_open or _consecutive_matches[rule.id] >= min_consecutive:
                     triggered += 1
                     await _fire_rule(db, rule, value, now)
                     _consecutive_matches[rule.id] = 0
@@ -264,9 +271,7 @@ async def _evaluate_syslog_rule(rule: AlertRule, now: datetime) -> int:
 
 
 async def _fire_syslog_rule(db: AsyncSession, rule: AlertRule, match_count: int, now: datetime):
-    """Fire a syslog rule — creates an incident and notifies."""
-    from services.correlation import _find_or_create_incident
-
+    """Fire a syslog rule — opens or refreshes its incident."""
     op_label = OPERATORS.get(rule.operator, ("?",))[0]
     detail = f"{rule.field_path} {op_label} '{rule.threshold}' — {match_count} matches in 60s"
 
@@ -278,22 +283,7 @@ async def _fire_syslog_rule(db: AsyncSession, rule: AlertRule, match_count: int,
     else:
         summary = f"Rule '{rule.name}': {match_count} log messages matching {rule.field_path} {op_label} '{rule.threshold}'"
 
-    await _find_or_create_incident(
-        db,
-        rule=f"alert_rule_{rule.id}",
-        title=f"Rule: {rule.name}",
-        severity=rule.severity,
-        host_ids=[0],
-        event_type="syslog_error",
-        summary=summary,
-        detail=detail,
-    )
-
-    # Update last_triggered_at
-    await db.execute(
-        update(AlertRule).where(AlertRule.id == rule.id).values(last_triggered_at=now)
-    )
-    await db.commit()
+    await _open_rule_incident(db, rule, summary, detail, "syslog_error", now)
 
     logger.info("Syslog rule triggered: %s (%d matches)", rule.name, match_count)
 
@@ -362,44 +352,106 @@ async def _get_ping_data(db: AsyncSession, source_id: int | None) -> dict | None
 
 
 async def _fire_rule(db: AsyncSession, rule: AlertRule, value, now: datetime):
-    """Execute the rule's action (notification) and update last_triggered_at."""
-    # Build message
+    """Fire a ping or integration rule — opens or refreshes its incident."""
     source_label = rule.source_type
+    host_id = None
     if rule.source_id:
-        cfg = (await db.execute(
-            select(IntegrationConfig.name).where(IntegrationConfig.id == rule.source_id)
-        )).scalar_one_or_none()
-        if cfg:
-            source_label = f"{rule.source_type}/{cfg}"
+        if rule.source_type == "ping":
+            from database import PingHost
+            host = await db.get(PingHost, rule.source_id)
+            if host:
+                source_label = f"ping/{host.name}"
+                host_id = host.id
+        else:
+            cfg = (await db.execute(
+                select(IntegrationConfig.name).where(IntegrationConfig.id == rule.source_id)
+            )).scalar_one_or_none()
+            if cfg:
+                source_label = f"{rule.source_type}/{cfg}"
 
+    op_label = OPERATORS.get(rule.operator, ("?",))[0]
+    detail = f"{rule.field_path} = {value} ({op_label} {rule.threshold or ''}) on {source_label}"
     if rule.message_template:
         message = rule.message_template.format(
             value=value, field=rule.field_path, source=source_label,
             name=rule.name, threshold=rule.threshold,
         )
     else:
-        op_label = OPERATORS.get(rule.operator, ("?",))[0]
-        message = (
-            f"Rule '{rule.name}' triggered: {rule.field_path} = {value} "
-            f"({op_label} {rule.threshold or ''}) on {source_label}"
-        )
+        message = f"Rule '{rule.name}' triggered: {detail}"
 
-    title = f"Rule: {rule.name}"
-
-    # Send notification (to selected channels, or all if not specified)
-    from notifications import notify
-    channels = None
-    if rule.notify_channels:
-        channels = [c.strip() for c in rule.notify_channels.split(",") if c.strip()]
-    await notify(title, message, rule.severity, channels=channels, link_path="/rules")
-
-    # Update last_triggered_at
-    await db.execute(
-        update(AlertRule).where(AlertRule.id == rule.id).values(last_triggered_at=now)
+    await _open_rule_incident(
+        db, rule, message, detail, "rule_triggered", now,
+        affected_host_ids=[host_id] if host_id else [],
     )
+    logger.info("Rule triggered: %s (value=%s)", rule.name, value)
+
+
+def rule_channels(rule: AlertRule | None) -> list[str] | None:
+    """The channels a rule notifies, None for all."""
+    if rule is None or not rule.notify_channels:
+        return None
+    return [c.strip() for c in rule.notify_channels.split(",") if c.strip()] or None
+
+
+async def _rules_with_open_incident(db: AsyncSession) -> set[int]:
+    """Ids of the rules whose incident is open or acknowledged."""
+    from models.incident import Incident
+
+    names = (await db.execute(
+        select(Incident.rule).where(
+            Incident.rule.like("alert\\_rule\\_%", escape="\\"),
+            Incident.status.in_(["open", "acknowledged"]),
+        )
+    )).scalars().all()
+    ids = set()
+    for name in names:
+        try:
+            ids.add(int(name.removeprefix("alert_rule_")))
+        except ValueError:
+            pass
+    return ids
+
+
+async def _open_rule_incident(db: AsyncSession, rule: AlertRule, summary: str, detail: str,
+                              event_type: str, now: datetime,
+                              affected_host_ids: list[int] | None = None) -> None:
+    """Open the rule's incident, or refresh the open one.
+
+    One incident per rule (key ``alert_rule_<id>``): a repeat while it is open
+    updates it and sends nothing. A new incident is announced to the rule's
+    channels. It resolves once the rule stopped refreshing it
+    (services.correlation, "rule condition no longer met").
+    """
+    from services.correlation import _find_or_create_incident
+
+    key = f"alert_rule_{rule.id}"
+    is_new = rule.id not in await _rules_with_open_incident(db)
+    incident = await _find_or_create_incident(
+        db,
+        rule=key,
+        title=f"Rule: {rule.name}",
+        severity=rule.severity,
+        host_ids=[0],
+        event_type=event_type,
+        summary=summary,
+        detail=detail,
+        send_notification=False,
+        affected_host_ids=affected_host_ids,
+    )
+    if is_new:
+        await db.execute(
+            update(AlertRule).where(AlertRule.id == rule.id).values(last_triggered_at=now)
+        )
+    incident_id = incident.id
     await db.commit()
 
-    logger.info("Rule triggered: %s (value=%s)", rule.name, value)
+    if is_new:
+        try:
+            from notifications import notify
+            await notify(f"🔴 Incident: Rule: {rule.name}", summary, rule.severity,
+                         channels=rule_channels(rule), link_path=f"/incidents/{incident_id}")
+        except Exception as exc:
+            logger.warning("Failed to send the notification of rule %s: %s", rule.id, exc)
 
 
 # ── CRUD helpers ─────────────────────────────────────────────────────────────

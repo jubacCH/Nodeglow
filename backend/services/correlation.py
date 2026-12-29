@@ -1160,6 +1160,20 @@ _TIMEOUT_RESOLVE_REASONS = {
 }
 
 
+async def _alert_rule_channels(db, rule: str) -> list[str] | None:
+    """The channels an alert rule's incident goes to (None: all), the same
+    as when it opened. Other rules, or a deleted alert rule: None."""
+    if not rule.startswith("alert_rule_"):
+        return None
+    try:
+        rule_id = int(rule.removeprefix("alert_rule_"))
+    except ValueError:
+        return None
+    from models.alert_rule import AlertRule
+    from services.rules import rule_channels
+    return rule_channels(await db.get(AlertRule, rule_id))
+
+
 def _timeout_resolve_reason(rule: str) -> str | None:
     """Resolve text for a rule that resolves on inactivity, else None."""
     if rule in _TIMEOUT_RESOLVE_REASONS:
@@ -1246,6 +1260,7 @@ async def _auto_resolve(db, offline_hosts: list[PingHost] | None = None,
                             f"✅ Resolved: {incident.title}",
                             timeout_reason,
                             severity="info",
+                            channels=await _alert_rule_channels(db, incident.rule),
                             link_path=f"/incidents/{incident.id}",
                         )
                     except Exception as exc:
