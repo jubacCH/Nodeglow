@@ -13,15 +13,38 @@ interface FirewallInterface {
   [key: string]: unknown;
 }
 
+interface FirewallGateway {
+  name: string;
+  address?: string;
+  status?: string;
+  status_text?: string;
+  loss?: string | null;
+  delay?: string | null;
+}
+
 interface FirewallData {
   fw_type: string;
   version: string;
   hostname: string;
-  cpu_pct: number;
-  mem_pct: number;
-  uptime_s: number;
+  cpu_pct: number | null;
+  mem_pct: number | null;
+  uptime_s: number | null;
   interfaces: FirewallInterface[];
-  alerts: number;
+  /** OPNsense only. */
+  gateways?: FirewallGateway[];
+  /** OPNsense sections the API key could not read. */
+  unreadable?: string[];
+  /** pfSense only. */
+  alerts?: number;
+}
+
+// dpinger states as OPNsense reports them; "none" is online (or not monitored).
+function gatewayState(status: string | undefined): HealthState {
+  const s = status?.toLowerCase();
+  if (s === 'none') return 'ok';
+  if (s === 'down') return 'down';
+  if (s === 'loss' || s === 'delay' || s === 'delay+loss') return 'warning';
+  return 'unknown';
 }
 
 function ifaceState(status: string | undefined): HealthState {
@@ -33,6 +56,8 @@ function ifaceState(status: string | undefined): HealthState {
 
 export function FirewallDetail({ data }: { data: FirewallData }) {
   const alerts = isNum(data.alerts) ? data.alerts : null;
+  const gateways = data.gateways ?? null;
+  const unreadable = data.unreadable ?? [];
   return (
     <div className="space-y-6">
       {/* Stats */}
@@ -40,7 +65,15 @@ export function FirewallDetail({ data }: { data: FirewallData }) {
         <StatTile label="Type" value={data.fw_type ? data.fw_type.toUpperCase() : null} />
         <StatTile label="Uptime" value={uptime(data.uptime_s)} />
         <StatTile label="Interfaces" value={data.interfaces ? data.interfaces.length : null} />
-        <StatTile label="Alerts" value={alerts} state={alerts !== null && alerts > 0 ? 'warning' : undefined} />
+        {gateways ? (
+          <StatTile
+            label="Gateways down"
+            value={unreadable.includes('gateways') ? null : gateways.filter((g) => gatewayState(g.status) === 'down').length}
+            state={gateways.some((g) => gatewayState(g.status) === 'down') ? 'down' : undefined}
+          />
+        ) : (
+          <StatTile label="Alerts" value={alerts} state={alerts !== null && alerts > 0 ? 'warning' : undefined} />
+        )}
       </StatGrid>
 
       {/* System info + metrics */}
@@ -56,6 +89,45 @@ export function FirewallDetail({ data }: { data: FirewallData }) {
           <UsageBar label="Memory" pct={data.mem_pct} />
         </div>
       </Card>
+
+      {unreadable.length > 0 && (
+        <Card as="section">
+          <p className="text-meta text-fg-2">
+            Not readable with this API key: {unreadable.join(', ')}. Give its user the matching privileges in
+            OPNsense (System → Access → Users).
+          </p>
+        </Card>
+      )}
+
+      {/* Gateways (OPNsense) */}
+      {gateways && gateways.length > 0 && (
+        <TableCard title="Gateways" meta={`${gateways.length}`}>
+          <Table>
+            <THead>
+              <Tr>
+                <Th>Status</Th>
+                <Th>Name</Th>
+                <Th>Address</Th>
+                <Th>Loss</Th>
+                <Th>Delay</Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {gateways.map((gw) => (
+                <Tr key={gw.name}>
+                  <Td className="whitespace-nowrap">
+                    <StateLabel status={gatewayState(gw.status)}>{gw.status_text || gw.status || 'No data'}</StateLabel>
+                  </Td>
+                  <Td className="font-mono">{gw.name}</Td>
+                  <Td muted className="font-mono">{gw.address || '—'}</Td>
+                  <Td muted className="num">{gw.loss ?? '—'}</Td>
+                  <Td muted className="num">{gw.delay ?? '—'}</Td>
+                </Tr>
+              ))}
+            </TBody>
+          </Table>
+        </TableCard>
+      )}
 
       {/* Interfaces */}
       {data.interfaces && data.interfaces.length > 0 && (

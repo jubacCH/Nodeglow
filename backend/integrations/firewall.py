@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 
 import httpx
 
@@ -14,6 +15,38 @@ logger = logging.getLogger(__name__)
 
 
 # ── OPNsense API Client ──────────────────────────────────────────────────────
+
+
+class OPNsenseError(ValueError):
+    """An OPNsense answer an operator has to act on, worded for the UI."""
+
+
+# Endpoints read on every collection. The first one is the auth probe: an
+# error there fails the collection. The others are best effort, and a section
+# that cannot be read is listed in ``unreadable`` instead of showing as zero.
+# The base API needs no package: these endpoints exist on OPNsense 24.1 and
+# later (checked against 26.7).
+OPNSENSE_INFO = "/api/diagnostics/system/systemInformation"
+OPNSENSE_SECTIONS = {
+    "resources": "/api/diagnostics/system/systemResources",
+    "time": "/api/diagnostics/system/systemTime",
+    "activity": "/api/diagnostics/activity/getActivity",
+    "interfaces": "/api/interfaces/overview/interfacesInfo",
+    "gateways": "/api/routes/gateway/status",
+}
+
+
+def _opnsense_http_error(path: str, resp: httpx.Response) -> OPNsenseError:
+    code = resp.status_code
+    if code == 401:
+        return OPNsenseError(
+            "OPNsense refused the API key and secret (401 Authentication Failed). Check both values; "
+            "keys are created under System → Access → Users, button \"Create and download API key\".")
+    if code == 403:
+        return OPNsenseError(
+            f"The API key's user may not read {path} (403). Give the user the matching privilege under "
+            "System → Access → Users, or use a member of the admins group.")
+    return OPNsenseError(f"OPNsense answered {code} for {path}.")
 
 
 class OPNsenseAPI:
@@ -31,34 +64,34 @@ class OPNsenseAPI:
 
     async def _get(self, client: httpx.AsyncClient, path: str) -> dict:
         resp = await client.get(f"{self.base}{path}", headers=self._headers())
-        resp.raise_for_status()
-        return resp.json()
+        if resp.status_code >= 400:
+            raise _opnsense_http_error(path, resp)
+        try:
+            body = resp.json()
+        except ValueError as exc:
+            raise OPNsenseError(
+                f"OPNsense sent no JSON for {path}: is the host URL the OPNsense web GUI?") from exc
+        if not isinstance(body, dict):
+            raise OPNsenseError(f"OPNsense sent an unexpected answer for {path}.")
+        return body
 
     async def fetch_all(self) -> dict:
         async with safe_async_client(verify=self.verify_ssl, timeout=20) as client:
-            firmware: dict = {}
-            status: dict = {}
-            interfaces: dict = {}
-            # The firmware endpoint is the primary auth probe: if it returns an
-            # auth/transport error (401/403/5xx, connection failure), surface it so
-            # the snapshot fails loudly instead of reporting a green empty result.
-            firmware = await self._get(client, "/api/core/firmware/info")
-            # Secondary endpoints are best-effort: their absence on some
-            # versions/plans should not fail an otherwise-authenticated collect.
-            try:
-                status = await self._get(client, "/api/core/system/status")
-            except Exception:
-                logger.debug("OPNsense system status unavailable", exc_info=True)
-            try:
-                interfaces = await self._get(client, "/api/diagnostics/interface/getInterfaceNames")
-            except Exception:
-                logger.debug("OPNsense interface names unavailable", exc_info=True)
-        return {"fw_type": "opnsense", "firmware": firmware, "status": status, "interfaces": interfaces}
+            info = await self._get(client, OPNSENSE_INFO)
+            sections: dict = {}
+            unreadable: list[str] = []
+            for key, path in OPNSENSE_SECTIONS.items():
+                try:
+                    sections[key] = await self._get(client, path)
+                except (OPNsenseError, httpx.HTTPError) as exc:
+                    logger.debug("OPNsense %s unavailable: %s", path, exc)
+                    unreadable.append(key)
+        return {"fw_type": "opnsense", "info": info, **sections, "unreadable": unreadable}
 
     async def health_check(self) -> bool:
         try:
             async with safe_async_client(verify=self.verify_ssl, timeout=10) as client:
-                resp = await client.get(f"{self.base}/api/core/firmware/info", headers=self._headers())
+                resp = await client.get(f"{self.base}{OPNSENSE_INFO}", headers=self._headers())
                 return resp.status_code < 400
         except Exception:
             return False
@@ -137,48 +170,103 @@ def _parse_uptime(raw) -> int:
     return total
 
 
-def parse_opnsense_data(firmware: dict, status: dict) -> dict:
-    fw_data = firmware if isinstance(firmware, dict) else {}
-    version = fw_data.get("product_version", fw_data.get("version", "unknown"))
-    st = status if isinstance(status, dict) else {}
-    hostname = st.get("hostname", "unknown")
-    uptime_s = 0
-    cpu_pct = 0.0
-    mem_pct = 0.0
-    alerts = 0
+_CPU_IDLE = re.compile(r"([\d.]+)% idle")
 
-    if "kernel" in st:
-        uptime_raw = st.get("kernel", {}).get("uptime", "")
-        uptime_s = _parse_uptime(uptime_raw)
-    elif "uptime" in st:
-        uptime_s = _parse_uptime(st["uptime"])
 
-    if "cpu" in st:
-        cpu_raw = st["cpu"]
-        if isinstance(cpu_raw, (int, float)):
-            cpu_pct = float(cpu_raw)
-        elif isinstance(cpu_raw, str):
-            cpu_pct = float(cpu_raw.rstrip("%")) if cpu_raw.rstrip("%").replace(".", "", 1).isdigit() else 0.0
+def _opnsense_version(info: dict) -> str:
+    # versions[0] is e.g. "OPNsense 26.7.1-amd64"
+    versions = info.get("versions")
+    if isinstance(versions, list) and versions and isinstance(versions[0], str):
+        first = versions[0].strip()
+        if first.startswith("OPNsense "):
+            first = first[len("OPNsense "):]
+        return first.rsplit("-", 1)[0] if "-" in first else first
+    return "unknown"
 
-    if "memory" in st:
-        mem_raw = st["memory"]
-        if isinstance(mem_raw, dict):
-            used = mem_raw.get("used", 0)
-            total = mem_raw.get("total", 0)
-            if total:
-                mem_pct = round(float(used) / float(total) * 100, 1)
-        elif isinstance(mem_raw, (int, float)):
-            mem_pct = float(mem_raw)
 
-    if "alerts" in st:
-        alerts_raw = st["alerts"]
-        if isinstance(alerts_raw, (int, float)):
-            alerts = int(alerts_raw)
+def _opnsense_cpu(activity: dict) -> float | None:
+    # getActivity is one `top` run; its header carries "CPU: … 98.6% idle".
+    for line in activity.get("headers") or []:
+        if isinstance(line, str) and line.startswith("CPU:"):
+            m = _CPU_IDLE.search(line)
+            if m:
+                return round(max(0.0, 100.0 - float(m.group(1))), 1)
+    return None
 
+
+def _opnsense_mem(resources: dict) -> float | None:
+    mem = resources.get("memory")
+    if not isinstance(mem, dict):
+        return None
+    try:
+        used, total = float(mem.get("used")), float(mem.get("total"))
+    except (TypeError, ValueError):
+        return None
+    return round(used / total * 100, 1) if total > 0 else None
+
+
+def _opnsense_interfaces(overview: dict) -> list[dict]:
+    """Assigned interfaces only: OPNsense also lists pflog0, enc0 and other
+    unassigned devices, which are down by design."""
+    out = []
+    for row in overview.get("rows") or []:
+        if not isinstance(row, dict) or not row.get("identifier"):
+            continue
+        cfg = row.get("config") if isinstance(row.get("config"), dict) else {}
+        if row.get("device") == "lo0" or cfg.get("internal_dynamic"):
+            continue
+        device = row.get("device") or ""
+        descr = row.get("description") or row.get("identifier")
+        out.append({
+            "name": f"{descr} ({device})" if device else descr,
+            "status": row.get("status") or None,
+            "enabled": bool(row.get("enabled", True)),
+            "ipaddr": row.get("addr4") or row.get("addr6") or "",
+            "media": row.get("media") or "",
+        })
+    return out
+
+
+def _opnsense_gateways(status: dict) -> list[dict]:
+    def value(v):
+        # "~" is OPNsense's placeholder for "no value" (no address yet, not monitored)
+        return None if v in (None, "", "~") else v
+
+    out = []
+    for item in status.get("items") or []:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        out.append({
+            "name": item["name"],
+            "address": value(item.get("address")) or "",
+            # dpinger state: none (online or not monitored), down, force_down, loss, delay, delay+loss
+            "status": item.get("status") or "none",
+            "status_text": item.get("status_translated") or "",
+            "loss": value(item.get("loss")),
+            "delay": value(item.get("delay")),
+        })
+    return out
+
+
+def parse_opnsense_data(raw: dict) -> dict:
+    info = raw.get("info") if isinstance(raw.get("info"), dict) else {}
+
+    def section(key: str) -> dict:
+        value = raw.get(key)
+        return value if isinstance(value, dict) else {}
+
+    time_ = section("time")
+    uptime_s = _parse_uptime(time_["uptime"]) if time_.get("uptime") else None
     return {
-        "fw_type": "opnsense", "version": version, "hostname": hostname,
-        "cpu_pct": cpu_pct, "mem_pct": mem_pct, "uptime_s": uptime_s,
-        "interfaces": [], "alerts": alerts,
+        "fw_type": "opnsense",
+        "version": _opnsense_version(info),
+        "hostname": info.get("name") or "unknown",
+        "cpu_pct": _opnsense_cpu(section("activity")),
+        "mem_pct": _opnsense_mem(section("resources")),
+        "uptime_s": uptime_s,
+        "interfaces": _opnsense_interfaces(section("interfaces")),
+        "gateways": _opnsense_gateways(section("gateways")),
+        "unreadable": list(raw.get("unreadable") or []),
     }
 
 
@@ -263,7 +351,7 @@ class FirewallIntegration(BaseIntegration):
                 data = parse_pfsense_data(raw.get("sys_info", {}))
             else:
                 raw = await self._opnsense_api().fetch_all()
-                data = parse_opnsense_data(raw.get("firmware", {}), raw.get("status", {}))
+                data = parse_opnsense_data(raw)
             return CollectorResult(success=True, data=data)
         except Exception as exc:
             return CollectorResult(success=False, error=str(exc))
@@ -278,6 +366,31 @@ class FirewallIntegration(BaseIntegration):
         for field, title in (("cpu_pct", "Firewall CPU high"), ("mem_pct", "Firewall memory high")):
             if (data.get(field) or 0) >= self.threshold(field):
                 alerts.append(Alert(severity="warning", title=title, detail=f"{data.get(field)}%"))
+        for iface in data.get("interfaces") or []:
+            if not iface.get("enabled", True):
+                continue
+            if (iface.get("status") or "").lower() in ("down", "no carrier"):
+                alerts.append(Alert(
+                    severity="warning", title="Firewall interface down", entity=f"interface: {iface.get('name')}",
+                    detail=f"{iface.get('name')}: {iface.get('status')}"))
+        for gw in data.get("gateways") or []:
+            state = (gw.get("status") or "").lower()
+            # force_down is an operator's choice, not a failure.
+            if state == "down":
+                alerts.append(Alert(
+                    severity="critical", title="Firewall gateway down", entity=f"gateway: {gw.get('name')}",
+                    detail=f"{gw.get('name')} ({gw.get('address')}) does not answer the gateway monitor"))
+            elif state in ("loss", "delay", "delay+loss"):
+                alerts.append(Alert(
+                    severity="warning", title="Firewall gateway degraded", entity=f"gateway: {gw.get('name')}",
+                    detail=f"{gw.get('name')}: {gw.get('status_text') or state}, "
+                           f"loss {gw.get('loss') or '?'}, delay {gw.get('delay') or '?'}"))
+        unreadable = data.get("unreadable") or []
+        if unreadable:
+            alerts.append(Alert(
+                severity="warning", title="Firewall data not readable",
+                detail="OPNsense refused or failed: " + ", ".join(unreadable)
+                       + ". Check the API key user's privileges."))
         return alerts
 
     async def health_check(self) -> bool:
