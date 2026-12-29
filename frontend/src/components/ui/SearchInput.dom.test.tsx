@@ -4,6 +4,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Field } from './Field';
+import { Modal } from './Modal';
 import { SearchInput } from './SearchInput';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -75,6 +76,34 @@ describe('SearchInput', () => {
 
     act(() => { input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     expect(outer).toHaveBeenCalledTimes(1);
+  });
+
+  it('inside a dialog, Escape first clears the field and only then closes the dialog', () => {
+    // jsdom has no layout; the dialog's focus handling needs client rects.
+    const orig = HTMLElement.prototype.getClientRects;
+    HTMLElement.prototype.getClientRects = function () { return [{}] as unknown as DOMRectList; };
+    try {
+      function InDialog() {
+        const [open, setOpen] = useState(true);
+        const [value, setValue] = useState('db');
+        return open ? (
+          <Modal open onClose={() => setOpen(false)} title="New window">
+            <SearchInput aria-label="Filter hosts" value={value} onValueChange={setValue} />
+          </Modal>
+        ) : <p>closed</p>;
+      }
+      act(() => root.render(<InDialog />));
+      const field = () => document.querySelector('input[type=search]') as HTMLInputElement | null;
+      expect(field()!.value).toBe('db');
+      act(() => { field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(field()).not.toBeNull();
+      expect(field()!.value).toBe('');
+      act(() => { field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(field()).toBeNull();
+      expect(document.body.textContent).toContain('closed');
+    } finally {
+      HTMLElement.prototype.getClientRects = orig;
+    }
   });
 
   it('hides the native cancel button so it never doubles the own one', () => {

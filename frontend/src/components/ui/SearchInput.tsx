@@ -1,6 +1,6 @@
 'use client';
 
-import { forwardRef, useImperativeHandle, useRef, type InputHTMLAttributes, type KeyboardEvent } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, type InputHTMLAttributes } from 'react';
 import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { IconButton } from './Button';
@@ -18,29 +18,36 @@ export interface SearchInputProps extends Omit<InputHTMLAttributes<HTMLInputElem
  * Search field with one clear button that looks the same in every browser.
  * The native WebKit/Blink cancel button is hidden in globals.css, so this is
  * the only one (#242). Escape clears a non-empty field before anything else
- * (e.g. a dialog) reacts to it.
+ * reacts to it: dialogs listen natively on their own element, which runs
+ * before React's delegated handlers, so this listener is native as well and
+ * sits on the input itself.
  *
  * Props like `id` and `aria-describedby` go to the <input>, so it works as
  * the child of <Field>.
  */
 export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
-  ({ value, onValueChange, icon = false, className, inputClassName, onKeyDown, ...props }, ref) => {
+  ({ value, onValueChange, icon = false, className, inputClassName, ...props }, ref) => {
     const inputRef = useRef<HTMLInputElement>(null);
     useImperativeHandle(ref, () => inputRef.current as HTMLInputElement);
+    const onValueChangeRef = useRef(onValueChange);
+    onValueChangeRef.current = onValueChange;
+
+    useEffect(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape' || !input.value) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onValueChangeRef.current('');
+      };
+      input.addEventListener('keydown', onKey);
+      return () => input.removeEventListener('keydown', onKey);
+    }, []);
 
     const clear = () => {
       onValueChange('');
       inputRef.current?.focus();
-    };
-
-    const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-      onKeyDown?.(e);
-      if (e.defaultPrevented) return;
-      if (e.key === 'Escape' && value) {
-        e.preventDefault();
-        e.stopPropagation();
-        onValueChange('');
-      }
     };
 
     return (
@@ -53,7 +60,6 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
           type="search"
           value={value}
           onChange={(e) => onValueChange(e.target.value)}
-          onKeyDown={handleKeyDown}
           className={cn('ng-input', icon && 'pl-8', value && 'pr-9', inputClassName)}
           {...props}
         />
