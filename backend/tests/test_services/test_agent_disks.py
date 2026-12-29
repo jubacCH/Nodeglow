@@ -107,12 +107,56 @@ def test_the_python_agents_fs_key_is_filtered_too():
     assert _mounts(stored)["/"]["level"] == "critical"
 
 
-def test_a_report_without_usable_disks_keeps_what_is_stored():
+def test_a_report_without_a_disk_list_keeps_what_is_stored():
     stored = _reports(None, [_disk("/", 96.0)], 2)
-    for nothing in (None, [], "x", [{"mount": "/", "pct": "full"}], [{"pct": 99}],
-                    [{"mount": "/", "pct": float("nan")}], [{"mount": "/", "pct": True}]):
+    for nothing in (None, [], "x", {"mount": "/"}):
         assert ad.merge_report(stored, nothing, NOW, WARN, CRIT, N) == stored, nothing
     assert ad.merge_report(None, None, NOW, WARN, CRIT, N) is None
+
+
+def test_a_disk_list_without_a_usable_volume_clears_the_stored_mounts():
+    stored = _reports(None, [_disk("/", 96.0)], 2)
+    for nothing in ([{"mount": "/", "pct": "full"}], [{"pct": 99}],
+                    [{"mount": "/", "pct": float("nan")}], [{"mount": "/", "pct": True}],
+                    [_disk("/", 99.0, total=0)], [_disk("/", 99.0, fs="iso9660")]):
+        assert _mounts(ad.merge_report(stored, nothing, NOW, WARN, CRIT, N)) == {}, nothing
+
+
+def test_an_alerting_volume_that_turns_unusable_stops_alerting():
+    # An unmounted USB disk reported with size 0 must not keep its incident.
+    stored = _reports(None, [_disk("/mnt/usb", 99.0)], N)
+    assert _mounts(stored)["/mnt/usb"]["alerting"]
+    stored = _reports(stored, [_disk("/mnt/usb", 99.0, total=0)], N)
+    assert "/mnt/usb" not in _mounts(stored)
+
+
+def test_a_full_volume_after_the_64th_is_still_judged(caplog):
+    many = [_disk(f"/srv/v{i}", 10.0) for i in range(ad.MAX_MOUNTS)] + [_disk("/", 99.0)]
+    with caplog.at_level("WARNING", logger="nodeglow.agent_disks"):
+        stored = _reports(None, many, N)
+    mounts = _mounts(stored)
+    assert len(mounts) == ad.MAX_MOUNTS
+    assert mounts["/"]["alerting"], "the full volume came last and must be judged"
+    assert json.loads(stored)["skipped"] == 1
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1, "logged once, not on every report"
+    assert "65 usable volumes" in warnings[0].getMessage()
+
+
+def test_an_alerting_volume_keeps_its_place_among_fuller_ones():
+    stored = _reports(None, [_disk("/", 96.0)], N)
+    assert _mounts(stored)["/"]["alerting"]
+    fuller = [_disk(f"/srv/v{i}", 99.0) for i in range(ad.MAX_MOUNTS)]
+    stored = _reports(stored, fuller + [_disk("/", 96.0)], 1)
+    assert _mounts(stored)["/"]["alerting"]
+
+
+def test_fewer_volumes_again_clear_the_skipped_count(caplog):
+    many = [_disk(f"/srv/v{i}", 10.0) for i in range(ad.MAX_MOUNTS + 3)]
+    stored = _reports(None, many, 1)
+    assert json.loads(stored)["skipped"] == 3
+    stored = _reports(stored, many[:5], 1)
+    assert "skipped" not in json.loads(stored)
 
 
 def test_a_broken_stored_value_starts_over():
@@ -257,6 +301,34 @@ async def test_maintenance_opens_nothing_new_but_keeps_an_open_incident(db):
     (incident,) = await _open(db)
     assert incident.title == "Disk almost full: early /"
     assert str(hosts[0].id) in (incident.host_ids or "")
+
+
+async def test_an_agent_whose_hosts_are_all_disabled_opens_no_disk_incident(db):
+    from models.ping import PingHost
+
+    on = _agent("on", _reports(None, [_disk("/", 99.0)], N))
+    off = _agent("off", _reports(None, [_disk("/", 99.0)], N))
+    hosts = [PingHost(name="on", hostname="on", enabled=True, source="agent"),
+             PingHost(name="off", hostname="off", enabled=True, source="agent")]
+    db.add_all([on, off, *hosts])
+    await db.flush()
+    assert len(await _sync(db)) == 2
+
+    hosts[1].enabled = False
+    notes = await _sync(db)
+    assert len(notes) == 1, "the disabled host's incident resolves"
+    (incident,) = await _open(db)
+    assert incident.title == "Disk almost full: on /"
+
+
+async def test_one_more_volume_is_named_in_the_singular(db):
+    disks = [_disk(f"/vol{i}", 96.0) for i in range(ad.MAX_INCIDENTS_PER_AGENT + 1)]
+    db.add(_agent("nas", _reports(None, disks, N)))
+    await db.flush()
+    await _sync(db)
+    from models.incident import IncidentEvent
+    summaries = (await db.execute(select(IncidentEvent.summary))).scalars().all()
+    assert any("1 more volume of this agent is at the critical limit too" in x for x in summaries)
 
 
 async def test_a_broken_disk_rule_never_costs_the_silence_incidents(db, monkeypatch):

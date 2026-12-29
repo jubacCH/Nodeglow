@@ -26,10 +26,13 @@ Rules
   (default 95); 0 turns a level off.
 * Read-only media and pseudo filesystems (CD/DVD images, squashfs, tmpfs) are
   always full by design and are left out.
-* A heartbeat without a usable disk list (an old agent, a failed read) says
-  nothing and keeps what is stored.
+* A heartbeat without a disk list (an old agent, a failed read) says nothing
+  and keeps what is stored; a list without a usable volume clears it.
+* At most ``MAX_MOUNTS`` volumes per agent are kept: those already alerting,
+  then the fullest. How many were left out is stored and logged.
 * While the agent's host is in maintenance no new incident is opened; one that
-  is already open stays open.
+  is already open stays open. An agent whose hosts are all disabled opens none,
+  and its open ones resolve, as for silence.
 * At most ``MAX_INCIDENTS_PER_AGENT`` incidents per agent: open ones first,
   then the fullest. The notifications of one run are combined (:func:`bundle`).
 """
@@ -58,7 +61,10 @@ LEVEL_OK = "ok"
 LEVEL_WARNING = "warning"
 LEVEL_CRITICAL = "critical"
 
+# Mounts kept per agent (what one agent token can make us store), and the
+# entries of one report looked at at all (what it can make us parse).
 MAX_MOUNTS = 64
+MAX_SCANNED = 4096
 MAX_MOUNT_LEN = 256
 # At most this many disk incidents per agent. A storage backend that fills up
 # can put dozens of mounts of one host over the limit at once, and an agent
@@ -111,12 +117,16 @@ def _clean_mount(value) -> str | None:
 
 
 def _usable(reported) -> list[dict]:
-    """The reported volumes worth judging, one per mount, in report order."""
+    """Every reported volume worth judging, one per mount, in report order.
+
+    Not capped here: :func:`merge_report` keeps the fullest ``MAX_MOUNTS``, so
+    a host with many bind mounts cannot hide a full volume behind the first 64.
+    """
     out: list[dict] = []
     seen: set[str] = set()
     if not isinstance(reported, list):
         return out
-    for d in reported:
+    for d in reported[:MAX_SCANNED]:
         if not isinstance(d, dict):
             continue
         mount = _clean_mount(d.get("mount"))
@@ -136,8 +146,6 @@ def _usable(reported) -> list[dict]:
             continue
         seen.add(mount)
         out.append({"mount": mount, "pct": round(float(pct), 1)})
-        if len(out) >= MAX_MOUNTS:
-            break
     return out
 
 
@@ -160,20 +168,41 @@ def _count(value) -> int:
 
 
 def merge_report(stored, reported, now: datetime, warning: int, critical: int,
-                 reports: int) -> str | None:
+                 reports: int, agent_name: str = "") -> str | None:
     """The ``disk_states`` to keep after a heartbeat. Pure — no I/O.
 
     Per mount: ``pct``, ``level``, ``over`` (reports in a row over a limit),
     ``crit`` (reports in a row at the critical limit), ``below`` (reports in a
     row below it while alerting), ``alerting`` (an incident is wanted) and
-    ``since`` (when the current level began). A report without usable volumes
-    returns ``stored`` unchanged.
+    ``since`` (when the current level began).
+
+    A report without a disk list (an old agent, a failed read) returns
+    ``stored`` unchanged. A list in which nothing is usable (say an unmounted
+    disk reported with size 0) means the agent no longer reports a volume
+    worth judging, so the stored mounts go and their incidents resolve.
+
+    Over ``MAX_MOUNTS`` usable volumes, the ones kept are those that alert
+    already, then the fullest; ``skipped`` counts the rest, and a warning is
+    logged when that count changes.
     """
-    volumes = _usable(reported)
-    if not volumes:
+    if not isinstance(reported, list) or not reported:
         return stored
+    volumes = _usable(reported)
     previous = load_states(stored) or {"mounts": []}
     prev_by_mount = {m["mount"]: m for m in previous["mounts"]}
+    skipped = 0
+    if len(volumes) > MAX_MOUNTS:
+        volumes.sort(key=lambda v: (not prev_by_mount.get(v["mount"], {}).get("alerting"),
+                                    -v["pct"], v["mount"]))
+        skipped = len(volumes) - MAX_MOUNTS
+        volumes = volumes[:MAX_MOUNTS]
+    if skipped != _count(previous.get("skipped")):
+        if skipped:
+            log.warning("Agent %s reported %d usable volumes; only the %d fullest are judged",
+                        agent_name or "?", len(volumes) + skipped, MAX_MOUNTS)
+        else:
+            log.info("Agent %s: volumes fit the limit of %d again; all are judged",
+                     agent_name or "?", MAX_MOUNTS)
     now_iso = now.replace(microsecond=0).isoformat()
     merged = []
     for v in volumes:
@@ -199,7 +228,10 @@ def merge_report(stored, reported, now: datetime, warning: int, critical: int,
             "below": below,
             "alerting": alerting,
         })
-    return json.dumps({"reported_at": now_iso, "mounts": merged}, sort_keys=True)
+    state = {"reported_at": now_iso, "mounts": merged}
+    if skipped:
+        state["skipped"] = skipped
+    return json.dumps(state, sort_keys=True)
 
 
 # ── Incidents ────────────────────────────────────────────────────────────────
@@ -216,8 +248,9 @@ def _condition(agent: Agent, m: dict, critical: int, host_ids: list[int],
     more = ""
     if others:
         shown = ", ".join(others[:8]) + (f" and {len(others) - 8} more" if len(others) > 8 else "")
-        more = (f" {len(others)} more volume{'s' if len(others) != 1 else ''} of this "
-                f"{kind.lower()} are at the critical limit too: {shown}.")
+        one = len(others) == 1
+        more = (f" {len(others)} more volume{'' if one else 's'} of this "
+                f"{kind.lower()} {'is' if one else 'are'} at the critical limit too: {shown}.")
     return Condition(
         f"Disk almost full: {agent.name} {m['mount']}", "critical",
         f"{m['mount']} on {kind.lower()} {agent.name}{where} is {m['pct']:g} % full, "
@@ -258,7 +291,12 @@ async def disk_conditions(db, now: datetime) -> dict[str, Condition]:
     wanted: dict[str, Condition] = {}
     for agent, mounts in due:
         own = hosts.get(agent.id, [])
-        paused = bool(own) and all(h.id in in_maintenance for h in own)
+        # Hosts all disabled: nobody wants the machine watched any more, the
+        # same as for silence, so its disk incidents resolve. In maintenance
+        # (or disabled): no new incident, an open one stays.
+        if own and all(not h.enabled for h in own):
+            continue
+        paused = bool(own) and all(h.id in in_maintenance or not h.enabled for h in own)
         keyed = [(incident_key(agent.id, m["mount"]), m) for m in mounts]
         # Open incidents keep their place, so renaming mounts cannot push
         # them out; then the fullest.

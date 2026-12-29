@@ -90,3 +90,17 @@ async def test_the_disk_limits_are_saved_with_the_monitoring_settings():
         async with sf() as db:
             assert await get_setting(db, "agent_disk_warning_pct", "") == "80"
             assert json.loads(await get_setting(db, "agent_disk_critical_pct", "")) == 0
+
+
+async def test_a_full_volume_behind_many_bind_mounts_still_reaches_the_overview():
+    # A Docker or Kubernetes node reports far more than 64 mounts; the full
+    # one coming last must not be cut off unjudged.
+    async with make_client() as (client, sf):
+        agent_id = await _seed_agent(sf)
+        disks = [_disk(f"/var/lib/kubelet/pods/p{i}", 12.0) for i in range(80)] + [_disk("/", 91.0)]
+        for _ in range(3):
+            await _report(client, disks)
+        assert await _full_disks(client) == [{
+            "agent_id": agent_id, "agent_name": "backup-srv", "mount": "/", "pct": 91.0,
+            "level": "warning",
+        }]

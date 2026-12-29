@@ -549,11 +549,12 @@ async def _handle_report(db, agent: Agent, body: dict):
                                        agent.last_seen, version_changed)
 
     # Volume use against the disk limits (issue #246). A heartbeat without a
-    # usable disk list keeps what is stored; nothing here may cost the report.
+    # disk list keeps what is stored; nothing here may cost the report.
     try:
         from services import agent_disks
         agent.disk_states = agent_disks.merge_report(
-            agent.disk_states, disks, agent.last_seen, *await agent_disks.limits(db))
+            agent.disk_states, disks, agent.last_seen, *await agent_disks.limits(db),
+            agent_name=agent.name)
     except Exception as disk_exc:  # noqa: BLE001
         logger.error("Disk evaluation failed for agent %d: %s", agent.id, disk_exc)
 
