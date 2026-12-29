@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { guard, login, pinTheme, shot, themeOf } from './helpers';
+import { expectTitlesUncut, guard, login, pinTheme, shot, themeOf } from './helpers';
 
 // Main flows, once per project (desktop/phone × light/dark). The tests share
 // one signed-in page and run in order; each fails on a console error or a
@@ -39,6 +39,7 @@ test('overview', async ({}, testInfo) => {
   await page.goto('/');
   await expect(page.getByRole('main')).toBeVisible();
   await page.waitForLoadState('networkidle');
+  await expectTitlesUncut(page);
   await shot(page, testInfo, 'overview');
 });
 
@@ -116,4 +117,15 @@ test('logs live tail', async ({}, testInfo) => {
   await shot(page, testInfo, 'logs-live-tail');
   await page.getByRole('button', { name: 'Stop live tail' }).click();
   await expect(tail).toHaveCount(0);
+});
+
+test('overview with hosts', async ({}, testInfo) => {
+  // Now with the hosts added above, one of them down: the cards carry their
+  // subtitles, which must not cut the titles on a phone.
+  await page.goto('/');
+  await expect(page.getByRole('main')).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.locator('#dash-groups h2')).toBeVisible();
+  await expectTitlesUncut(page);
+  await shot(page, testInfo, 'overview-hosts');
 });

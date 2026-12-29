@@ -64,3 +64,17 @@ export async function login(page: Page) {
   await page.getByRole('button', { name: /sign in/i }).click();
   await page.waitForURL((url) => !url.pathname.startsWith('/login'));
 }
+
+/**
+ * No visible card title on the page is cut off with an ellipsis. Titles are
+ * `truncate`d only as a last resort; a subtitle next to one must give way.
+ */
+export async function expectTitlesUncut(page: Page) {
+  const cut = await page.locator('main section h2').evaluateAll((els) =>
+    els
+      .filter((el) => (el as HTMLElement).offsetParent !== null)
+      .filter((el) => el.scrollWidth > el.clientWidth + 1)
+      .map((el) => el.textContent ?? ''),
+  );
+  expect(cut, 'card titles cut off').toEqual([]);
+}
