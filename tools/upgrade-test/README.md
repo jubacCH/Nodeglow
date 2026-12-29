@@ -54,7 +54,8 @@ range.
 4. `CUTOFF=<now> sh counts.sh > before.txt`; upgrade (the new deploy
    directory's `install.sh --registry … --skip-signature -y` without
    `--version`, which would download from GitHub instead); same `CUTOFF` into
-   `after.txt`; `diff`.
+   `after.txt`; `diff`. Both runs must exit 0: `counts.sh` stops with an
+   error when a query fails or returns nothing.
 5. Within 5 minutes the agent downloads the new binary and restarts:
    `sha256sum /opt/nodeglow/nodeglow-agent` against `backend/static/`.
 6. Backup as in docs/OPERATIONS.md ("Taking one manually") plus `.env` and

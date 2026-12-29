@@ -7,7 +7,9 @@ layers that own files with IDs above their range: the frontend image has a
 group 65533. This copies the linux/amd64 image of SRC to DST and rewrites
 every uid/gid above --max-id to --to-id in the layers that need it (and in
 /etc/passwd and /etc/group, so the image's users stay consistent). Layers
-without such IDs are copied unchanged.
+without such IDs are copied unchanged. Several IDs can end up as the same
+one (with the defaults, nogroup 65533 becomes 1001, which the image may
+already use); that is fine for a test installation.
 
 The copy carries no signatures: the UI updater (which verifies them) cannot
 be tested against it. install.sh with --registry can.
@@ -52,17 +54,23 @@ class Registry:
     def __init__(self, base, repo):
         self.base, self.repo, self.token = base, repo, None
 
-    def _req(self, method, url, data=None, headers=None):
-        headers = dict(headers or {})
+    def _req(self, method, url, data=None, headers=None, tries=2):
+        req = urllib.request.Request(url, data=data, method=method, headers=dict(headers or {}))
         if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
-        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+            # Unredirected: urllib would otherwise send the token on to the
+            # host a blob redirect points at (GHCR's CDN).
+            req.add_unredirected_header("Authorization", f"Bearer {self.token}")
         try:
             return urllib.request.urlopen(req, timeout=600)
         except urllib.error.HTTPError as e:
-            if e.code == 401 and not self.token and "Bearer" in e.headers.get("WWW-Authenticate", ""):
+            if tries > 0 and self.token and e.code in (401, 403):
+                # The token expired during a long copy (GHCR answers 403):
+                # drop it, the retry gets a fresh challenge.
+                self.token = None
+                return self._req(method, url, data, headers, tries - 1)
+            if tries > 0 and e.code == 401 and "Bearer" in e.headers.get("WWW-Authenticate", ""):
                 self._login(e.headers["WWW-Authenticate"])
-                return self._req(method, url, data, headers)
+                return self._req(method, url, data, headers, tries - 1)
             raise
 
     def _login(self, challenge):

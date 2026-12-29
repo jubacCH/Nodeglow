@@ -84,7 +84,8 @@ def main():
     ap.add_argument("--url", default="http://localhost:8000")
     ap.add_argument("--target", required=True, help="address that answers ICMP and HTTP on 80")
     ap.add_argument("--syslog-source", help="address the syslog lines arrive from")
-    ap.add_argument("--syslog-port", type=int, default=514)
+    ap.add_argument("--syslog-port", type=int, default=514,
+                    help="UDP port on 127.0.0.1: run this next to the stack")
     ap.add_argument("--pihole")
     ap.add_argument("--pihole-pw")
     ap.add_argument("--webhook", default="http://webhook.invalid/nodeglow")
@@ -110,7 +111,7 @@ def main():
         down = i % 6 == 0
         kind = ["icmp", "icmp,http", "http", "icmp,tcp"][i % 4]
         c.req("POST", "/hosts/api/create", json_body={
-            "name": f"up-host-{i:02d}", "hostname": f"192.0.2.{i}" if down else a.target,
+            "name": f"{'down' if down else 'up'}-host-{i:02d}", "hostname": f"192.0.2.{i}" if down else a.target,
             "check_type": kind, "port": 80 if "tcp" in kind else None})
     if a.syslog_source and not a.skip_hosts:
         c.req("POST", "/hosts/api/create", json_body={
