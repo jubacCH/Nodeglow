@@ -1057,12 +1057,31 @@ async def check_agent_silence():
     """Raise an incident for every agent that stopped reporting, and resolve
     it when the agent is back. Nothing else notices a silent agent: its host
     still answers a ping. Agents whose self-update has failed for a day get
-    one too (``services.agent_update``)."""
+    one too (``services.agent_update``), and so do agent volumes at the
+    critical disk limit (``services.agent_disks``)."""
     import os
     import time as _time
 
-    from services import agent_silence, agent_update
+    from services import agent_disks, agent_silence, agent_update
     from services import condition_incidents as cond
+
+    # Nearly full agent volumes (services.agent_disks): judged from stored
+    # reports, so a fresh start does not hold them back. Their own
+    # transaction, like the update incidents below; a failure is logged as an
+    # error and must not hold back the silence incidents.
+    disk_notes = []
+    try:
+        async with AsyncSessionLocal() as db:
+            disk_notes = await cond.sync_rule(
+                db, agent_disks.RULE, await agent_disks.disk_conditions(db, datetime.utcnow()),
+                event_type="agent_disk",
+                resolved_summary="Auto-resolved: the volume is below the critical limit again, "
+                                 "is no longer reported, or the agent was disabled or removed",
+            )
+            await db.commit()
+    except Exception:  # noqa: BLE001
+        logger.exception("Agent disk incidents could not be synced")
+    await cond.send(disk_notes)
 
     process_start = float(os.environ.get("NODEGLOW_START_TIME", _time.time()))
     if agent_silence.started_recently(_time.time(), process_start):

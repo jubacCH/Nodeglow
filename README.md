@@ -40,7 +40,9 @@ It is free and open source: all of it is licensed under the
   networks the server cannot reach; a silent probe turns its hosts `unknown`.
 - **Agent** — Rust agent for Linux and Windows: CPU, memory, disks, network,
   processes, Docker, temperatures, journal / Windows Event Log, watched
-  services (a stopped service raises an incident), signed auto-update.
+  services (a stopped service raises an incident), disk limits (a nearly
+  full volume shows on the overview, a full one raises an incident), signed
+  auto-update.
 - **Integrations** — 32 built-in collectors (table below), one Python file
   each.
 - **SNMP** — MIB upload, OID browser, polling with thresholds.

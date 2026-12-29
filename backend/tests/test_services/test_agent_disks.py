@@ -1,0 +1,242 @@
+"""Agent volumes that are nearly full (issue #246)."""
+import json
+from datetime import datetime, timedelta
+
+from sqlalchemy import select
+
+from models.agent import Agent
+from models.incident import Incident
+from services import agent_disks as ad
+from services import condition_incidents as cond
+
+NOW = datetime(2026, 12, 29, 12, 0, 0)
+WARN, CRIT, N = 85, 95, 3
+
+
+def _disk(mount, pct, fs="ext4", total=100.0):
+    return {"mount": mount, "device": "/dev/sda1", "fs_type": fs, "total_gb": total,
+            "used_gb": total * pct / 100, "pct": pct}
+
+
+def _reports(stored, disks, times, warning=WARN, critical=CRIT, reports=N):
+    for i in range(times):
+        stored = ad.merge_report(stored, disks, NOW + timedelta(minutes=i), warning, critical, reports)
+    return stored
+
+
+def _mounts(stored) -> dict:
+    return {m["mount"]: m for m in json.loads(stored)["mounts"]}
+
+
+def _agent(name, disk_states=None, **fields) -> Agent:
+    return Agent(**{"name": name, "hostname": name, "token": f"tok-{name}", "enabled": True,
+                    "is_probe": False, "last_seen": NOW, "agent_version": "0.9.0",
+                    "disk_states": disk_states, **fields})
+
+
+async def _sync(db, now=NOW):
+    notes = await cond.sync_rule(db, ad.RULE, await ad.disk_conditions(db, now),
+                                 event_type="agent_disk", resolved_summary="below the limit again")
+    await db.commit()
+    return notes
+
+
+async def _open(db):
+    return (await db.execute(
+        select(Incident).where(Incident.rule == ad.RULE, Incident.status.in_(["open", "acknowledged"]))
+    )).scalars().all()
+
+
+# ── Merge ────────────────────────────────────────────────────────────────────
+
+def test_levels_follow_the_limits_and_zero_turns_a_level_off():
+    assert ad.level_of(84.9, WARN, CRIT) == "ok"
+    assert ad.level_of(85, WARN, CRIT) == "warning"
+    assert ad.level_of(95, WARN, CRIT) == "critical"
+    assert ad.level_of(99, WARN, 0) == "warning"
+    assert ad.level_of(99, 0, 0) == "ok"
+
+
+def test_a_full_volume_alerts_only_after_n_reports_in_a_row():
+    stored = _reports(None, [_disk("/", 96.0), _disk("/data", 88.2), _disk("/boot", 20.0)], N - 1)
+    m = _mounts(stored)
+    assert m["/"]["level"] == "critical" and m["/"]["crit"] == N - 1 and not m["/"]["alerting"]
+    assert m["/data"]["level"] == "warning" and m["/data"]["over"] == N - 1
+    assert m["/boot"]["level"] == "ok" and m["/boot"]["over"] == 0
+
+    m = _mounts(_reports(stored, [_disk("/", 96.0), _disk("/data", 88.2), _disk("/boot", 20.0)], 1))
+    assert m["/"]["alerting"] is True
+    assert m["/data"]["alerting"] is False, "a warning never opens an incident"
+
+
+def test_one_report_below_the_limit_breaks_the_streak():
+    stored = _reports(None, [_disk("/", 96.0)], N - 1)
+    stored = _reports(stored, [_disk("/", 50.0)], 1)
+    stored = _reports(stored, [_disk("/", 96.0)], N - 1)
+    assert _mounts(stored)["/"]["alerting"] is False
+
+
+def test_recovery_needs_n_reports_below_the_critical_limit():
+    stored = _reports(None, [_disk("/", 96.0)], N)
+    stored = _reports(stored, [_disk("/", 94.0)], N - 1)
+    m = _mounts(stored)["/"]
+    assert m["alerting"] is True and m["level"] == "warning"
+    # Flapping around the limit does not resolve and reopen the incident.
+    stored = _reports(stored, [_disk("/", 95.5)], 1)
+    stored = _reports(stored, [_disk("/", 94.0)], N - 1)
+    assert _mounts(stored)["/"]["alerting"] is True
+    stored = _reports(stored, [_disk("/", 94.0)], 1)
+    assert _mounts(stored)["/"]["alerting"] is False
+
+
+def test_media_that_are_full_by_design_are_left_out():
+    stored = _reports(None, [_disk("/", 40.0), _disk("D:\\", 100.0, fs="CDFS"),
+                             _disk("/snap/core/1", 100.0, fs="squashfs"),
+                             _disk("/mnt/iso", 100.0, fs="iso9660"),
+                             _disk("/empty", 100.0, total=0)], 1)
+    assert list(_mounts(stored)) == ["/"]
+
+
+def test_a_report_without_usable_disks_keeps_what_is_stored():
+    stored = _reports(None, [_disk("/", 96.0)], 2)
+    for nothing in (None, [], "x", [{"mount": "/", "pct": "full"}], [{"pct": 99}],
+                    [{"mount": "/", "pct": float("nan")}], [{"mount": "/", "pct": True}]):
+        assert ad.merge_report(stored, nothing, NOW, WARN, CRIT, N) == stored, nothing
+    assert ad.merge_report(None, None, NOW, WARN, CRIT, N) is None
+
+
+def test_a_broken_stored_value_starts_over():
+    for broken in ("{", "[]", '{"mounts": 3}', '{"mounts": [1, {"pct": 2}]}'):
+        stored = ad.merge_report(broken, [_disk("/", 96.0)], NOW, WARN, CRIT, N)
+        assert _mounts(stored)["/"]["crit"] == 1, broken
+
+
+# ── Incidents ────────────────────────────────────────────────────────────────
+
+async def test_a_critical_volume_opens_one_incident_and_recovery_resolves_it(db):
+    full = _agent("backup-srv", _reports(None, [_disk("/", 96.4), _disk("/var", 88.0)], N))
+    db.add_all([full, _agent("calm", _reports(None, [_disk("/", 40.0)], N))])
+    await db.flush()
+
+    notes = await _sync(db)
+    assert [n.title for n in notes] == ["🔴 Incident: Disk almost full: backup-srv /"]
+    assert notes[0].severity == "critical"
+    assert "/ on agent backup-srv is 96.4 % full" in notes[0].summary
+    assert "critical limit of 95 %" in notes[0].summary
+    (incident,) = await _open(db)
+    assert incident.severity == "critical"
+    assert incident.host_ids_hash == ad.incident_key(full.id, "/")
+
+    assert await _sync(db) == [], "one notification, not one per run"
+
+    full.disk_states = _reports(full.disk_states, [_disk("/", 80.0), _disk("/var", 88.0)], N)
+    notes = await _sync(db)
+    assert [n.title for n in notes] == ["✅ Resolved: Disk almost full: backup-srv /"]
+    assert await _open(db) == []
+
+
+async def test_a_volume_no_longer_reported_or_a_disabled_agent_resolves_it(db):
+    gone = _agent("gone", _reports(None, [_disk("/", 40.0), _disk("/mnt/usb", 99.0)], N))
+    off = _agent("off", _reports(None, [_disk("/", 99.0)], N))
+    db.add_all([gone, off])
+    await db.flush()
+    assert len(await _sync(db)) == 2
+
+    gone.disk_states = _reports(gone.disk_states, [_disk("/", 40.0)], 1)
+    off.enabled = False
+    notes = await _sync(db)
+    assert sorted(n.title for n in notes) == ["✅ Resolved: Disk almost full: gone /mnt/usb",
+                                              "✅ Resolved: Disk almost full: off /"]
+
+
+async def test_maintenance_opens_nothing_new_but_keeps_an_open_incident(db):
+    from models.ping import PingHost
+
+    early = _agent("early", _reports(None, [_disk("/", 99.0)], N))
+    late = _agent("late", _reports(None, [_disk("/", 40.0)], N))
+    hosts = [PingHost(name="early", hostname="early", enabled=True, source="agent"),
+             PingHost(name="late", hostname="late", enabled=True, source="agent")]
+    db.add_all([early, late, *hosts])
+    await db.flush()
+    assert len(await _sync(db)) == 1
+
+    for h in hosts:
+        h.maintenance = True
+    late.disk_states = _reports(late.disk_states, [_disk("/", 99.0)], N)
+    assert await _sync(db) == []
+    (incident,) = await _open(db)
+    assert incident.title == "Disk almost full: early /"
+    assert str(hosts[0].id) in (incident.host_ids or "")
+
+
+async def test_a_broken_disk_rule_never_costs_the_silence_incidents(db, monkeypatch):
+    import sys
+    from contextlib import ExitStack, asynccontextmanager
+    from unittest.mock import AsyncMock, patch
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    import scheduler
+    from services import agent_silence
+
+    db.add(_agent("quiet", last_seen=datetime.utcnow() - timedelta(hours=2)))
+    await db.commit()
+
+    maker = async_sessionmaker(db.bind, expire_on_commit=False)
+
+    @asynccontextmanager
+    async def factory():
+        async with maker() as session:
+            yield session
+
+    monkeypatch.setenv("NODEGLOW_START_TIME", "0")
+    holders = [m for m in list(sys.modules.values())
+               if m is not None and getattr(m, "__name__", "").startswith(
+                   ("services.", "routers.", "models", "database", "scheduler"))
+               and hasattr(m, "AsyncSessionLocal")]
+    with ExitStack() as stack:
+        for mod in holders:
+            stack.enter_context(patch.object(mod, "AsyncSessionLocal", factory))
+        stack.enter_context(patch("notifications.notify", new=AsyncMock()))
+        stack.enter_context(patch.object(ad, "disk_conditions",
+                                         AsyncMock(side_effect=RuntimeError("bad state"))))
+        await scheduler.check_agent_silence()
+
+    from services.tenancy import system_scope
+
+    async with maker() as check:
+        with system_scope("test: read incidents", audit=False):
+            rules = (await check.execute(
+                select(Incident.rule).where(Incident.status == "open")
+            )).scalars().all()
+    assert rules == [agent_silence.RULE]
+
+
+# ── Overview ─────────────────────────────────────────────────────────────────
+
+async def test_needs_a_look_lists_volumes_over_a_limit_without_an_incident(db):
+    db.add_all([
+        _agent("backup-srv", _reports(None, [_disk("/", 94.7), _disk("/boot", 30.0)], N)),
+        _agent("web", _reports(None, [_disk("/", 88.2)], N)),
+        _agent("new", _reports(None, [_disk("/", 90.0)], N - 1)),        # not damped yet
+        _agent("db", _reports(None, [_disk("/", 97.0)], N)),             # alerting: its incident covers it
+        _agent("off", _reports(None, [_disk("/", 99.0)], N), enabled=False),
+    ])
+    await db.flush()
+    got = await ad.full_disks(db)
+    assert [(d["agent_name"], d["mount"], d["pct"], d["level"]) for d in got] == [
+        ("backup-srv", "/", 94.7, "warning"),
+        ("web", "/", 88.2, "warning"),
+    ]
+
+
+async def test_the_limits_come_from_the_tenant_settings(db):
+    from models.settings import set_setting
+
+    assert await ad.limits(db) == (85, 95, 3)
+    await set_setting(db, ad.WARNING_SETTING, "70")
+    await set_setting(db, ad.CRITICAL_SETTING, "0")
+    await set_setting(db, "agent_service_fail_reports", "1")
+    assert await ad.limits(db) == (70, 0, 1)
+    await set_setting(db, ad.CRITICAL_SETTING, "junk")
+    assert (await ad.limits(db))[1] == 95

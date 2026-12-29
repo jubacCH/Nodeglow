@@ -516,6 +516,28 @@ logs is not checked. The fix is time sync (NTP, `systemd-timesyncd`, Windows
 Time) on the agent's host. Lines a probe relays for other devices are not
 affected: their times are the devices', not the probe's.
 
+### Agent disks
+
+Every agent reports the use of its volumes with each heartbeat. Two limits in
+**Settings → Monitoring → Agent disks** judge them (0 turns a limit off):
+
+- **Warning**, default 85 % used: the volume shows under **Needs a look** on
+  the overview ("backup-srv · / 94.7 % full", several volumes fold into one
+  row), linking to the agent.
+- **Critical**, default 95 % used: a critical incident **Disk almost full:
+  agent mount** opens and is notified like other incidents. It is resolved
+  once the volume is below the critical limit again, once the agent no longer
+  reports the volume, or once the agent is disabled or removed.
+
+Both take three reports in a row (the setting `agent_service_fail_reports`,
+shared with watched services), so a short peak does not alert, and recovery
+takes as many reports below the critical limit, so a volume around the limit
+does not open and close incidents. While the agent's host is in maintenance no
+new incident opens; one already open stays. Optical media, disk images,
+squashfs (snaps) and memory filesystems are full by design and left out. A
+volume that keeps growing below the limits shows up earlier, as the "full
+within 30 days" forecast, once two weeks of history exist.
+
 ---
 
 ## Backups
