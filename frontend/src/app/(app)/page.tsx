@@ -105,7 +105,7 @@ export default function DashboardPage() {
           <HostsByGroup groups={data?.groups} sites={data?.sites} loading={loading} error={err('groups') ?? err('sites')} className="max-[1179px]:order-5" />
         </div>
         <div className="flex min-w-0 flex-col gap-4 max-[1179px]:contents">
-          <NeedsLook items={needs} loading={loading} error={sectionError(data, 'health', 'groups', 'upcoming')} generatedAt={data?.generated_at} className="max-[1179px]:order-2" />
+          <NeedsLook items={needs} openIncidents={loading ? null : openCount} loading={loading} error={sectionError(data, 'health', 'groups', 'upcoming')} generatedAt={data?.generated_at} className="max-[1179px]:order-2" />
           <ComingUp upcoming={data?.upcoming} loading={loading} error={err('upcoming')} className="max-[1179px]:order-3" />
         </div>
       </div>

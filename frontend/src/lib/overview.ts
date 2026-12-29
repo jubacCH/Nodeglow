@@ -130,8 +130,8 @@ function incidentHostIds(items: DashboardIncident[]): Set<number> | null {
 
 /**
  * Everything that wants attention and is not an open incident: silent
- * probes (folded per probe), failing integrations, hosts with issues outside
- * every incident, agent volumes over a disk limit, capacity and certificate
+ * probes (folded per probe), failing integrations, hosts with issues that no
+ * open incident covers, agent volumes over a disk limit, capacity and certificate
  * forecasts (aggregated when there are several), new hosts from discovery.
  * Worst first.
  */
@@ -168,8 +168,10 @@ export function needItems(
         key: 'hosts-outside',
         tone: (d.health?.counts?.down ?? 0) > 0 ? 'down' : 'warning',
         icon: 'host',
-        title: `${outside} host${outside === 1 ? '' : 's'} with issues outside every incident`,
-        detail: reasons || 'No alert rule covers them',
+        // With no open incident at all, "not in an incident" only adds noise.
+        title: `${outside} host${outside === 1 ? '' : 's'} with issues${(d.incidents?.items ?? []).length > 0 ? ', not in an incident' : ''}`,
+        // Why no incident covers them (grace period, no matching rule) is not known here.
+        detail: reasons || 'No incident covers them yet',
         // The hosts page filters one state at a time: open it on the worst one.
         href: `/hosts?state=${(d.health?.counts?.down ?? 0) > 0 ? 'down' : (d.health?.counts?.warning ?? 0) > 0 ? 'warning' : 'degraded'}`,
         action: 'Show',
