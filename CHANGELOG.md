@@ -26,6 +26,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   earlier samples it names the minute the answers stopped. The "Rule-based"
   and "Confirmed" tags appear once, in the row header only while it is
   closed.
+- "Needs a look" on the overview words hosts with issues plainly: "7 hosts
+  with issues" while no incident is open, "7 hosts with issues, not in an
+  incident" otherwise, instead of "outside every incident". The card no
+  longer counts its items "besides the open incidents" when there are none.
 
 ## [2.1.0-rc.1] - 2026-12-29
 
