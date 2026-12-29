@@ -828,14 +828,28 @@ class ProxmoxIntegration(BaseIntegration):
         # The scope of the hosts' stable keys ("<scope>:<vmid>"). Every
         # standalone node reports the same default cluster name, so keyed by
         # it VM 100 of one node and VM 100 of another were one host, renamed
-        # on every collection. A standalone node is scoped by its address.
+        # on every collection. A standalone node is scoped by its config id:
+        # the operator never edits that, unlike the address, so changing the
+        # URL keeps the hosts (and two nodes both named "pve" stay apart).
         name = data.get("cluster_name")
         clustered = data.get("clustered", bool(name) and name != DEFAULT_CLUSTER_NAME)
         host = str(config.get("host") or "").rstrip("/")
-        scope = name if clustered and name else (host or name or "Proxmox")
-        # Hosts keyed by the default name (earlier versions) or by this
-        # node's address (before it joined a cluster) are this config's own.
-        adoptable = tuple(s for s in (DEFAULT_CLUSTER_NAME, host) if s and s != scope)
+        own = f"proxmox-config:{self.config_id}" if self.config_id is not None else None
+        scope = name if clustered and name else (own or host or name or "Proxmox")
+        # Hosts this config keyed earlier are its own, so a name match may
+        # re-key them: the default name (earlier versions), its address (a
+        # pre-release build), its config scope (before joining a cluster)
+        # and the cluster it was grouped under (before leaving that cluster).
+        previous_cluster = None
+        if not clustered and self.config_id is not None:
+            from models.integration import IntegrationConfig
+            from sqlalchemy import select as _select
+            previous_cluster = (await db.execute(
+                _select(IntegrationConfig.cluster_group).where(IntegrationConfig.id == self.config_id)
+            )).scalar_one_or_none()
+        adoptable = tuple(dict.fromkeys(
+            s for s in (DEFAULT_CLUSTER_NAME, host, own, previous_cluster) if s and s != scope
+        ))
         await import_proxmox_hosts(scope, data, db, adoptable)
 
         # Sync backup jobs from collected data.

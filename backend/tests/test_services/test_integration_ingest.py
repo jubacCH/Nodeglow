@@ -365,6 +365,28 @@ async def test_members_of_a_real_proxmox_cluster_are_grouped(db, fake):
     assert own.cluster_group == "Proxmox Cluster"
 
 
+async def test_editing_a_standalone_nodes_address_keeps_its_hosts(db, fake):
+    """Through ingest (which sets config_id), a new URL does not duplicate hosts."""
+    from integrations.proxmox import ProxmoxIntegration
+    from models.ping import PingHost
+
+    cfg = await _cfg(db, "pve-a")
+    data = {**_STANDALONE, "nodes": [{"name": "pve-a", "online": True}], "vms": [],
+            "containers": [{"id": 100, "name": "web", "ip": "192.0.2.50", "running": True}]}
+    for url in ("https://192.0.2.10:8006", "https://pve-a.example.com:8006"):
+        async with ingest_mod.snapshot_write_lock():
+            assert await ingest_mod.ingest(
+                db, integration_type="proxmox", cfg_id=cfg.id, stamp=CollectStamp(1),
+                result=CollectorResult(success=True, data=data),
+                integration_cls=ProxmoxIntegration, config={"host": url},
+                cluster_owners=set()) is Outcome.STORED
+            await db.commit()
+
+    rows = (await db.execute(select(PingHost).order_by(PingHost.name))).scalars().all()
+    assert [(h.name, h.source_detail) for h in rows] == [
+        ("pve-a", f"proxmox-config:{cfg.id}:node:pve-a"), ("web", f"proxmox-config:{cfg.id}:100")]
+
+
 # ── network_scope ─────────────────────────────────────────────────────────────
 
 def test_every_integration_declares_a_known_network_scope():

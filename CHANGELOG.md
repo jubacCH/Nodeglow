@@ -38,8 +38,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - Proxmox VE: on two standalone nodes, guests with the same VMID or the
   same name were imported as one host, which was renamed to the other
   node's guest and moved to its address on every collection. Each
-  standalone node, and each cluster, now keeps its own hosts; a host
-  imported before is matched by name and taken over by one node only.
+  standalone node, and each cluster, now keeps its own hosts, also when
+  its address is edited or it joins or leaves a cluster; a host imported
+  before is matched by name and taken over by one node only.
 - Proxmox VE: a guest whose newest backup run failed showed "No backup" on
   the detail page, or the age of an older backup; it now shows "Failed" with
   the time and the reason from the task log. Tested against Proxmox VE 9.3.1.
