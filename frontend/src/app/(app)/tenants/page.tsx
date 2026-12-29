@@ -22,6 +22,7 @@ import {
   tenantStatusLabel, tenantStatusTone, usageLabel,
   type RetentionLowering, type TenantRow, type TenantsPayload,
 } from '@/lib/tenants';
+import { PASSWORD_RULE } from '@/lib/password';
 import { useAuthStore, useIsOperator } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 
@@ -320,7 +321,7 @@ function CreateTenantModal({
           <Input value={form.admin_username} maxLength={64} autoComplete="off"
                  onChange={(e) => setForm({ ...form, admin_username: e.target.value })} />
         </Field>
-        <Field label="Password for a new admin user" hint="Not needed for an existing user.">
+        <Field label="Password for a new admin user" hint={`Not needed for an existing user. ${PASSWORD_RULE}`}>
           <Input type="password" value={form.admin_password} autoComplete="new-password"
                  onChange={(e) => setForm({ ...form, admin_password: e.target.value })} />
         </Field>

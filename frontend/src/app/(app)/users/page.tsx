@@ -15,6 +15,7 @@ import { Table, TableContainer, TBody, Td, Th, THead, Tr } from '@/components/ui
 import { Tag } from '@/components/ui/Tag';
 import { useConfirm } from '@/hooks/useConfirm';
 import { apiErrorBody, apiErrorMessage, del, get, patch, post } from '@/lib/api';
+import { PASSWORD_RULE } from '@/lib/password';
 import { useIsAdmin, useUser } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 
@@ -305,7 +306,7 @@ export default function UsersPage() {
               onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
             />
           </Field>
-          <Field label="Password" required>
+          <Field label="Password" required hint={PASSWORD_RULE}>
             <Input
               type="password"
               autoComplete="new-password"
@@ -346,7 +347,7 @@ export default function UsersPage() {
               />
             </Field>
           )}
-          <Field label="New password">
+          <Field label="New password" hint={PASSWORD_RULE}>
             <Input
               ref={newPwRef}
               id="new-password"

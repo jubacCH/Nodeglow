@@ -27,6 +27,12 @@
         }
       } catch (e) { m = 'dark'; }
       d.setAttribute('data-theme', m);
+      // A rejected submit is answered from /setup/complete: point the
+      // address back at /setup, so a reload shows the form instead of
+      // asking to send it again.
+      if (location.pathname !== '/setup' && window.history && history.replaceState) {
+        history.replaceState(null, '', '/setup');
+      }
     })();
   </script>
   <style>
@@ -247,7 +253,8 @@
         {% endif %}
         <div>
           <label for="setup_token">Setup token</label>
-          <input type="text" id="setup_token" name="setup_token" required autocomplete="off" spellcheck="false">
+          <input type="text" id="setup_token" name="setup_token" required autocomplete="off" spellcheck="false"
+                 value="{{ values.setup_token or '' }}">
           <p class="hint">
             Printed by the installer (<code>NODEGLOW_SETUP_TOKEN</code> in <code>.env</code>). Without the installer:
             in the server log, or in the file <code>setup-token</code> in the data directory.
@@ -255,16 +262,17 @@
         </div>
         <div>
           <label for="site_name">Site name</label>
-          <input type="text" id="site_name" name="site_name" value="NODEGLOW">
+          <input type="text" id="site_name" name="site_name" value="{{ values.site_name or 'NODEGLOW' }}">
         </div>
         <div>
           <label for="username">Admin username</label>
-          <input type="text" id="username" name="username" value="admin" required autocomplete="username">
+          <input type="text" id="username" name="username" value="{{ values.username or 'admin' }}" required autocomplete="username">
         </div>
         <div>
           <label for="password">Admin password</label>
           <input type="password" id="password" name="password" required minlength="8" autocomplete="new-password"
-                 placeholder="Minimum 8 characters">
+                 aria-describedby="password-rule">
+          <p class="hint" id="password-rule">{{ password_rule }}</p>
         </div>
         <button type="submit">Get started</button>
       </form>
