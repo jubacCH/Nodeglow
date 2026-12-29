@@ -2,7 +2,7 @@
 
 End-to-end tests of the main flows against a real stack built from this
 checkout: the first-run setup wizard, login, the overview, adding a host and
-its check results. Every flow runs in four projects: desktop and phone
+its check results, the live tail on the Logs page. Every flow runs in four projects: desktop and phone
 viewport, each in light and dark. A test fails on any console error, uncaught
 exception or failed request (HTTP 4xx/5xx, network error) while it runs.
 
@@ -54,7 +54,8 @@ not a cut-off label or an unreadable colour.
 ## Layout
 
 - `stack.sh`, `compose.e2e.yml`: the throwaway stack. `compose.e2e.yml` adds
-  `target`, a plain web server that the suite adds as a host.
+  `target`, a plain web server that the suite adds as a host and that sends
+  a syslog line every two seconds.
 - `setup.e2e.ts`: the setup wizard, once per run (project `setup`; the four
   flow projects depend on it).
 - `flows.e2e.ts`: the flows, in order, on one signed-in page per project.

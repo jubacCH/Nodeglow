@@ -100,3 +100,20 @@ test('host with a failing first check', async ({}, testInfo) => {
   await page.waitForLoadState('networkidle');
   await shot(page, testInfo, 'host-detail-down');
 });
+
+test('logs live tail', async ({}, testInfo) => {
+  test.slow();
+  // `target` (compose.e2e.yml) sends a syslog line every two seconds; they
+  // pass the allowlist once the host added above is known (cache refresh).
+  // The stream goes through the Next.js server like in a real installation,
+  // with the browser's Accept-Encoding: a compressed stream stays empty.
+  await page.goto('/syslog');
+  await page.getByRole('button', { name: 'Live tail', exact: true }).click();
+  const tail = page.locator('section[aria-labelledby=live-tail-title]');
+  await expect(tail.getByRole('status')).toHaveText('Live');
+  const line = tail.getByText(/^live tail line \d+$/).first();
+  await expect(line).toBeVisible({ timeout: 180_000 });
+  await shot(page, testInfo, 'logs-live-tail');
+  await page.getByRole('button', { name: 'Stop live tail' }).click();
+  await expect(tail).toHaveCount(0);
+});
