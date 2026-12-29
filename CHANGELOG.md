@@ -28,7 +28,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   standalone nodes is cleared on the next collection.
 - Proxmox VE: a wrong token or secret and a token that lacks a privilege
   are named (the privilege and path Proxmox reports, and that the PVEAuditor
-  role on / is enough) instead of the raw HTTP error.
+  role on / is enough) instead of the raw HTTP error, and a stopped node
+  names its address instead of "unknown error".
+- Proxmox VE: on two standalone nodes, guests with the same VMID were
+  imported as one host, which was renamed to the other node's guest on
+  every collection. Each standalone node now keeps its own hosts; hosts
+  imported before are matched by name and kept.
 - Proxmox VE: a guest whose newest backup run failed showed "No backup" on
   the detail page, or the age of an older backup; it now shows "Failed" with
   the time and the reason from the task log. Tested against Proxmox VE 9.3.1.
