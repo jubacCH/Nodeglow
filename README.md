@@ -10,7 +10,7 @@ FastAPI backend, a Next.js UI and an update sidecar) on a single Linux host.
 It is free and open source: all of it is licensed under the
 [AGPL-3.0](LICENSE).
 
-![Overview during an outage: health ring, incidents, topology with the affected branch glowing](docs/screenshots/overview-dark.png)
+![Overview during an outage: a failed switch and the hosts behind it grouped into one incident, "Needs a look", at a glance, hosts by checker](docs/screenshots/overview-dark.png)
 
 <details>
 <summary>More screenshots (demo data)</summary>
@@ -18,8 +18,8 @@ It is free and open source: all of it is licensed under the
 | | |
 |---|---|
 | ![Overview, light theme](docs/screenshots/overview-light.png) | ![Hosts with the unified state](docs/screenshots/hosts.png) |
-| ![Incidents with affected hosts](docs/screenshots/incidents.png) | ![Topology tree](docs/screenshots/topology.png) |
-| ![Logs](docs/screenshots/logs.png) | |
+| ![Incidents with affected hosts](docs/screenshots/incidents.png) | ![Topology tree with the branch below a failed switch](docs/screenshots/topology.png) |
+| ![Logs](docs/screenshots/logs.png) | ![Topology tree, light theme](docs/screenshots/topology-light.png) |
 
 </details>
 
