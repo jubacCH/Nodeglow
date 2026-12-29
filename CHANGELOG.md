@@ -9,6 +9,36 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 
 ## [Unreleased]
 
+Nodeglow is now fully open source: everything, including high availability,
+the AI features, multi-tenancy and single sign-on, is licensed under the
+AGPL-3.0-only, with no edition, no license key and nothing locked. For an
+installation of 2.0.0 the update needs no manual step, apart from the cases
+named below:
+
+- There is one backend image, `nodeglow-backend`. Installations of either
+  2.0.0 image switch to it on their next update; `nodeglow-backend-community`
+  is kept as a signed alias of the same image through 2.x and dropped in
+  3.0.0. Only installations that pull from their own mirror need both names
+  there until they are switched.
+- A stored license key, `NODEGLOW_LICENSE` and `NODEGLOW_DISABLE_EE` are
+  ignored. The former enterprise features stay off until they are
+  configured.
+- If `REDIS_URL` reaches the backend, scheduler leader election now always
+  runs; see "No license keys any more" under Changed.
+- Release installations move ClickHouse from 24.8 to 26.8 by themselves
+  during the update (from the UI or with the current `install.sh`); there is
+  no way back to 24.8 afterwards. Installations run from a git checkout step
+  through the versions by hand, and operators who manage ClickHouse access
+  themselves grant the new rollup tables; see Changed and Added.
+- An update from 2.0.0 runs 2.0.0's updater, which leaves ClickHouse on
+  24.8; the new updater moves it up in a run of its own once it has started.
+  Until that run has finished, do not run `docker compose up -d`, or
+  ClickHouse refuses to start. If 2.0.0's update page says the updater was
+  not recreated, run
+  `docker compose up -d --no-deps --force-recreate updater`. See "Release
+  installations run ClickHouse 26.8 LTS as well" under Changed.
+- Contributions need a DCO sign-off (`git commit -s`) instead of the CLA.
+
 ### Added
 - An agent whose clock is wrong is no longer silent. Every log batch checks
   the agent's clock against the receive time. A clock counts as off when even
@@ -109,9 +139,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   New routes `POST /api/agent-deploy`, `GET /api/agent-deploy/{run_id}`,
   `GET`/`DELETE /api/ssh-host-keys` (admin, audited), new tables
   `ssh_host_keys` and `agent_deploy_jobs` (migration 056), new dependency
-  `asyncssh`. Switched by `NODEGLOW_SSH_DEPLOY` (`auto`/`on`/`off`); `auto`
-  is off in a multi-tenant (enterprise) build, so such an installation sets
-  `on` to use it.
+  `asyncssh`. Switched by `NODEGLOW_SSH_DEPLOY` (`auto`/`on`/`off`). `auto`
+  is meant to be off only where one server holds many tenants, but it
+  currently turns SSH deploy off on every installation (#280); set `on` to
+  use it.
 - Reinstall an agent. "Reinstall agent" on an agent's page (and on a
   silent-agent incident) issues an install command bound to that agent: run
   on the agent's machine, it re-enrols the agent under its existing id, with
@@ -264,12 +295,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   updates only; probes never apply an unsigned update (release signature or
   the local `update_public_key`); other single-tenant agents keep the pre-P2a
   paths. See docs/OPERATIONS.md#agent-updates.
-- Enterprise multi-tenancy (licence feature `multi_tenancy`, `max_tenants`):
+- Multi-tenancy:
   operators create, suspend, resume and delete tenants under Administration →
   Tenants (deletion = 30 days suspended, then every PostgreSQL and ClickHouse
   row of the tenant is purged, its data keys destroyed first), assign
   retention plans (30 / 90 / 365 days),
-  and see licence usage. The second tenant needs the ClickHouse tenant
+  and see how many tenants exist. The second tenant needs the ClickHouse tenant
   rebuild and PostgreSQL row-level security (or
   `NODEGLOW_TENANTS_WITHOUT_RLS=1`). Migration 045.
 - Tenant switcher in the top bar (only with more than one tenant).
