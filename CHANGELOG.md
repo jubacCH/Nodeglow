@@ -9,6 +9,8 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 
 ## [Unreleased]
 
+## [2.1.0-rc.1] - 2026-12-29
+
 Nodeglow is now fully open source: everything, including high availability,
 the AI features, multi-tenancy and single sign-on, is licensed under the
 AGPL-3.0-only, with no edition, no license key and nothing locked. For an
@@ -1405,7 +1407,8 @@ named below:
   sidecar finds the database without a hard-coded container name.
 - Password hashing survives bcrypt 5's 72-byte limit.
 
-[Unreleased]: https://github.com/jubacCH/Nodeglow/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/jubacCH/Nodeglow/compare/v2.1.0-rc.1...HEAD
+[2.1.0-rc.1]: https://github.com/jubacCH/Nodeglow/compare/v2.0.0...v2.1.0-rc.1
 [2.0.0]: https://github.com/jubacCH/Nodeglow/compare/v2.0.0-rc.6...v2.0.0
 [2.0.0-rc.6]: https://github.com/jubacCH/Nodeglow/compare/v2.0.0-rc.5...v2.0.0-rc.6
 [2.0.0-rc.5]: https://github.com/jubacCH/Nodeglow/compare/v2.0.0-rc.4...v2.0.0-rc.5
