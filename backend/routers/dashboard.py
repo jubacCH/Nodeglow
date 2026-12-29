@@ -1283,7 +1283,7 @@ async def dashboard(request: Request, db: AsyncSession = Depends(get_db)):
     def _incident_dict(inc):
         return {
             "id": inc.id, "title": inc.title, "severity": inc.severity,
-            "status": inc.status, "created_at": str(inc.created_at),
+            "status": inc.status, "created_at": iso(inc.created_at),
             "summary": incident_summary_map.get(inc.id),
         }
 

@@ -486,8 +486,8 @@ async def get_discovered_ports(host_id: int, db: AsyncSession = Depends(get_db))
             "has_ssl": p.has_ssl, "ssl_issuer": p.ssl_issuer,
             "ssl_subject": p.ssl_subject, "ssl_expiry_days": p.ssl_expiry_days,
             "ssl_expiry_date": p.ssl_expiry_date, "ssl_status": p.ssl_status,
-            "first_seen": str(p.first_seen) if p.first_seen else None,
-            "last_seen": str(p.last_seen) if p.last_seen else None,
+            "first_seen": iso(p.first_seen),
+            "last_seen": iso(p.last_seen),
             "last_open": p.last_open,
         }
         for p in ports
@@ -634,8 +634,8 @@ async def trigger_port_scan(host_id: int, db: AsyncSession = Depends(get_db)):
                 "has_ssl": p.has_ssl, "ssl_issuer": p.ssl_issuer,
                 "ssl_subject": p.ssl_subject, "ssl_expiry_days": p.ssl_expiry_days,
                 "ssl_expiry_date": p.ssl_expiry_date, "ssl_status": p.ssl_status,
-                "first_seen": str(p.first_seen) if p.first_seen else None,
-                "last_seen": str(p.last_seen) if p.last_seen else None,
+                "first_seen": iso(p.first_seen),
+                "last_seen": iso(p.last_seen),
                 "last_open": p.last_open,
             }
             for p in ports

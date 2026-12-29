@@ -25,7 +25,7 @@ async def test_rules_list_with_a_triggered_rule():
     assert resp.status_code == 200
     rules = resp.json()
     assert rules[0]["name"] == "CPU high"
-    assert rules[0]["last_triggered_at"].startswith("2026-10-10 08:30")
+    assert rules[0]["last_triggered_at"] == "2026-10-10T08:30:00Z"
 
 
 async def test_host_detail_reports_uptime_per_window():
