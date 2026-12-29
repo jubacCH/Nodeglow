@@ -14,6 +14,7 @@ import pytest
 
 from integrations import firewall
 from integrations.firewall import FirewallIntegration
+from services.integration_alerts import explain_failure
 
 V2 = {
     "/api/v2/status/system": {"code": 200, "status": "ok", "data": {
@@ -135,6 +136,8 @@ async def test_wrong_password_is_named(serve):
     result = await _integration().collect()
     assert not result.success
     assert "user name or password" in result.error and "401" in result.error
+    # The text the operator sees: no "No connection" hint for a wrong password.
+    assert "No connection" not in explain_failure(result.error)
 
 
 async def test_unreadable_section_is_listed_and_alerts(serve):

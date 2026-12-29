@@ -52,7 +52,7 @@ def _opnsense_http_error(path: str, resp: httpx.Response) -> OPNsenseError:
     code = resp.status_code
     if code == 401:
         return OPNsenseError(
-            "OPNsense refused the API key and secret (401 Authentication Failed). Check both values; "
+            "OPNsense did not accept the API key and secret (401 Authentication Failed). Check both values; "
             "keys are created under System → Access → Users, button \"Create and download API key\".")
     if code == 403:
         priv = OPNSENSE_PRIVILEGES.get(path)
@@ -147,7 +147,7 @@ def _pfsense_http_error(path: str, resp: httpx.Response) -> PfsenseError:
     code = resp.status_code
     if code == 401:
         return PfsenseError(
-            "pfSense refused the user name or password (401 Authentication failed). Use a pfSense user "
+            "pfSense did not accept the user name or password (401 Authentication failed). Use a pfSense user "
             "(e.g. admin) and its password; the REST API package must allow Local Database authentication.")
     if code == 403:
         return PfsenseError(

@@ -672,7 +672,9 @@ named below:
   alert like OPNsense's (v1 reports no CPU usage or uptime, shown as
   unknown). A missing REST API package, a wrong password, a section the user
   may not read and a timeout are named instead of an empty error. Tested
-  against pfSense CE 2.7.2 with package v2.4.3 and v1.9.1.
+  against pfSense CE 2.7.2 with package v2.4.3 and v1.9.1. A wrong password
+  or OPNsense API secret no longer gets the misleading hint "No connection"
+  appended.
 - Redfish: power supplies were never read, so a power supply the BMC reports
   as Warning or Critical stayed green; they are now listed on the detail page
   and raise an incident. A fault the BMC reports only in the health rollup
