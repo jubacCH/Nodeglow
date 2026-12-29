@@ -415,9 +415,18 @@ hash and then requires a signature according to its **trust mode**:
 - The mode is latched in `update-trust.json` next to `config.json`: a server
   that once said "multi-tenant" or "probe" cannot relax it later. Deleting the
   file (as root on the agent host) resets it.
-- Multi-tenant mode means: the tenancy package is registered (feature
-  `multi_tenancy`). Its installers no longer hand out the server-held key, and
-  `GET /api/agent/update-public-key` answers 404.
+- Multi-tenant mode means: the installation holds, or once held, more than
+  one tenant, or `NODEGLOW_MULTI_TENANT=on` is set. Creating the second tenant
+  stores the marker `multi_tenant_since` in the installation settings; from
+  then on the mode stays on, also after that tenant is deleted and after a
+  restart (agents latch it anyway). Every server process re-reads it at start
+  and once a minute. In this mode the installers no longer hand out the
+  server-held key, `GET /api/agent/update-public-key` answers 404, and
+  `NODEGLOW_SSH_DEPLOY=auto` turns SSH deploy off. An installation with one
+  tenant is single-tenant, although the tenancy code ships with every image.
+  On an HA cluster a peer node can lag up to a minute behind a tenant created
+  on another node; set `NODEGLOW_MULTI_TENANT=on` on every node of a
+  multi-tenant HA cluster to close that gap.
 - **Transition.** Agents from before release signing (no release key compiled
   in) keep updating as before: the server still signs with its own key
   (`DATA_DIR/agent_update_ed25519.key`), in every mode, so they can reach a
@@ -1507,7 +1516,8 @@ it — see [INSTALL.md](INSTALL.md#customising-the-compose-file)).
 | `NODEGLOW_SPEEDTEST_TIMEOUT` | `nodeglow` | `180` | Seconds per speedtest run |
 | `NODEGLOW_PING_LOOKBACK_HOURS` | `nodeglow` | `24` | How far back the "latest check" lookup searches |
 | `NODEGLOW_SYSLOG_LISTENER` | `nodeglow` | `auto` | The server's own syslog listener: `auto` (default tenant while there is one tenant), `on`, `off` (probe-only, SaaS) — [Probe syslog relay](#the-direct-listener) |
-| `NODEGLOW_SSH_DEPLOY` | `nodeglow` | `auto` | Install agents over SSH from the server: `auto` (on, except in a multi-tenant build), `on`, `off` — see the API reference, "Install over SSH" |
+| `NODEGLOW_SSH_DEPLOY` | `nodeglow` | `auto` | Install agents over SSH from the server: `auto` (on, except in [multi-tenant mode](#agent-updates)), `on`, `off` — see the API reference, "Install over SSH" |
+| `NODEGLOW_MULTI_TENANT` | `nodeglow` | unset | Not in 2.0.0. `on` puts the installation into [multi-tenant mode](#agent-updates) before its second tenant exists (installers hand out no server-held key, SSH deploy `auto` is off). There is no `off`: once a second tenant existed, the mode stays on |
 | `NODEGLOW_SYSLOG_RATE_MAX` | `nodeglow` | `500` | Syslog messages one sender address may send per window; more is dropped and counted (`reason="rate_limit_ip"`) |
 | `NODEGLOW_SYSLOG_RATE_WINDOW` | `nodeglow` | `10` | Length of the syslog rate-limit window in seconds |
 | `NODEGLOW_SYSLOG_UDP_RCVBUF` | `nodeglow` | `4194304` | Receive buffer in bytes the syslog UDP socket asks for; the kernel caps it at `net.core.rmem_max`. `0` keeps the kernel default. Datagrams that overflow it are counted (`reason="socket_buffer"`) |

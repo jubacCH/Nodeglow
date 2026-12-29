@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -89,13 +90,127 @@ def load_release_signature(binary: Path, platform: str, sha256_hex: str) -> dict
     return {"key_id": kid, "signature": sig}
 
 
+# ── Multi-tenant mode ────────────────────────────────────────────────────────
+# Every installation ships the tenancy code (features/tenancy), so its
+# presence says nothing. An installation is multi-tenant once it holds a
+# second tenant, and stays so: agents latch the flag, and a server that fell
+# back would hand new agents a server-held trust anchor again. The latch is
+# written to the database (MULTI_TENANT_SETTING) when the second tenant is
+# created or first seen, so purging tenants or a restart does not undo it.
+MULTI_TENANT_ENV = "NODEGLOW_MULTI_TENANT"
+MULTI_TENANT_SETTING = "multi_tenant_since"
+# How often every process re-reads the latch (HA peers, a tenant created on
+# another node).
+MULTI_TENANT_REFRESH_SECONDS = 60
+
+_multi_tenant = False
+
+
+def multi_tenant_forced() -> bool:
+    """``NODEGLOW_MULTI_TENANT=on``: multi-tenant before the second tenant
+    exists (a provider setting up). There is no ``off``: the latch only
+    tightens."""
+    return (os.environ.get(MULTI_TENANT_ENV) or "").strip().lower() in ("on", "1", "true", "yes")
+
+
 def multi_tenant_mode() -> bool:
-    """True when this installation can hold more than one tenant.
+    """True when this installation holds, or once held, more than one tenant
+    (or ``NODEGLOW_MULTI_TENANT=on``).
 
-    Decided by the build, not the current tenant count: the tenancy
-    package (``features/tenancy``) registers the ``multi_tenancy`` feature. Agents
-    latch this flag, so it is deliberately conservative.
+    Read from a process-local latch that :func:`refresh_multi_tenant_mode`
+    sets from the database (at start, after a tenant is created, and every
+    :data:`MULTI_TENANT_REFRESH_SECONDS`). Agents latch this flag, so it is
+    deliberately conservative: once true it never turns false in a process.
     """
-    from extensions import registry
+    return _multi_tenant or multi_tenant_forced()
 
-    return bool(registry.features.get("multi_tenancy", False))
+
+def latch_multi_tenant_mode() -> None:
+    """Set the in-process latch (the caller has stored the setting)."""
+    global _multi_tenant
+    if not _multi_tenant:
+        log.info("Multi-tenant mode is on: agents verify release signatures only, "
+                 "SSH deploy (auto) is off")
+    _multi_tenant = True
+
+
+def reset_multi_tenant_mode() -> None:
+    """Tests only."""
+    global _multi_tenant
+    _multi_tenant = False
+
+
+async def refresh_multi_tenant_mode(db=None) -> bool:
+    """Read the latch from the database: the stored setting, or more than one
+    tenant (then the setting is written). A failing read keeps the current
+    value."""
+    if _multi_tenant:
+        return True
+    if db is None:
+        from models import base as _base
+
+        async with _base.AsyncSessionLocal() as session:
+            return await refresh_multi_tenant_mode(session)
+    from sqlalchemy import func, select
+
+    from models.settings import get_setting
+    from models.tenant import Tenant
+
+    try:
+        if await get_setting(db, MULTI_TENANT_SETTING, ""):
+            latch_multi_tenant_mode()
+            return True
+        count = int((await db.execute(select(func.count()).select_from(Tenant))).scalar() or 0)
+    except Exception as exc:  # noqa: BLE001 — keep the last known value
+        log.warning("Could not read the multi-tenant mode from the database: %s", exc)
+        return multi_tenant_mode()
+    if count > 1:
+        # Latch first: a failing write (a peer storing the marker at the
+        # same time, a read-only database) must not leave this process
+        # single-tenant after it has seen a second tenant.
+        latch_multi_tenant_mode()
+        try:
+            await store_multi_tenant_marker(db)
+        except Exception as exc:  # noqa: BLE001 — the latch holds in this process
+            log.warning("Could not store the multi-tenant mode in the database: %s", exc)
+            try:
+                await db.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+    return multi_tenant_mode()
+
+
+async def store_multi_tenant_marker(db, *, commit: bool = True) -> None:
+    """Store :data:`MULTI_TENANT_SETTING` unless it exists already.
+
+    An ``INSERT … ON CONFLICT DO NOTHING``: two processes (HA peers at
+    start, two tenant creations) storing it at the same time do not fail.
+    """
+    from datetime import datetime, timezone
+
+    from models.settings import Setting
+
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+    else:  # pragma: no cover — Nodeglow runs on PostgreSQL
+        raise RuntimeError(f"unsupported database dialect {dialect}")
+    stmt = insert(Setting).values(
+        key=MULTI_TENANT_SETTING,
+        value=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        encrypted=False,
+    ).on_conflict_do_nothing(index_elements=[Setting.key])
+    await db.execute(stmt)
+    await (db.commit() if commit else db.flush())
+
+
+async def run_multi_tenant_refresh() -> None:
+    """Background loop of every process (not a scheduler job: HA standbys
+    run no jobs but serve agents)."""
+    import asyncio
+
+    while not _multi_tenant:
+        await asyncio.sleep(MULTI_TENANT_REFRESH_SECONDS)
+        await refresh_multi_tenant_mode()

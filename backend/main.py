@@ -1,3 +1,4 @@
+import asyncio
 import os
 import time
 from contextlib import asynccontextmanager
@@ -93,6 +94,11 @@ async def lifespan(app: FastAPI):
     except Exception:
         import logging as _logging
         _logging.getLogger("nodeglow").exception("Moving tenant secrets to tenant keys failed")
+    # Multi-tenant mode (agent update trust, SSH deploy auto) follows the
+    # tenants in the database, read before the first agent request.
+    from services import agent_release as _agent_release
+    await _agent_release.refresh_multi_tenant_mode()
+    _mt_refresh = asyncio.create_task(_agent_release.run_multi_tenant_refresh())
     await start_scheduler()
     os.environ["NODEGLOW_START_TIME"] = str(time.time())
     from services.syslog import start_syslog_server, stop_syslog_server
@@ -103,6 +109,7 @@ async def lifespan(app: FastAPI):
         syslog_port = int(os.environ.get("SYSLOG_PORT", "1514"))
     await start_syslog_server(udp_port=syslog_port, tcp_port=syslog_port)
     yield
+    _mt_refresh.cancel()
     await stop_syslog_server()
     stop_scheduler()
     from utils.ping import close_http_clients
