@@ -38,6 +38,15 @@ interface FirewallData {
   alerts?: number;
 }
 
+// The OPNsense privilege that opens each section (System → Access → Users).
+const SECTION_PRIVILEGE: Record<string, string> = {
+  resources: 'Lobby: Dashboard',
+  time: 'Lobby: Dashboard',
+  activity: 'Diagnostics: System Activity',
+  interfaces: 'Status: Interfaces',
+  gateways: 'System: Gateways',
+};
+
 // dpinger states as OPNsense reports them; "none" is online (or not monitored).
 function gatewayState(status: string | undefined): HealthState {
   const s = status?.toLowerCase();
@@ -93,8 +102,9 @@ export function FirewallDetail({ data }: { data: FirewallData }) {
       {unreadable.length > 0 && (
         <Card as="section">
           <p className="text-meta text-fg-2">
-            Not readable with this API key: {unreadable.join(', ')}. Give its user the matching privileges in
-            OPNsense (System → Access → Users).
+            Not readable with this API key: {unreadable.join(', ')}. Give its user these privileges in OPNsense
+            (System → Access → Users):{' '}
+            {Array.from(new Set(unreadable.map((k) => SECTION_PRIVILEGE[k] ?? k))).join(', ')}.
           </p>
         </Card>
       )}

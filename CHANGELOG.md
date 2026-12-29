@@ -659,9 +659,11 @@ named below:
   the OPNsense API, the detail page lists the assigned interfaces and the
   gateways, an interface without link raises an incident, a gateway the
   monitor reports down a critical one and packet loss or delay a warning. A
-  wrong key or secret and a key whose user may not read a section are named;
-  the full package list is no longer downloaded on every collection. Tested
-  against OPNsense 26.7; pfSense not yet.
+  wrong key or secret and a key whose user may not read a section are named,
+  with the OPNsense privilege it needs (Lobby: Dashboard, Diagnostics: System
+  Activity, Status: Interfaces, System: Gateways; a non-admin user is
+  enough); the full package list is no longer downloaded on every
+  collection. Tested against OPNsense 26.7; pfSense not yet.
 - Redfish: power supplies were never read, so a power supply the BMC reports
   as Warning or Critical stayed green; they are now listed on the detail page
   and raise an incident. A fault the BMC reports only in the health rollup
