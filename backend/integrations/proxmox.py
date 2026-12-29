@@ -109,6 +109,11 @@ def parse_backup_log(lines: list[str], tz, *, complete: bool = True) -> list[dic
     return runs
 
 
+# Name of a standalone node's "cluster": the same on every standalone node, so
+# it must never group configs (each would be another one's standby).
+DEFAULT_CLUSTER_NAME = "Proxmox Cluster"
+
+
 class ProxmoxAPI:
     """Thin async client for the Proxmox REST API."""
 
@@ -373,9 +378,12 @@ class ProxmoxAPI:
 def parse_cluster_data(resources: list[dict], cluster_status: list[dict],
                        tasks: list[dict] | None = None) -> dict:
     quorum_ok = True
-    cluster_name = "Proxmox Cluster"
+    cluster_name = DEFAULT_CLUSTER_NAME
+    # A standalone node answers /cluster/status without a "cluster" entry.
+    clustered = False
     for item in cluster_status:
         if item.get("type") == "cluster":
+            clustered = True
             quorum_ok = bool(item.get("quorate", 1))
             cluster_name = item.get("name", cluster_name)
 
@@ -509,6 +517,7 @@ def parse_cluster_data(resources: list[dict], cluster_status: list[dict],
     return {
         "quorum_ok": quorum_ok,
         "cluster_name": cluster_name,
+        "clustered": clustered,
         "nodes": nodes,
         "vms": vms,
         "containers": containers,

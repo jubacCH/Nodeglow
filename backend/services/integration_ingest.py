@@ -110,6 +110,30 @@ async def _extract_bandwidth(integration_type: str, cfg: IntegrationConfig, data
         )
 
 
+def _proxmox_cluster_group(cfg, data: dict) -> None:
+    """Group Proxmox configs of one real cluster, never standalone nodes.
+
+    Members of one cluster report the same cluster name, so one of them
+    collects and the others stand by. Every standalone node reports the same
+    default name: grouping by it put unrelated nodes on standby, and their
+    data and alerts were dropped. A group that earlier versions set that way
+    is cleared again.
+    """
+    from integrations.proxmox import DEFAULT_CLUSTER_NAME
+
+    name = data.get("cluster_name")
+    # Data without the flag (an older probe): only a real cluster has a name of its own.
+    clustered = data.get("clustered", bool(name) and name != DEFAULT_CLUSTER_NAME)
+    if not clustered:
+        if cfg.cluster_group == DEFAULT_CLUSTER_NAME:
+            cfg.cluster_group = None
+            logger.info("Ungrouped %s: a standalone Proxmox node, not a cluster", cfg.name)
+        return
+    if not cfg.cluster_group and name:
+        cfg.cluster_group = str(name)
+        logger.info("Auto-grouped proxmox/%s under cluster_group=%s", cfg.name, cfg.cluster_group)
+
+
 async def ingest(
     db,
     *,
@@ -161,17 +185,8 @@ async def ingest(
 
         # Auto-populate cluster_group from cluster_name for Proxmox
         # integrations on the first successful poll.
-        if (
-            integration_type == "proxmox"
-            and not cfg.cluster_group
-            and isinstance(result.data, dict)
-            and result.data.get("cluster_name")
-        ):
-            cfg.cluster_group = str(result.data["cluster_name"])
-            logger.info(
-                "Auto-grouped %s/%s under cluster_group=%s",
-                integration_type, cfg.name, cfg.cluster_group,
-            )
+        if integration_type == "proxmox" and isinstance(result.data, dict):
+            _proxmox_cluster_group(cfg, result.data)
 
         # Primary vs standby for this cluster_group.
         group_key = (integration_type, cfg.cluster_group) if cfg.cluster_group else None
