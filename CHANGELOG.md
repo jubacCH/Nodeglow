@@ -43,6 +43,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 - Proxmox VE: a guest whose newest backup run failed showed "No backup" on
   the detail page, or the age of an older backup; it now shows "Failed" with
   the time and the reason from the task log. Tested against Proxmox VE 9.3.1.
+- "Needs a look" on the overview words hosts with issues plainly: "7 hosts
+  with issues" while no incident is open, "7 hosts with issues, not in an
+  incident" otherwise, instead of "outside every incident". The card no
+  longer counts its items "besides the open incidents" when there are none.
 
 ## [2.1.0-rc.1] - 2026-12-29
 

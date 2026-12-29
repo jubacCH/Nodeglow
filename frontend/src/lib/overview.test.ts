@@ -79,7 +79,7 @@ describe('needItems', () => {
     expect(items[2].title).toBe('2 new hosts found');
   });
 
-  it('counts hosts with issues outside every incident', () => {
+  it('counts hosts with issues that no open incident covers', () => {
     const health = {
       counts: { up: 28, degraded: 6, warning: 2, down: 2, unknown: 9, maintenance: 1, disabled: 0 },
       reasons: { warning: [{ text: 'Port 443 check failed', count: 1 }] },
@@ -92,7 +92,22 @@ describe('needItems', () => {
       per_day: [], resolved_today: [], day_starts_at: null,
     };
     const items = needItems(dash({ health, incidents }), undefined, NOW);
-    expect(items[0]).toMatchObject({ key: 'hosts-outside', title: '1 host with issues outside every incident', href: '/hosts?state=down' });
+    expect(items[0]).toMatchObject({ key: 'hosts-outside', title: '1 host with issues, not in an incident', href: '/hosts?state=down' });
+  });
+
+  it('says only "with issues" while no incident is open', () => {
+    const health = {
+      counts: { up: 1, degraded: 0, warning: 0, down: 7, unknown: 0, maintenance: 0, disabled: 0 },
+      reasons: { down: [{ text: 'check failed', count: 6 }, { text: 'HTTP check failing', count: 1 }] },
+      worst: 'down' as const,
+      totals: { hosts: 8, disabled: 0, with_current_data: 8, agents: 0, agents_reporting: 0, integrations: 0, integrations_error: 0, probes: 0, probes_stale: 0 },
+    };
+    const none = { counts: { open: 0, acknowledged: 0, unacknowledged: 0, critical: 0, warning: 0, info: 0 }, items: [], per_day: [], resolved_today: [], day_starts_at: null };
+    const items = needItems(dash({ health, incidents: none }), undefined, NOW);
+    expect(items[0]).toMatchObject({ key: 'hosts-outside', title: '7 hosts with issues', detail: 'check failed · HTTP check failing' });
+    expect(items[0].title).not.toMatch(/incident/);
+    const noReasons = needItems(dash({ health: { ...health, reasons: {} } }), undefined, NOW);
+    expect(noReasons[0]).toMatchObject({ title: '7 hosts with issues', detail: 'No incident covers them yet' });
   });
 
   it('does not guess when an incident did not record its hosts', () => {

@@ -48,8 +48,10 @@ function Row({ item }: { item: NeedItem }) {
  * Everything that wants attention besides the open incidents, in one list
  * (concept F). Folded per cause and aggregated, at most six rows.
  */
-export function NeedsLook({ items, loading, error, generatedAt, className }: {
+export function NeedsLook({ items, openIncidents, loading, error, generatedAt, className }: {
   items: NeedItem[];
+  /** Open incidents; with none, "besides the open incidents" would read as if there were some. */
+  openIncidents?: number | null;
   loading: boolean;
   error: SectionError | null;
   generatedAt: string | null | undefined;
@@ -61,7 +63,9 @@ export function NeedsLook({ items, loading, error, generatedAt, className }: {
     <DashboardCard
       id="dash-needs"
       title="Needs a look"
-      meta={items.length ? `${items.length} thing${items.length === 1 ? '' : 's'} besides the open incidents` : undefined}
+      meta={items.length
+        ? `${items.length} thing${items.length === 1 ? '' : 's'}${openIncidents === 0 ? '' : ' besides the open incidents'}`
+        : undefined}
       loading={loading}
       error={error}
       className={className}
