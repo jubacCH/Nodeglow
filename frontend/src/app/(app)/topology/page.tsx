@@ -7,7 +7,7 @@ import { BigNumber } from '@/components/ui/BigNumber';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { Input, Select } from '@/components/ui/Field';
+import { Select } from '@/components/ui/Field';
 import { QueryState, formatAsOf } from '@/components/ui/QueryState';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { SegmentedControl } from '@/components/ui/Tabs';
@@ -17,6 +17,7 @@ import { applyFilter, buildTrees, matcher, nodeState, type TopoFilter } from '@/
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useTopology } from '@/hooks/queries/useTopology';
 import { hasSeveralSites, useSites } from '@/hooks/queries/useSites';
+import { SearchInput } from '@/components/ui/SearchInput';
 
 type View = 'tree' | 'map';
 
@@ -155,12 +156,11 @@ export default function TopologyPage() {
                     {(sites ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </Select>
                 )}
-                <Input
-                  type="search"
+                <SearchInput
                   aria-label="Filter by name or hostname"
                   placeholder="Filter by name or hostname"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onValueChange={setSearch}
                   className="w-full sm:ml-auto sm:w-64"
                 />
               </div>

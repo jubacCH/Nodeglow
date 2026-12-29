@@ -13,13 +13,14 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ExportButton } from '@/components/ui/ExportButton';
-import { Field, Input, Select } from '@/components/ui/Field';
+import { Field, Select } from '@/components/ui/Field';
 import { QueryErrorState, StaleDataBanner, formatAsOf } from '@/components/ui/QueryState';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { TBody, THead, Table, TableContainer, Td, Th, Tr } from '@/components/ui/Table';
 import { useSyslog, useSyslogSources } from '@/hooks/queries/useSyslog';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import type { SyslogMessage } from '@/types';
+import { SearchInput } from '@/components/ui/SearchInput';
 
 const PAGE_SIZE = 200;
 
@@ -169,10 +170,9 @@ export default function SyslogPage() {
       {/* Filters */}
       <div role="search" aria-label="Filter log messages" className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_180px_180px_180px]">
         <Field label="Search">
-          <Input
-            type="search"
+          <SearchInput
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onValueChange={setSearch}
             placeholder="Message text…"
           />
         </Field>

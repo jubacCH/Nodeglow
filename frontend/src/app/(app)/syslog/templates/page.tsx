@@ -17,6 +17,7 @@ import { Tag } from '@/components/ui/Tag';
 import { get, patch } from '@/lib/api';
 import { useToastStore } from '@/stores/toast';
 import type { LogTemplate } from '@/types';
+import { SearchInput } from '@/components/ui/SearchInput';
 
 interface TemplatesResponse {
   templates: (LogTemplate & { avg_rate_per_hour?: number })[];
@@ -278,10 +279,9 @@ export default function SyslogTemplatesPage() {
 
       <div role="search" aria-label="Filter log patterns" className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-end">
         <Field label="Search" className="flex-1">
-          <Input
-            type="search"
+          <SearchInput
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onValueChange={setSearch}
             placeholder="Pattern, example or tag…"
           />
         </Field>

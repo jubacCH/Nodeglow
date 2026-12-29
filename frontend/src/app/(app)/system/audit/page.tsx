@@ -8,7 +8,7 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { Field, Input, Select } from '@/components/ui/Field';
+import { Field, Select } from '@/components/ui/Field';
 import { Pagination } from '@/components/ui/Pagination';
 import { QueryState, formatAsOf } from '@/components/ui/QueryState';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -16,6 +16,7 @@ import { Table, TableContainer, TBody, Td, Th, THead, Tr } from '@/components/ui
 import { useAudit } from '@/hooks/queries/useAudit';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { cn } from '@/lib/utils';
+import { SearchInput } from '@/components/ui/SearchInput';
 
 const ACTIONS: { value: string; label: string; icon: LucideIcon; destructive?: boolean }[] = [
   { value: 'auth.login', label: 'Login', icon: LogIn },
@@ -125,11 +126,10 @@ export default function AuditLogPage() {
             </Select>
           </Field>
           <Field label="User" className="w-full sm:w-56">
-            <Input
-              type="search"
+            <SearchInput
               placeholder="Username"
               value={filterUser}
-              onChange={(e) => { setFilterUser(e.target.value); setPage(0); }}
+              onValueChange={(v) => { setFilterUser(v); setPage(0); }}
             />
           </Field>
           {filtered && (

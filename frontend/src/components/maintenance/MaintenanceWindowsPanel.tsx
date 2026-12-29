@@ -22,6 +22,7 @@ import { cn } from '@/lib/utils';
 import { useIsEditor } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 import type { MaintenanceWindow } from '@/types';
+import { SearchInput } from '@/components/ui/SearchInput';
 
 const QUERY_KEY = ['maintenance-windows'];
 
@@ -246,7 +247,7 @@ function WindowEditor({ open, onClose, initial, onSaved }: {
           <Checkbox checked={form.all_hosts} onChange={(e) => set('all_hosts', e.target.checked)} label="Applies to all hosts" />
           {!form.all_hosts && (
             <div>
-              <Input type="search" placeholder="Filter hosts…" aria-label="Filter hosts" value={hostSearch} onChange={(e) => setHostSearch(e.target.value)} />
+              <SearchInput placeholder="Filter hosts…" aria-label="Filter hosts" value={hostSearch} onValueChange={setHostSearch} />
               <div className="mt-2 max-h-48 divide-y divide-border overflow-y-auto rounded-ctl border border-border">
                 {filteredHosts.map((h) => (
                   <Checkbox
