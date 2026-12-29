@@ -6,6 +6,14 @@ import bcrypt
 
 _MIN_LENGTH = 8
 
+# The rule in one sentence, for the forms that set a password. It has to say
+# what validate_password checks; tests keep the two (and the frontend copy in
+# frontend/src/lib/password.ts) in step.
+PASSWORD_RULE = (
+    f"At least {_MIN_LENGTH} characters, with an uppercase letter, "
+    "a lowercase letter and a digit."
+)
+
 # bcrypt only ever looked at the first 72 bytes of a password. bcrypt 4 cut
 # longer input silently; bcrypt 5 raises ValueError instead. Truncating here
 # keeps the old behaviour, so hashes stored before the upgrade still verify and

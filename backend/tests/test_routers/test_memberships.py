@@ -96,7 +96,7 @@ async def test_setup_wizard_creates_the_operator_and_its_membership(auth_client)
     # the port first is not enough to become the operator.
     for bad in ({}, {"setup_token": "guess"}):
         r = await client.post("/setup/complete", data={**form, **bad})
-        assert r.status_code == 303 and "/setup?error=" in r.headers["location"], r.text
+        assert r.status_code == 200 and b"template:setup.html" in r.content, r.text
     async with sf() as s:
         assert (await s.execute(select(User).where(User.username == "root"))).scalar_one_or_none() is None
 

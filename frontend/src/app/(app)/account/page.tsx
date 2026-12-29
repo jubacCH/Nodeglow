@@ -13,6 +13,7 @@ import { QueryState } from '@/components/ui/QueryState';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { api, apiErrorMessage, get, post } from '@/lib/api';
 import { formatSecret, type MfaStatus } from '@/lib/mfa';
+import { PASSWORD_RULE } from '@/lib/password';
 import { useAuthStore } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 
@@ -55,7 +56,7 @@ function PasswordCard() {
         <Field label="Current password">
           <Input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required />
         </Field>
-        <Field label="New password" hint="At least 8 characters.">
+        <Field label="New password" hint={PASSWORD_RULE}>
           <Input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={8} required />
         </Field>
         <Field label="Repeat new password">
