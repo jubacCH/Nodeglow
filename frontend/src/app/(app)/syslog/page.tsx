@@ -230,7 +230,7 @@ export default function SyslogPage() {
               variant="no-results"
               icon={SearchX}
               title="No messages match these filters"
-              description={`Nothing in ${range.phrase} matches. Choose a longer time range, widen the severity or clear the search.`}
+              description={`Nothing in ${range.phrase} matches. ${rangeMinutes < RANGES[RANGES.length - 1].minutes ? 'Choose a longer time range, widen' : 'Widen'} the severity or clear the search.`}
               action={<Button variant="secondary" size="sm" onClick={resetFilters}>Reset filters</Button>}
             />
           ) : (
