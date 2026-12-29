@@ -9,6 +9,8 @@ from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import httpx
+
 from utils.net_safety import safe_async_client
 
 logger = logging.getLogger(__name__)
@@ -156,17 +158,31 @@ class ProxmoxAPI:
         # Parts of the last fetch that could not be read (shown as such, not as empty).
         self.unavailable: set[str] = set()
 
+    def _transport_error(self, exc: httpx.TransportError, timeout: float) -> Exception:
+        """A stopped node fails with httpx errors that carry no message."""
+        if str(exc):
+            return exc
+        if isinstance(exc, httpx.TimeoutException):
+            return ValueError(f"Proxmox at {self.base} timed out after {timeout:g} s ({type(exc).__name__})")
+        return ValueError(f"Connection to Proxmox at {self.base} failed ({type(exc).__name__})")
+
     async def get(self, path: str) -> list | dict:
         url = f"{self.base}/api2/json{path}"
         async with safe_async_client(verify=self._verify_ssl, timeout=10.0) as client:
-            resp = await client.get(url, headers=self._headers)
+            try:
+                resp = await client.get(url, headers=self._headers)
+            except httpx.TransportError as exc:
+                raise self._transport_error(exc, 10.0) from exc
             _check(resp, path.split("?")[0])
             return resp.json().get("data", [])
 
     async def post(self, path: str, data: dict | None = None) -> dict:
         url = f"{self.base}/api2/json{path}"
         async with safe_async_client(verify=self._verify_ssl, timeout=30.0) as client:
-            resp = await client.post(url, headers=self._headers, data=data or {})
+            try:
+                resp = await client.post(url, headers=self._headers, data=data or {})
+            except httpx.TransportError as exc:
+                raise self._transport_error(exc, 30.0) from exc
             _check(resp, path)
             return resp.json().get("data", {})
 
@@ -777,8 +793,15 @@ class ProxmoxIntegration(BaseIntegration):
 
     async def on_snapshot(self, data: dict, config: dict, db) -> None:
         """Auto-import VMs/LXCs as ping hosts and sync backup data after each successful collect."""
-        cluster_name = data.get("cluster_name", config.get("host", "Proxmox"))
-        await import_proxmox_hosts(cluster_name, data, db)
+        # The scope of the hosts' stable keys ("<scope>:<vmid>"). Every
+        # standalone node reports the same default cluster name, so keyed by
+        # it VM 100 of one node and VM 100 of another were one host, renamed
+        # on every collection. A standalone node is scoped by its address.
+        name = data.get("cluster_name")
+        clustered = data.get("clustered", bool(name) and name != DEFAULT_CLUSTER_NAME)
+        host = str(config.get("host") or "").rstrip("/")
+        scope = name if clustered and name else (host or name or "Proxmox")
+        await import_proxmox_hosts(scope, data, db)
 
         # Sync backup jobs from collected data.
         #

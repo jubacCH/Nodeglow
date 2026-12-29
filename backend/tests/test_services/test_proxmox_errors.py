@@ -61,3 +61,26 @@ async def test_other_http_errors_keep_status_and_reason(monkeypatch):
 ])
 def test_the_privilege_is_read_from_the_reason(reason, expected):
     assert expected in proxmox._forbidden_text("/cluster/status", reason)
+
+
+@pytest.mark.parametrize("exc, expected", [
+    (httpx.ConnectTimeout(""), "timed out"),
+    (httpx.ReadTimeout(""), "timed out"),
+    (httpx.ConnectError(""), "Connection to Proxmox"),
+    (httpx.RemoteProtocolError(""), "Connection to Proxmox"),
+])
+async def test_a_stopped_node_is_named_not_an_empty_error(monkeypatch, exc, expected):
+    """A stopped node fails with httpx exceptions that carry no message."""
+    def handler(req):
+        raise exc
+
+    error = await _collect(monkeypatch, handler)
+    assert expected in error
+    assert "pve.example.com:8006" in error
+
+
+async def test_a_certificate_error_keeps_its_text(monkeypatch):
+    def handler(req):
+        raise httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+
+    assert "certificate verify failed" in await _collect(monkeypatch, handler)
