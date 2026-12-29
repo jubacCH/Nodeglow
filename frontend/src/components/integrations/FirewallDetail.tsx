@@ -10,6 +10,7 @@ interface FirewallInterface {
   status?: string;
   ipaddr?: string;
   media?: string;
+  enabled?: boolean;
   [key: string]: unknown;
 }
 
@@ -30,11 +31,12 @@ interface FirewallData {
   mem_pct: number | null;
   uptime_s: number | null;
   interfaces: FirewallInterface[];
-  /** OPNsense only. */
   gateways?: FirewallGateway[];
-  /** OPNsense sections the API key could not read. */
+  /** Sections the API key (OPNsense) or user (pfSense) could not read. */
   unreadable?: string[];
-  /** pfSense only. */
+  /** pfSense REST API v2: the privileges those sections need. */
+  missing_privileges?: string[];
+  /** Older pfSense snapshots only. */
   alerts?: number;
 }
 
@@ -47,7 +49,7 @@ const SECTION_PRIVILEGE: Record<string, string> = {
   gateways: 'System: Gateways',
 };
 
-// dpinger states as OPNsense reports them; "none" is online (or not monitored).
+// dpinger states as the collector reports them; "none" is online (or not monitored).
 function gatewayState(status: string | undefined): HealthState {
   const s = status?.toLowerCase();
   if (s === 'none') return 'ok';
@@ -56,8 +58,10 @@ function gatewayState(status: string | undefined): HealthState {
   return 'unknown';
 }
 
-function ifaceState(status: string | undefined): HealthState {
-  const s = status?.toLowerCase();
+/** A disabled interface has no link by intent: dimmed, not red (it raises no alert). */
+function ifaceState(iface: FirewallInterface): HealthState | 'disabled' {
+  if (iface.enabled === false) return 'disabled';
+  const s = iface.status?.toLowerCase();
   if (s === 'up') return 'ok';
   if (s === 'down' || s === 'no carrier') return 'down';
   return 'unknown';
@@ -101,15 +105,24 @@ export function FirewallDetail({ data }: { data: FirewallData }) {
 
       {unreadable.length > 0 && (
         <Card as="section">
-          <p className="text-meta text-fg-2">
-            Not readable with this API key: {unreadable.join(', ')}. Give its user these privileges in OPNsense
-            (System → Access → Users):{' '}
-            {Array.from(new Set(unreadable.map((k) => SECTION_PRIVILEGE[k] ?? k))).join(', ')}.
-          </p>
+          {data.fw_type === 'pfsense' ? (
+            <p className="text-meta text-fg-2">
+              Not readable with this pfSense user: {unreadable.join(', ')}. Give the user{' '}
+              {data.missing_privileges?.length
+                ? <>these privileges (System → User Manager → Privileges): {data.missing_privileges.join(', ')}.</>
+                : 'the REST API privileges for these endpoints (System → User Manager → Privileges).'}
+            </p>
+          ) : (
+            <p className="text-meta text-fg-2">
+              Not readable with this API key: {unreadable.join(', ')}. Give its user these privileges in OPNsense
+              (System → Access → Users):{' '}
+              {Array.from(new Set(unreadable.map((k) => SECTION_PRIVILEGE[k] ?? k))).join(', ')}.
+            </p>
+          )}
         </Card>
       )}
 
-      {/* Gateways (OPNsense) */}
+      {/* Gateways */}
       {gateways && gateways.length > 0 && (
         <TableCard title="Gateways" meta={`${gateways.length}`}>
           <Table>
@@ -155,7 +168,9 @@ export function FirewallDetail({ data }: { data: FirewallData }) {
               {data.interfaces.map((iface, i) => (
                 <Tr key={iface.name ?? i}>
                   <Td className="whitespace-nowrap">
-                    <StateLabel status={ifaceState(iface.status)}>{iface.status ?? 'No data'}</StateLabel>
+                    <StateLabel status={ifaceState(iface)}>
+                      {iface.enabled === false ? 'Disabled' : (iface.status ?? 'No data')}
+                    </StateLabel>
                   </Td>
                   <Td className="font-mono">{iface.name ?? '—'}</Td>
                   <Td muted className="font-mono">{iface.ipaddr || '—'}</Td>

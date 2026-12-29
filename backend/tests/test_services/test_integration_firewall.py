@@ -16,6 +16,7 @@ import pytest
 
 from integrations import firewall
 from integrations.firewall import FirewallIntegration
+from services.integration_alerts import explain_failure
 
 KEY, SECRET = "k" * 80, "s" * 80
 
@@ -180,8 +181,10 @@ async def test_wrong_secret_is_named(serve):
     serve(FakeOPNsense())
     result = await _integration(secret="wrong").collect()
     assert not result.success
-    assert "refused the API key and secret (401" in result.error
+    assert "did not accept the API key and secret (401" in result.error
     assert "fw.lab.test" not in result.error
+    # The text the operator sees: no "No connection" hint for a wrong secret.
+    assert "No connection" not in explain_failure(result.error)
 
 
 async def test_section_the_key_may_not_read_is_reported_not_zero(serve):
