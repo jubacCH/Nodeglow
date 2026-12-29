@@ -26,7 +26,7 @@ class AlertRule(TenantScoped, Base):
     # Action
     severity = Column(String(16), nullable=False, default="warning")  # critical, warning, info
     notify_channels = Column(String(256), nullable=True)  # comma-separated: "telegram,discord,email,webhook,teams,slack,ntfy,pagerduty,opsgenie,jsm" (null = all)
-    message_template = Column(Text, nullable=True)      # custom message (supports {value}, {field}, {source})
+    message_template = Column(Text, nullable=True)      # custom message (supports {name}, {value}, {field}, {path}, {threshold}, {source})
 
     # Cooldown & persistence
     cooldown_minutes = Column(Integer, nullable=False, default=5)

@@ -5,6 +5,7 @@ Supports dot-notation field paths into JSON snapshot data and multiple operators
 """
 import json
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from sqlalchemy import select, update
@@ -60,31 +61,120 @@ def _truthy(val) -> bool:
 def extract_field(data: dict, path: str):
     """
     Extract a value from nested dict using dot-notation.
-    Supports array indexing: 'raids.0.healthy', 'disks.*.temp' (first match).
+    Supports array indexing: 'raids.0.healthy'. With a wildcard
+    ('disks.*.temp') this returns the first item that has the field; rules
+    use extract_matches, which looks at every item.
     """
-    parts = path.split(".")
-    current = data
-    for part in parts:
-        if current is None:
-            return None
-        if isinstance(current, dict):
-            current = current.get(part)
-        elif isinstance(current, list):
-            if part == "*":
-                # Wildcard: return first non-None match from remaining path
-                remaining = ".".join(parts[parts.index(part) + 1:])
-                for item in current:
-                    val = extract_field(item, remaining) if isinstance(item, dict) else None
-                    if val is not None:
-                        return val
-                return None
-            try:
-                current = current[int(part)]
-            except (ValueError, IndexError):
-                return None
+    found = extract_matches(data, path)
+    return found[0][1] if found else None
+
+
+def extract_matches(data, path: str) -> list[tuple[str, object]]:
+    """Every (concrete path, value) a field path points to.
+
+    Without a wildcard that is at most one pair. Each '*' stands for every
+    item of the list at that point, so 'disks.*.temp' yields
+    ('disks.0.temp', 41), ('disks.1.temp', 63), ... Items without the field
+    (or that are not objects) are left out, as are None values.
+    """
+    out: list[tuple[str, object]] = []
+
+    def walk(current, parts: list[str], done: list[str]):
+        for i, part in enumerate(parts):
+            if current is None:
+                return
+            if isinstance(current, dict):
+                current = current.get(part)
+            elif isinstance(current, list):
+                if part == "*":
+                    for n, item in enumerate(current):
+                        if isinstance(item, dict):
+                            walk(item, parts[i + 1:], done + parts[:i] + [str(n)])
+                    return
+                try:
+                    current = current[int(part)]
+                except (ValueError, IndexError):
+                    return
+            else:
+                return
+        if current is not None:
+            out.append((".".join(done + parts), current))
+
+    walk(data, path.split("."), [])
+    return out
+
+
+# A wildcard reads as "any item" for these operators' positive forms. For the
+# negated ones it reads as "no item": 'vms.*.name not contains x' fires only
+# when none of the names contains x, not as soon as one of them does not.
+NEGATED_OPERATORS = {"ne": "eq", "not_contains": "contains", "not_regex": "regex"}
+
+
+@dataclass
+class Condition:
+    """Outcome of a rule condition against one data snapshot."""
+    triggered: bool
+    # (concrete path, value) of the items the operator holds for, in list
+    # order. When it did not trigger: the items that kept it from triggering
+    # with a negated operator, else empty.
+    hits: list[tuple[str, object]]
+    # Every (concrete path, value) the field path points to.
+    candidates: list[tuple[str, object]]
+
+    @property
+    def path(self) -> str:
+        return (self.hits or self.candidates)[0][0]
+
+    @property
+    def value(self):
+        return (self.hits or self.candidates)[0][1]
+
+    def describe(self, operator: str, threshold) -> str:
+        """One line for the dry run and the alert text, e.g.
+        'preview.2.value = 5200000000.0 (greater than 1), 1 more item'."""
+        def cond(op: str) -> str:
+            label = OPERATORS[op][0] if op in OPERATORS else op
+            return f"{label} {threshold}" if threshold not in (None, "") else label
+
+        if not self.triggered and self.hits:
+            # A negated operator over '*' blocked by these items.
+            op = NEGATED_OPERATORS.get(operator, operator)
+            text = f"{self.path} = {self.value} ({cond(op)})"
+            more = len(self.hits) - 1
+        elif not self.hits and len(self.candidates) > 1:
+            # Labels are verbs ("contains x") or adjectives ("greater
+            # than 1"); only a neutral frame reads right for all of them.
+            return f"no item of {len(self.candidates)} meets the condition ({cond(operator)})"
         else:
-            return None
-    return current
+            text = f"{self.path} = {self.value} ({cond(operator)})"
+            more = len(self.hits) - 1
+        if more > 0:
+            text += f", {more} more item{'s' if more > 1 else ''}"
+        return text
+
+
+def evaluate_condition(data, path: str, operator: str, threshold) -> Condition | None:
+    """Apply a rule's operator to the field. None if the field is not there
+    or the operator is unknown.
+
+    With '*' in the path the condition holds when any item meets it, and for
+    the negated operators (ne, not_contains, not_regex) when no item meets
+    the positive form.
+    """
+    if operator not in OPERATORS:
+        return None
+    candidates = extract_matches(data, path)
+    if not candidates:
+        return None
+    if "*" in path.split(".") and operator in NEGATED_OPERATORS:
+        positive = OPERATORS[NEGATED_OPERATORS[operator]][1]
+        blockers = [c for c in candidates if positive(c[1], threshold)]
+        if blockers:
+            return Condition(False, blockers, candidates)
+        return Condition(True, candidates, candidates)
+    op = OPERATORS[operator][1]
+    hits = [c for c in candidates if op(c[1], threshold)]
+    return Condition(bool(hits), hits, candidates)
 
 
 def discover_fields(data: dict, prefix: str = "") -> list[dict]:
@@ -192,23 +282,18 @@ async def evaluate_rules(db: AsyncSession) -> int:
                 _consecutive_matches.pop(rule.id, None)
                 continue
 
-            # Extract field value
-            value = extract_field(data, rule.field_path)
-            if value is None:
+            # Apply the operator to the field ('*' = any list item)
+            cond = evaluate_condition(data, rule.field_path, rule.operator, rule.threshold)
+            if cond is None:
                 _consecutive_matches.pop(rule.id, None)
                 continue
 
-            # Apply operator
-            op_fn = OPERATORS.get(rule.operator)
-            if not op_fn:
-                continue
-
-            if op_fn[1](value, rule.threshold):
+            if cond.triggered:
                 seen_rule_ids.add(rule.id)
                 _consecutive_matches[rule.id] = _consecutive_matches.get(rule.id, 0) + 1
                 if _consecutive_matches[rule.id] >= min_consecutive:
                     triggered += 1
-                    await _fire_rule(db, rule, value, now)
+                    await _fire_rule(db, rule, cond, now)
                     _consecutive_matches[rule.id] = 0
             else:
                 _consecutive_matches.pop(rule.id, None)
@@ -361,8 +446,9 @@ async def _get_ping_data(db: AsyncSession, source_id: int | None) -> dict | None
     }
 
 
-async def _fire_rule(db: AsyncSession, rule: AlertRule, value, now: datetime):
+async def _fire_rule(db: AsyncSession, rule: AlertRule, cond: Condition, now: datetime):
     """Execute the rule's action (notification) and update last_triggered_at."""
+    value = cond.value
     # Build message
     source_label = rule.source_type
     if rule.source_id:
@@ -374,14 +460,13 @@ async def _fire_rule(db: AsyncSession, rule: AlertRule, value, now: datetime):
 
     if rule.message_template:
         message = rule.message_template.format(
-            value=value, field=rule.field_path, source=source_label,
+            value=value, field=rule.field_path, path=cond.path, source=source_label,
             name=rule.name, threshold=rule.threshold,
         )
     else:
-        op_label = OPERATORS.get(rule.operator, ("?",))[0]
         message = (
-            f"Rule '{rule.name}' triggered: {rule.field_path} = {value} "
-            f"({op_label} {rule.threshold or ''}) on {source_label}"
+            f"Rule '{rule.name}' triggered: {cond.describe(rule.operator, rule.threshold or '')}"
+            f" on {source_label}"
         )
 
     title = f"Rule: {rule.name}"
@@ -399,7 +484,7 @@ async def _fire_rule(db: AsyncSession, rule: AlertRule, value, now: datetime):
     )
     await db.commit()
 
-    logger.info("Rule triggered: %s (value=%s)", rule.name, value)
+    logger.info("Rule triggered: %s (%s=%s)", rule.name, cond.path, value)
 
 
 # ── CRUD helpers ─────────────────────────────────────────────────────────────

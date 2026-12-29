@@ -256,7 +256,7 @@ async def test_rule(request: Request, db: AsyncSession = Depends(get_db)):
             "detail": f"{count} matching messages in last 60s",
         })
 
-    from services.rules import _get_source_data, extract_field, OPERATORS
+    from services.rules import _get_source_data, evaluate_condition, extract_matches
     data = await _get_source_data(db, fake)
     if data is None:
         return JSONResponse({
@@ -266,8 +266,7 @@ async def test_rule(request: Request, db: AsyncSession = Depends(get_db)):
             "detail": "No data available for this source",
         })
 
-    value = extract_field(data, field_path)
-    if value is None:
+    if not extract_matches(data, field_path):
         return JSONResponse({
             "current_value": None,
             "would_trigger": False,
@@ -275,19 +274,30 @@ async def test_rule(request: Request, db: AsyncSession = Depends(get_db)):
             "detail": f"Field '{field_path}' not found in source data",
         })
 
-    op_fn = OPERATORS.get(operator)
-    would_trigger = False
-    if op_fn:
-        try:
-            would_trigger = op_fn[1](value, threshold)
-        except Exception:
-            pass
+    try:
+        cond = evaluate_condition(data, field_path, operator, threshold)
+    except Exception:
+        cond = None
+    if cond is None:
+        return JSONResponse({
+            "current_value": None,
+            "would_trigger": False,
+            "field_path": field_path,
+            "detail": f"Unknown condition '{operator}'",
+        })
+
+    def _plain(v):
+        return v if not isinstance(v, (dict, list)) else str(v)
 
     return JSONResponse({
-        "current_value": value if not isinstance(value, (dict, list)) else str(value),
-        "would_trigger": would_trigger,
+        "current_value": _plain(cond.value),
+        "would_trigger": cond.triggered,
         "field_path": field_path,
-        "detail": f"{field_path} = {value} ({op_fn[0] if op_fn else operator} {threshold})",
+        "matched_path": cond.path,
+        # Items the condition holds for ('*' paths), at most 20.
+        "matches": [{"path": p, "value": _plain(v)} for p, v in cond.hits[:20]] if cond.triggered else [],
+        "items_checked": len(cond.candidates),
+        "detail": cond.describe(operator, threshold),
     })
 
 

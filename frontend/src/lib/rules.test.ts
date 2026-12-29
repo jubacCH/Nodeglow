@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RULE_FORM, conditionLabel, ruleFormData, ruleToForm, validateRule } from './rules';
+import { DEFAULT_RULE_FORM, conditionLabel, fieldOptionLabel, ruleFormData, ruleToForm, validateRule, wildcardHint } from './rules';
 import type { AlertRule } from '@/types';
 
 const valid = { ...DEFAULT_RULE_FORM, name: 'High CPU', source_type: 'proxmox', field_path: 'cpu_pct', threshold: '90' };
@@ -48,5 +48,21 @@ describe('rule form round trip', () => {
     expect(ruleFormData({ ...ruleToForm(rule), operator: 'is_true' }).get('threshold')).toBe('');
     expect(conditionLabel({ field_path: 'up', operator: 'is_false', threshold: '1' })).toBe('up is false');
     expect(conditionLabel(rule)).toBe('disk_pct ≥ 85');
+  });
+});
+
+describe('wildcard fields', () => {
+  it('labels * paths as any item', () => {
+    expect(fieldOptionLabel('preview.*.value', 'number')).toBe('preview.*.value (number, each list item)');
+    expect(fieldOptionLabel('cpu_pct', 'number')).toBe('cpu_pct (number)');
+  });
+
+  it('explains * per operator', () => {
+    expect(wildcardHint('cpu_pct', 'gt')).toBeNull();
+    expect(wildcardHint('raids.0.healthy', 'is_false')).toBeNull();
+    expect(wildcardHint('disks.*.temp', 'gt')).toBe('* checks every list item: triggers when any item meets the condition.');
+    expect(wildcardHint('vms.*.status', 'ne')).toBe('* checks every list item: triggers only when no item equals the threshold.');
+    expect(wildcardHint('vms.*.name', 'not_contains')).toMatch(/no item contains/);
+    expect(wildcardHint('vms.*.name', 'not_regex')).toMatch(/no item matches the pattern/);
   });
 });
