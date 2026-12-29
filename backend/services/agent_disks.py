@@ -1,9 +1,9 @@
 """Agent volumes that are nearly full (issue #246).
 
 Every heartbeat carries ``disks: [{"mount", "device", "fs_type", "total_gb",
-"used_gb", "pct"}]``. Before this, only the 14-day trend forecast ("full within
-30 days") looked at it, so a volume that already was at 95 % and did not grow
-showed up nowhere.
+"used_gb", "pct"}]`` (the Python agents call the type ``fs``). Before this,
+only the 14-day trend forecast ("full within 30 days") looked at it, so a
+volume that already was at 95 % and did not grow showed up nowhere.
 
 Data flow
 ---------
@@ -120,7 +120,8 @@ def _usable(reported) -> list[dict]:
             continue
         if not 0 <= pct <= 100:
             continue
-        fs = d.get("fs_type")
+        # The Rust agent sends "fs_type", the Linux and Windows Python agents "fs".
+        fs = d.get("fs_type") or d.get("fs")
         if isinstance(fs, str) and fs.strip().lower() in IGNORED_FS:
             continue
         total = d.get("total_gb")

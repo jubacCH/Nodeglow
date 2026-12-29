@@ -97,6 +97,16 @@ def test_media_that_are_full_by_design_are_left_out():
     assert list(_mounts(stored)) == ["/"]
 
 
+def test_the_python_agents_fs_key_is_filtered_too():
+    # The Linux and Windows Python agents send the type as "fs", not "fs_type".
+    disc = {"mount": "D:", "fs": "CDFS", "total_gb": 4.3, "used_gb": 4.3, "pct": 100.0}
+    iso = {"mount": "/mnt/iso", "fs": "iso9660", "total_gb": 4.0, "used_gb": 4.0, "pct": 100.0}
+    root = {"mount": "/", "fs": "ext4", "total_gb": 50.0, "used_gb": 48.0, "pct": 96.0}
+    stored = _reports(None, [disc, iso, root], N)
+    assert list(_mounts(stored)) == ["/"]
+    assert _mounts(stored)["/"]["level"] == "critical"
+
+
 def test_a_report_without_usable_disks_keeps_what_is_stored():
     stored = _reports(None, [_disk("/", 96.0)], 2)
     for nothing in (None, [], "x", [{"mount": "/", "pct": "full"}], [{"pct": 99}],
