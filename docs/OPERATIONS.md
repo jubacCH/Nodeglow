@@ -539,7 +539,8 @@ disabled opens no disk incidents, and its open ones are resolved, as for agent
 silence. Of one agent, at most 64 volumes are judged: those with an open
 incident first, then the fullest. A host with more mounts (bind mounts of a
 Docker or Kubernetes node) gets a warning in the backend log naming how many
-were left out; the full ones are never among them. One agent opens at most five
+were left out. Volumes with an open incident and the fullest are kept
+first, so a full volume is left out only when more than 64 are full at once. One agent opens at most five
 disk incidents, for the fullest volumes; the summary names the others that are
 at the critical limit too. When several volumes cross the limit in the same
 run (a storage backend behind many hosts fills up), the channels get one

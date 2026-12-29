@@ -9,6 +9,16 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 
 ## [Unreleased]
 
+### Added
+- A nearly full agent volume is no longer silent. Before, only the 14-day
+  trend forecast looked at agent disks, so a volume already at 95 % that did
+  not grow showed up nowhere. Now every volume an agent reports is judged
+  against two limits in Settings → Monitoring → Agent disks: above the warning
+  limit (default 85 %) for three reports in a row it shows under "Needs a look"
+  on the overview, above the critical limit (default 95 %) a critical incident
+  opens and is notified, resolved once the volume stays below the limit again
+  ([Agent disks](docs/OPERATIONS.md#agent-disks)).
+
 ## [2.1.0-rc.1] - 2026-12-29
 
 Nodeglow is now fully open source: everything, including high availability,
@@ -42,14 +52,6 @@ named below:
 - Contributions need a DCO sign-off (`git commit -s`) instead of the CLA.
 
 ### Added
-- A nearly full agent volume is no longer silent. Before, only the 14-day
-  trend forecast looked at agent disks, so a volume already at 95 % that did
-  not grow showed up nowhere. Now every volume an agent reports is judged
-  against two limits in Settings → Monitoring → Agent disks: above the warning
-  limit (default 85 %) for three reports in a row it shows under "Needs a look"
-  on the overview, above the critical limit (default 95 %) a critical incident
-  opens and is notified, resolved once the volume stays below the limit again
-  ([Agent disks](docs/OPERATIONS.md#agent-disks)).
 - An agent whose clock is wrong is no longer silent. Every log batch checks
   the agent's clock against the receive time. A clock counts as off when even
   the oldest line of a batch is more than 5 minutes ahead (so one forwarded
