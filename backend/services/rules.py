@@ -142,7 +142,9 @@ class Condition:
             text = f"{self.path} = {self.value} ({cond(op)})"
             more = len(self.hits) - 1
         elif not self.hits and len(self.candidates) > 1:
-            return f"none of {len(self.candidates)} items is {cond(operator)}"
+            # Labels are verbs ("contains x") or adjectives ("greater
+            # than 1"); only a neutral frame reads right for all of them.
+            return f"no item of {len(self.candidates)} meets the condition ({cond(operator)})"
         else:
             text = f"{self.path} = {self.value} ({cond(operator)})"
             more = len(self.hits) - 1

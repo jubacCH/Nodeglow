@@ -49,7 +49,23 @@ def test_wildcard_triggers_on_a_later_item():
 
     cond = evaluate_condition(PROM, "preview.*.value", "gt", "1e12")
     assert not cond.triggered
-    assert cond.describe("gt", "1e12") == "none of 3 items is greater than 1e12"
+    assert cond.describe("gt", "1e12") == "no item of 3 meets the condition (greater than 1e12)"
+
+
+@pytest.mark.parametrize("op, threshold, text", [
+    ("is_true", None, "no item of 2 meets the condition (is true)"),
+    ("contains", "zz", "no item of 2 meets the condition (contains zz)"),
+    ("regex", "^z", "no item of 2 meets the condition (matches regex ^z)"),
+    ("gte", "51", "no item of 2 meets the condition (greater or equal 51)"),
+])
+def test_wildcard_no_match_wording(op, threshold, text):
+    from services.rules import evaluate_condition
+
+    data = {"d": [{"v": "", "s": "abc"}, {"v": 0, "s": "def"}]}
+    field = "d.*.v" if op in ("is_true", "gte") else "d.*.s"
+    cond = evaluate_condition(data, field, op, threshold)
+    assert not cond.triggered
+    assert cond.describe(op, threshold) == text
 
 
 @pytest.mark.parametrize("op, threshold, triggered", [
