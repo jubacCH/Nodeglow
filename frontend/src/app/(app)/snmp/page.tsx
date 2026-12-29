@@ -32,6 +32,7 @@ import {
   RefreshCw,
   CheckSquare,
 } from 'lucide-react';
+import { SearchInput } from '@/components/ui/SearchInput';
 
 /* ---------- types ---------- */
 
@@ -370,11 +371,10 @@ function MibLibraryTab() {
           role="search"
         >
           <Field label="Search MIBs" className="min-w-[200px] flex-1">
-            <Input
-              type="search"
+            <SearchInput
               placeholder="e.g. IF-MIB, HOST-RESOURCES-MIB"
               value={libraryQuery}
-              onChange={(e) => setLibraryQuery(e.target.value)}
+              onValueChange={setLibraryQuery}
             />
           </Field>
           <Button type="submit" variant="secondary" loading={searching} disabled={!libraryQuery.trim()}>
@@ -899,11 +899,10 @@ function OidBrowserTab() {
             </Select>
           </Field>
           <Field label="Name or OID" className="min-w-[200px] flex-1">
-            <Input
-              type="search"
+            <SearchInput
               placeholder="e.g. ifDescr or 1.3.6.1.2.1.2"
               value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
+              onValueChange={setKeyword}
             />
           </Field>
           <Button type="submit" variant="secondary">

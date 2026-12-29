@@ -3,13 +3,13 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus, Search, Server, X } from 'lucide-react';
+import { Plus, Server, X } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button, IconButton } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { ExportButton } from '@/components/ui/ExportButton';
-import { Checkbox, Input, Select } from '@/components/ui/Field';
+import { Checkbox, Select } from '@/components/ui/Field';
 import { Pagination } from '@/components/ui/Pagination';
 import { QueryState, formatAsOf } from '@/components/ui/QueryState';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -26,6 +26,7 @@ import {
   HOST_STATES, hostStateRank, normalizeHostState, stateFromLegacyParam, type HostState,
 } from '@/components/hosts/hostState';
 import type { ProbeAgent } from '@/components/hosts/probes';
+import { SearchInput } from '@/components/ui/SearchInput';
 
 const PAGE_SIZE = 50;
 
@@ -188,22 +189,14 @@ function HostsPageInner() {
       />
 
       <div className="mb-4 flex flex-col gap-3">
-        <div className="relative w-full min-[760px]:max-w-[360px]">
-          <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-3" />
-          <Input
-            type="search"
-            aria-label="Search hosts"
-            placeholder="Search name, address, reason…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-8 pr-9"
-          />
-          {search && (
-            <IconButton aria-label="Clear search" size="sm" className="absolute right-1 top-1/2 -translate-y-1/2" onClick={() => setSearch('')}>
-              <X size={14} aria-hidden="true" />
-            </IconButton>
-          )}
-        </div>
+        <SearchInput
+          icon
+          aria-label="Search hosts"
+          placeholder="Search name, address, reason…"
+          value={search}
+          onValueChange={setSearch}
+          className="w-full min-[760px]:max-w-[360px]"
+        />
         <StateFilterChips value={stateFilter} onChange={changeFilter} counts={counts} total={total} />
         {hasSeveralSites(sites) && (
           <label className="flex items-center gap-2 text-meta text-fg-2">

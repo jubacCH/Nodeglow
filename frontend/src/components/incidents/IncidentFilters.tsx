@@ -1,14 +1,15 @@
 'use client';
 
 import { useEffect, useId, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { Input, Select } from '@/components/ui/Field';
+import { Select } from '@/components/ui/Field';
 import { cn } from '@/lib/utils';
 import {
   INCIDENT_SEVERITIES, INCIDENT_STATUSES, SEVERITY_LABEL, STATUS_LABEL, TIME_RANGES, hasActiveFilters, ruleLabel,
   type IncidentFilters as Filters, type IncidentSeverity, type IncidentStatus, type TimeRange,
 } from '@/lib/incidents';
+import { SearchInput } from '@/components/ui/SearchInput';
 
 function ToggleChip({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
@@ -83,14 +84,12 @@ export function IncidentFilters({ value, onChange, rules, onReset }: {
       <div className="grid grid-cols-1 gap-2 min-[560px]:grid-cols-2 min-[1000px]:flex min-[1000px]:items-center">
         <div className="relative min-w-0 min-[1000px]:w-[280px]">
           <label htmlFor={`${id}-q`} className="sr-only">Search incident titles</label>
-          <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-3" />
-          <Input
+          <SearchInput
             id={`${id}-q`}
-            type="search"
+            icon
             placeholder="Search titles…"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-8"
+            onValueChange={setSearch}
           />
         </div>
         <div className="min-w-0 min-[1000px]:w-[220px]">

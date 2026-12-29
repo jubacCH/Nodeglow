@@ -9,7 +9,6 @@ import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { buttonClasses } from '@/components/ui/Button';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { Input } from '@/components/ui/Field';
 import { StatusPill } from '@/components/ui/StatusPill';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { QueryState } from '@/components/ui/QueryState';
@@ -17,6 +16,7 @@ import { useIntegrations } from '@/hooks/queries/useIntegrations';
 import { sanitizeSvg } from '@/lib/sanitize';
 import type { IntegrationConfig } from '@/types';
 import { integrationHealth } from '../_components/health';
+import { SearchInput } from '@/components/ui/SearchInput';
 
 interface IntegrationMeta {
   name: string;
@@ -69,14 +69,12 @@ export default function IntegrationStorePage() {
       />
 
       <div className="relative mb-5 max-w-md">
-        <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-3" aria-hidden="true" />
-        <Input
-          type="search"
+        <SearchInput
+          icon
           aria-label="Search integrations"
           placeholder="Search integrations…"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="pl-9"
+          onValueChange={setSearch}
         />
       </div>
 
