@@ -3,7 +3,7 @@ import {
   hostStateRank, hostStatusProp, normalizeHostState, observedText, reasonText, stateFromLegacyParam,
 } from './hostState';
 import { EMPTY_HOST_FORM, hasErrors, validateHostForm } from './hostForm';
-import { bulkUpdatesFor, describeBulkResult } from './bulk';
+import { bulkDeleteConfirm, bulkUpdatesFor, describeBulkResult, hostDeleteConfirm } from './bulk';
 import { withGaps } from './detail/latency';
 import { parseCheckTypes } from './detail/checks';
 
@@ -123,5 +123,31 @@ describe('check types', () => {
     expect(parseCheckTypes('icmp,tcp:22,tcp:443', null).ports).toEqual([22, 443]);
     expect(parseCheckTypes('tcp', 8080).ports).toEqual([8080]);
     expect(parseCheckTypes('', null).types).toEqual(['icmp']);
+  });
+});
+
+describe('delete confirm text', () => {
+  const names = new Map([[1, 'web-1'], [2, 'web-2'], [3, 'db-1']]);
+
+  it('names the single host and uses singular', () => {
+    const t = bulkDeleteConfirm([1], names);
+    expect(t.title).toBe('Delete host “web-1”?');
+    expect(t.description).toContain('the host is removed');
+  });
+
+  it('names a few hosts and counts many', () => {
+    expect(bulkDeleteConfirm([1, 2, 3], names).description).toContain('the hosts “web-1”, “web-2” and “db-1” are removed');
+    const many = bulkDeleteConfirm([1, 2, 3, 4, 5, 6], names);
+    expect(many.title).toBe('Delete 6 hosts?');
+    expect(many.description).not.toContain('web-1');
+    expect(bulkDeleteConfirm([9]).title).toBe('Delete host “#9”?');
+  });
+
+  it('warns that synced hosts come back and agents keep running', () => {
+    expect(hostDeleteConfirm({ name: 'nas', source: 'manual' }).description).not.toMatch(/sync|agent/);
+    const pve = hostDeleteConfirm({ name: 'vm-1', source: 'proxmox' });
+    expect(pve.title).toBe('Delete host “vm-1”?');
+    expect(pve.description).toContain('Proxmox may add it again on its next sync');
+    expect(hostDeleteConfirm({ name: 'srv', source: 'agent', agent: { agent_id: 3 } }).description).toContain('agent on it keeps running');
   });
 });

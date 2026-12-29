@@ -1,10 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { FileText, Pencil, RefreshCw } from 'lucide-react';
+import { FileText, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button, IconButton, buttonClasses } from '@/components/ui/Button';
@@ -15,10 +15,12 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { TabPanel, Tabs } from '@/components/ui/Tabs';
 import { useAgents } from '@/hooks/queries/useAgents';
 import { useHost } from '@/hooks/queries/useHosts';
-import { ApiError } from '@/lib/api';
+import { useConfirm } from '@/hooks/useConfirm';
+import { ApiError, apiErrorMessage, del } from '@/lib/api';
 import { useToastStore } from '@/stores/toast';
 import { HostStatePill } from '@/components/hosts/HostStatePill';
 import { HostFormModal } from '@/components/hosts/HostFormModal';
+import { hostDeleteConfirm } from '@/components/hosts/bulk';
 import { HostTimeline } from '@/components/hosts/HostTimeline';
 import { normalizeHostState } from '@/components/hosts/hostState';
 import { probeById, type ProbeAgent } from '@/components/hosts/probes';
@@ -43,6 +45,9 @@ export default function HostDetailPage() {
   const toast = useToastStore((s) => s.show);
   const [tab, setTab] = useState<Tab>('overview');
   const [showEdit, setShowEdit] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const router = useRouter();
+  const { confirm, ConfirmDialogElement } = useConfirm();
   const hostQuery = useHost(hostId);
   const host = hostQuery.data as unknown as HostDetailData | undefined;
   const { data: agents } = useAgents();
@@ -91,6 +96,28 @@ export default function HostDetailPage() {
   };
   const asOf = formatAsOf(hostQuery.dataUpdatedAt);
 
+  async function deleteHost() {
+    if (!host) return;
+    const ok = await confirm({ ...hostDeleteConfirm(host), confirmLabel: 'Delete host', variant: 'danger' });
+    if (!ok) return;
+    setDeleting(true);
+    try {
+      await del(`/api/v1/hosts/${hostId}`);
+    } catch (e) {
+      // Already gone (deleted elsewhere): the outcome the operator wanted.
+      if (!(e instanceof ApiError && e.status === 404)) {
+        toast(apiErrorMessage(e, `Could not delete ${host.name}.`), 'error');
+        setDeleting(false);
+        return;
+      }
+    }
+    toast(`Deleted ${host.name}.`, 'success');
+    router.push('/hosts');
+    qc.invalidateQueries({ queryKey: ['hosts-v1'] });
+    qc.invalidateQueries({ queryKey: ['hosts'] });
+    qc.invalidateQueries({ queryKey: ['sites'] });
+  }
+
   const tabs = [
     { id: 'overview' as const, label: 'Overview' },
     ...(hasPorts ? [{ id: 'ports' as const, label: 'Ports', count: portTable.length }] : []),
@@ -130,6 +157,9 @@ export default function HostDetailPage() {
               <IconButton aria-label="Refresh" variant="secondary" onClick={refresh} disabled={hostQuery.isFetching}>
                 <RefreshCw size={15} aria-hidden="true" className={hostQuery.isFetching ? 'animate-spin' : undefined} />
               </IconButton>
+              <Button variant="danger" onClick={deleteHost} loading={deleting}>
+                <Trash2 size={14} aria-hidden="true" /> Delete
+              </Button>
             </>
           )
         }
@@ -189,6 +219,7 @@ export default function HostDetailPage() {
           />
         </>
       )}
+      {ConfirmDialogElement}
     </div>
   );
 }

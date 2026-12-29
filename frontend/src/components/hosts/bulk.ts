@@ -81,3 +81,38 @@ export function describeBulkResult(action: BulkAction, res: BulkResponse, names?
     details,
   };
 }
+
+const SYNCED_SOURCES: Record<string, string> = {
+  proxmox: 'Proxmox', unifi: 'UniFi', netbox: 'NetBox', phpipam: 'phpIPAM',
+};
+
+export interface DeleteConfirmText {
+  title: string;
+  description: string;
+}
+
+/** Confirm text for deleting one host from its own page: names it and what stays behind. */
+export function hostDeleteConfirm(host: { name: string; source?: string | null; agent?: unknown }): DeleteConfirmText {
+  const parts = ['Monitoring stops and the host is removed from Nodeglow. This cannot be undone.'];
+  const synced = host.source ? SYNCED_SOURCES[host.source] : undefined;
+  if (synced) parts.push(`${synced} may add it again on its next sync unless it is removed there too.`);
+  if (host.agent) parts.push('The agent on it keeps running; uninstall it from the agent page.');
+  return { title: `Delete host “${host.name}”?`, description: parts.join(' ') };
+}
+
+/** Confirm text for the bulk delete: names up to five hosts, singular for one. */
+export function bulkDeleteConfirm(ids: number[], names?: Map<number, string>): DeleteConfirmText {
+  const n = ids.length;
+  const label = (id: number) => `“${names?.get(id) ?? `#${id}`}”`;
+  if (n === 1) {
+    return {
+      title: `Delete host ${label(ids[0])}?`,
+      description: 'Monitoring stops and the host is removed from Nodeglow. This cannot be undone.',
+    };
+  }
+  const listed = n <= 5 ? ` ${ids.slice(0, -1).map(label).join(', ')} and ${label(ids[n - 1])}` : '';
+  return {
+    title: `Delete ${plural(n)}?`,
+    description: `Monitoring stops and the hosts${listed} are removed from Nodeglow. This cannot be undone.`,
+  };
+}

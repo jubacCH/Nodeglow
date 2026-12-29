@@ -102,6 +102,21 @@ test('host with a failing first check', async ({}, testInfo) => {
   await shot(page, testInfo, 'host-detail-down');
 });
 
+test('delete a host from its own page', async ({}, testInfo) => {
+  // Still on the unreachable host of the previous test.
+  const name = `${hostName(testInfo.project.name)} unreachable`;
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: `Delete host “${name}”?` });
+  await expect(dialog).toBeVisible();
+  await shot(page, testInfo, 'host-delete-confirm');
+  await dialog.getByRole('button', { name: 'Delete host' }).click();
+  await page.waitForURL(/\/hosts$/);
+  await expect(page.getByText(`Deleted ${name}.`)).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByText(name, { exact: true }).filter({ visible: true })).toHaveCount(0);
+});
+
 test('logs live tail', async ({}, testInfo) => {
   test.slow();
   // `target` (compose.e2e.yml) sends a syslog line every two seconds; they
