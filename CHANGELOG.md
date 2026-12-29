@@ -140,9 +140,8 @@ named below:
   `GET`/`DELETE /api/ssh-host-keys` (admin, audited), new tables
   `ssh_host_keys` and `agent_deploy_jobs` (migration 056), new dependency
   `asyncssh`. Switched by `NODEGLOW_SSH_DEPLOY` (`auto`/`on`/`off`). `auto`
-  is meant to be off only where one server holds many tenants, but it
-  currently turns SSH deploy off on every installation (#280); set `on` to
-  use it.
+  is on, and off only in multi-tenant mode: once the installation holds (or
+  held) a second tenant, or with `NODEGLOW_MULTI_TENANT=on`.
 - Reinstall an agent. "Reinstall agent" on an agent's page (and on a
   silent-agent incident) issues an install command bound to that agent: run
   on the agent's machine, it re-enrols the agent under its existing id, with
@@ -331,6 +330,13 @@ named below:
   probe-only.
 
 ### Changed
+- Multi-tenant mode (agents accept release-signed updates only, installers
+  hand out no server-held key, SSH deploy `auto` is off) now follows the
+  tenants: it is on once the installation holds a second tenant, and stays
+  on (marker `multi_tenant_since`), or with the new `NODEGLOW_MULTI_TENANT=on`.
+  In 2.0.0 it was on in every enterprise image, also with one tenant; such an
+  installation is single-tenant again after the update. Agents that already
+  latched release-only updates keep that (docs/OPERATIONS.md, "Agent updates").
 - System status: the server's details (host name, platform, CPU, memory and
   disk, process, connection pool, background job list, database and table
   sizes, dashboard timing) are shown to admins only (in a multi-tenant

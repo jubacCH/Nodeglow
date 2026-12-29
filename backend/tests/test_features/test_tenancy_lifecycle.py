@@ -78,6 +78,25 @@ async def test_tenant_admin_who_is_no_operator_is_refused(env):
         assert r.status_code == 403, (method, path, r.status_code)
 
 
+async def test_creating_a_second_tenant_turns_multi_tenant_mode_on(env):
+    """#280: the mode follows the tenants, not the shipped tenancy code."""
+    from models.settings import get_setting
+    from services import agent_deploy, agent_release
+
+    assert agent_release.multi_tenant_mode() is False
+    assert agent_deploy.deploy_enabled() is True
+    r = await env.client.post("/api/tenants", json=_create_body())
+    assert r.status_code == 201, r.text
+    assert agent_release.multi_tenant_mode() is True
+    assert agent_deploy.deploy_enabled() is False
+    async with env.sf() as s:
+        assert await get_setting(s, agent_release.MULTI_TENANT_SETTING, "")
+    # A process that starts now (another HA node, a restart) reads it back.
+    agent_release.reset_multi_tenant_mode()
+    async with env.sf() as s:
+        assert await agent_release.refresh_multi_tenant_mode(s) is True
+
+
 async def test_create_a_tenant_with_its_site_admin_and_name(env):
     r = await env.client.post("/api/tenants", json=_create_body(plan="professional"))
     assert r.status_code == 201, r.text

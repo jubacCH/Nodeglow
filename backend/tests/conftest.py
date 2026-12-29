@@ -126,6 +126,17 @@ def _reset_syslog_host_cache():
 
 
 @pytest.fixture(autouse=True)
+def _reset_multi_tenant_mode(monkeypatch):
+    """The multi-tenant latch (services.agent_release) is process-global."""
+    from services import agent_release
+
+    monkeypatch.delenv(agent_release.MULTI_TENANT_ENV, raising=False)
+    agent_release.reset_multi_tenant_mode()
+    yield
+    agent_release.reset_multi_tenant_mode()
+
+
+@pytest.fixture(autouse=True)
 def _core_tenancy_backend(request, monkeypatch):
     """The core suite specifies the core's tenancy (``SingleTenancy``, no
     retention policy) — although ``features.tenancy`` has registered its own

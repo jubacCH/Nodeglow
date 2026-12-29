@@ -87,13 +87,80 @@ def test_wrong_platform_or_stale_hash_is_ignored(binary):
     assert agent_release.load_release_signature(binary, "linux", "ab" * 32) is None
 
 
-def test_multi_tenant_mode_follows_the_tenancy_feature(monkeypatch):
+def test_the_tenancy_code_alone_is_not_multi_tenant_mode():
+    """Every installation ships features/tenancy since 2.1 (#280)."""
+    import main  # noqa: F401 — registers the features
     from extensions import registry
 
-    monkeypatch.setitem(registry.features, "multi_tenancy", False)
+    assert registry.features.get("multi_tenancy") is True
     assert agent_release.multi_tenant_mode() is False
-    monkeypatch.setitem(registry.features, "multi_tenancy", True)
+
+
+async def test_one_tenant_is_single_tenant(db):
+    from models.settings import get_setting
+    from services import agent_deploy
+
+    assert await agent_release.refresh_multi_tenant_mode(db) is False
+    assert agent_release.multi_tenant_mode() is False
+    assert await get_setting(db, agent_release.MULTI_TENANT_SETTING, "") == ""
+    assert agent_deploy.deploy_enabled() is True
+
+
+def test_the_installer_hands_out_the_server_key_with_one_tenant(monkeypatch):
+    import routers.agents as agents
+    from services import agent_signing
+
+    monkeypatch.setattr(agent_signing, "public_key_hex", lambda: "ab" * 32)
+    line = agents._install_update_trust_line()
+    assert line == f'"update_public_key": "{"ab" * 32}"'
+    assert "require_release_signature" not in agents.render_linux_installer("http://x", "tok")
+
+
+async def test_a_second_tenant_latches_and_is_stored(db):
+    from models.settings import get_setting
+    from models.tenant import Tenant
+    from services import agent_deploy
+    from services.tenancy import system_scope
+
+    with system_scope("test"):
+        db.add(Tenant(provider_id=1, name="B", slug="b", status="active"))
+        await db.commit()
+    assert await agent_release.refresh_multi_tenant_mode(db) is True
     assert agent_release.multi_tenant_mode() is True
+    assert agent_deploy.deploy_enabled() is False
+    assert await get_setting(db, agent_release.MULTI_TENANT_SETTING, "")
+
+    # Gone again (purged): the stored latch holds, also in a new process.
+    with system_scope("test"):
+        await db.delete(await db.get(Tenant, 2))
+        await db.commit()
+    agent_release.reset_multi_tenant_mode()
+    assert await agent_release.refresh_multi_tenant_mode(db) is True
+
+
+async def test_the_stored_latch_alone_is_multi_tenant(db):
+    from models.settings import set_setting
+
+    await set_setting(db, agent_release.MULTI_TENANT_SETTING, "2026-12-29T00:00:00+00:00")
+    assert await agent_release.refresh_multi_tenant_mode(db) is True
+
+
+async def test_a_failing_read_keeps_the_last_value(db, monkeypatch):
+    agent_release.latch_multi_tenant_mode()
+
+    async def broken(*a, **kw):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(db, "execute", broken)
+    assert await agent_release.refresh_multi_tenant_mode(db) is True
+    agent_release.reset_multi_tenant_mode()
+    assert await agent_release.refresh_multi_tenant_mode(db) is False
+
+
+@pytest.mark.parametrize("value, expected", [("on", True), ("1", True), ("off", False), ("", False)])
+def test_the_env_forces_multi_tenant_mode_on_only(monkeypatch, value, expected):
+    monkeypatch.setenv(agent_release.MULTI_TENANT_ENV, value)
+    assert agent_release.multi_tenant_mode() is expected
 
 
 def test_the_compiled_key_list_is_a_placeholder_or_valid_keys():

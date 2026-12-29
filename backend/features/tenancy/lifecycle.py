@@ -32,7 +32,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select, update
 
@@ -290,10 +290,19 @@ async def create_tenant(db, request, body: dict) -> Tenant:
         from services import tenant_keys
 
         await tenant_keys.create_tenant_key(db, tenant.id)
+    # A second tenant: multi-tenant mode from now on, stored with the tenant
+    # so it holds after a restart and after the tenant is purged.
+    from models.settings import get_setting, set_setting
+    from services import agent_release
+
+    if not await get_setting(db, agent_release.MULTI_TENANT_SETTING, ""):
+        await set_setting(db, agent_release.MULTI_TENANT_SETTING,
+                          datetime.now(timezone.utc).isoformat(timespec="seconds"), commit=False)
     await _audit(db, request, "tenant.create", tenant, {
         "slug": slug, "plan": plan.key, "provider_id": provider_id, "admin": admin.username,
     })
     await db.commit()
+    agent_release.latch_multi_tenant_mode()
     log.info("Tenant %s (%s) created by %s", tenant.id, slug, getattr(operator, "username", None))
     return tenant
 

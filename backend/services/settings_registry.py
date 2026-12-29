@@ -121,6 +121,8 @@ _DEFS: tuple[SettingDef, ...] = (
     # One-time upgrade markers. ee_license / ee_install_id: the licence key
     # of 2.0 and what it was bound to. No longer read; kept declared so a
     # database or backup from 2.0 loads unchanged.
+    _i("multi_tenant_since",
+       note="marker: a second tenant existed (latches multi-tenant mode, services.agent_release)"),
     _i("ai_optin_migrated", note="marker: AI opt-in upgrade ran"),
     _i("channel_secrets_encrypted_at", note="marker: legacy channel secrets encrypted"),
     _i("ee_license", note="obsolete since 2.1: licence key of 2.0, ignored"),
