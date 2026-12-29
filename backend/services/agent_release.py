@@ -153,7 +153,7 @@ async def refresh_multi_tenant_mode(db=None) -> bool:
             return await refresh_multi_tenant_mode(session)
     from sqlalchemy import func, select
 
-    from models.settings import get_setting, set_setting
+    from models.settings import get_setting
     from models.tenant import Tenant
 
     try:
@@ -161,15 +161,49 @@ async def refresh_multi_tenant_mode(db=None) -> bool:
             latch_multi_tenant_mode()
             return True
         count = int((await db.execute(select(func.count()).select_from(Tenant))).scalar() or 0)
-        if count > 1:
-            from datetime import datetime, timezone
-
-            await set_setting(db, MULTI_TENANT_SETTING,
-                              datetime.now(timezone.utc).isoformat(timespec="seconds"))
-            latch_multi_tenant_mode()
     except Exception as exc:  # noqa: BLE001 — keep the last known value
         log.warning("Could not read the multi-tenant mode from the database: %s", exc)
+        return multi_tenant_mode()
+    if count > 1:
+        # Latch first: a failing write (a peer storing the marker at the
+        # same time, a read-only database) must not leave this process
+        # single-tenant after it has seen a second tenant.
+        latch_multi_tenant_mode()
+        try:
+            await store_multi_tenant_marker(db)
+        except Exception as exc:  # noqa: BLE001 — the latch holds in this process
+            log.warning("Could not store the multi-tenant mode in the database: %s", exc)
+            try:
+                await db.rollback()
+            except Exception:  # noqa: BLE001
+                pass
     return multi_tenant_mode()
+
+
+async def store_multi_tenant_marker(db, *, commit: bool = True) -> None:
+    """Store :data:`MULTI_TENANT_SETTING` unless it exists already.
+
+    An ``INSERT … ON CONFLICT DO NOTHING``: two processes (HA peers at
+    start, two tenant creations) storing it at the same time do not fail.
+    """
+    from datetime import datetime, timezone
+
+    from models.settings import Setting
+
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+    else:  # pragma: no cover — Nodeglow runs on PostgreSQL
+        raise RuntimeError(f"unsupported database dialect {dialect}")
+    stmt = insert(Setting).values(
+        key=MULTI_TENANT_SETTING,
+        value=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        encrypted=False,
+    ).on_conflict_do_nothing(index_elements=[Setting.key])
+    await db.execute(stmt)
+    await (db.commit() if commit else db.flush())
 
 
 async def run_multi_tenant_refresh() -> None:

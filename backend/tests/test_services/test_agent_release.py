@@ -138,6 +138,36 @@ async def test_a_second_tenant_latches_and_is_stored(db):
     assert await agent_release.refresh_multi_tenant_mode(db) is True
 
 
+async def test_a_second_tenant_latches_even_if_the_marker_cannot_be_stored(db, monkeypatch):
+    """Fail closed: an HA peer storing the marker at the same time, or a
+    read-only database, must not leave the process single-tenant."""
+    from models.tenant import Tenant
+    from services import agent_deploy
+    from services.tenancy import system_scope
+
+    with system_scope("test"):
+        db.add(Tenant(provider_id=1, name="B", slug="b", status="active"))
+        await db.commit()
+
+    async def conflict(*a, **kw):
+        raise RuntimeError("duplicate key value violates unique constraint settings_pkey")
+
+    monkeypatch.setattr(agent_release, "store_multi_tenant_marker", conflict)
+    assert await agent_release.refresh_multi_tenant_mode(db) is True
+    assert agent_deploy.deploy_enabled() is False
+
+
+async def test_storing_the_marker_twice_keeps_the_first(db):
+    """A second writer (a peer, a parallel tenant creation) does not fail."""
+    from models.settings import get_setting, set_setting
+
+    await set_setting(db, agent_release.MULTI_TENANT_SETTING, "2026-01-01T00:00:00+00:00")
+    await agent_release.store_multi_tenant_marker(db)
+    await agent_release.store_multi_tenant_marker(db, commit=False)
+    await db.commit()
+    assert await get_setting(db, agent_release.MULTI_TENANT_SETTING, "") == "2026-01-01T00:00:00+00:00"
+
+
 async def test_the_stored_latch_alone_is_multi_tenant(db):
     from models.settings import set_setting
 

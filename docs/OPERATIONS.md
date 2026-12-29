@@ -424,6 +424,9 @@ hash and then requires a signature according to its **trust mode**:
   server-held key, `GET /api/agent/update-public-key` answers 404, and
   `NODEGLOW_SSH_DEPLOY=auto` turns SSH deploy off. An installation with one
   tenant is single-tenant, although the tenancy code ships with every image.
+  On an HA cluster a peer node can lag up to a minute behind a tenant created
+  on another node; set `NODEGLOW_MULTI_TENANT=on` on every node of a
+  multi-tenant HA cluster to close that gap.
 - **Transition.** Agents from before release signing (no release key compiled
   in) keep updating as before: the server still signs with its own key
   (`DATA_DIR/agent_update_ed25519.key`), in every mode, so they can reach a
