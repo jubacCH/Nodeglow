@@ -21,6 +21,13 @@ export function FirstRunWelcome() {
           Nothing is being monitored yet. Start with one of the three options
           below. You can combine them later.
         </p>
+        <p className="mx-auto mt-2 max-w-xl text-meta text-fg-2">
+          Alerts reach nobody until a{' '}
+          <Link href="/settings?tab=notifications" className="font-medium text-accent hover:text-accent-hover">
+            notification channel
+          </Link>{' '}
+          is set up.
+        </p>
       </Card>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">

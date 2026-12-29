@@ -192,7 +192,8 @@ Channels are under **Administration → Settings → Notifications**, not under
 alerts are delivered. Nodeglow points this out: while a channel is set up and
 the switch is off, the result of Send test says so, the Delivery section shows
 a warning, and the Overview lists "Alerts are not sent" under "Needs a look"
-for admins.
+for admins. Before any channel is set up, the Overview lists "Alerts go
+nowhere" there instead, as soon as something is monitored.
 
 ### 3. What happens when a host goes down
 
