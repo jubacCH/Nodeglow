@@ -11,6 +11,7 @@ from models.base import get_db
 from routers.api_v1 import require_api_key, require_editor
 from services import rules as rules_svc
 from services.audit import log_action
+from services.host_state import iso
 from utils import user_regex
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ async def rules_list(
             "message_template": r.message_template,
             "cooldown_minutes": r.cooldown_minutes,
             "required_consecutive": r.required_consecutive,
-            "last_triggered_at": str(r.last_triggered_at) if r.last_triggered_at else None,
+            "last_triggered_at": iso(r.last_triggered_at),
             "trigger_count": getattr(r, "trigger_count", 0),
             # Set when a stored regex cannot be used (saved before RE2):
             # the rule is not evaluated until the pattern is changed.

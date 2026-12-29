@@ -43,3 +43,19 @@ def test_the_baseline_only_goes_down():
     counts = _counts()
     stale = {f: (n, counts.get(f, 0)) for f, n in BASELINE.items() if counts.get(f, 0) < n}
     assert not stale, f"Lower BASELINE to the current counts (baseline, now): {stale}"
+
+
+# str() on a naive datetime ("2026-12-28 16:32:29.986949") has the same
+# problem: no zone, read as local time (#256). Matched by the column names the
+# schema uses for times.
+STR_DATETIME = re.compile(r"\bstr\(\s*[\w.]+\.\w*(?:_at|_seen|_time|_since|_until)\s*\)")
+
+
+def test_no_str_of_a_datetime_column_in_api_code():
+    files = sorted(ROUTERS.rglob("*.py")) + [ROUTERS.parent / "main.py"]
+    hits = [
+        f"{path.relative_to(ROUTERS.parent).as_posix()}: {m.group(0)}"
+        for path in files
+        for m in STR_DATETIME.finditer(path.read_text(encoding="utf-8"))
+    ]
+    assert not hits, f"Use services.host_state.iso() instead of str(): {hits}"

@@ -19,6 +19,7 @@ from database import AsyncSessionLocal, get_setting, init_db
 from scheduler import start_scheduler, stop_scheduler
 from services import tenancy as _tenancy
 from services import live_metrics
+from services.host_state import iso
 from routers import (
     auth, dashboard, ping, setup, settings, users,
     syslog as syslog_router,
@@ -374,8 +375,8 @@ async def tasks_api():
                 "host_name": host_name, "host_hostname": host_hostname,
                 "port": dp.port, "protocol": dp.protocol,
                 "service": dp.service,
-                "first_seen": str(dp.first_seen) if dp.first_seen else None,
-                "last_seen": str(dp.last_seen) if dp.last_seen else None,
+                "first_seen": iso(dp.first_seen),
+                "last_seen": iso(dp.last_seen),
             }
             port_tasks.append({
                 **base,

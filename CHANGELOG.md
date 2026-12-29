@@ -565,6 +565,14 @@ named below:
   the sign-off on every commit of a pull request; bot commits are exempt.
 
 ### Fixed
+- Discovered ports, the Discovery page, the alert rule list ("last
+  triggered"), the syslog template browser and the dashboard's recent
+  incidents showed times off by the browser's UTC offset: east of UTC a port
+  found a minute ago read "1h ago". These endpoints now send ISO 8601 times in
+  UTC with a `Z`, like the rest of the API (`/api/v1/rules`
+  `last_triggered_at` changes from `2026-10-10 08:30:00` to
+  `2026-10-10T08:30:00Z`). A syslog template without a time now gives `null`
+  instead of the text `"None"`.
 - "Send test" on Settings, Notifications says why a channel failed (for
   example `telegram: HTTP 401 Unauthorized from api.telegram.org`) instead of
   "Check server logs". Error texts in the history, the logs and the
