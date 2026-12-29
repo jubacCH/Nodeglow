@@ -62,7 +62,8 @@ async def settings_json(request: Request, db: AsyncSession = Depends(get_db)):
         "ping_retention_days", "proxmox_retention_days", "integration_retention_days",
         "incident_event_retention_days",
         "anomaly_threshold", "proxmox_cpu_threshold", "proxmox_ram_threshold",
-        "proxmox_disk_threshold", "syslog_port", "syslog_allowlist_only",
+        "proxmox_disk_threshold", "agent_disk_warning_pct", "agent_disk_critical_pct",
+        "syslog_port", "syslog_allowlist_only",
         "digest_enabled", "digest_day", "digest_hour",
         "daily_ai_summary_enabled", "daily_ai_summary_hour", "daily_ai_summary_channels",
         "geoip_enabled", "geoip_last_updated",
@@ -79,6 +80,7 @@ async def settings_json(request: Request, db: AsyncSession = Depends(get_db)):
         "incident_event_retention_days": "30",
         "anomaly_threshold": "2.0", "proxmox_cpu_threshold": "85",
         "proxmox_ram_threshold": "85", "proxmox_disk_threshold": "90",
+        "agent_disk_warning_pct": "85", "agent_disk_critical_pct": "95",
         "syslog_port": "1514",
         "notify_grace_minutes": "5",
         "correlation_min_failures": "3",
@@ -178,6 +180,8 @@ async def save_settings(
     cpu_threshold:      str = Form("85"),
     ram_threshold:      str = Form("85"),
     disk_threshold:     str = Form("90"),
+    agent_disk_warning: str | None = Form(None),
+    agent_disk_critical: str | None = Form(None),
     integration_retention: str = Form("7"),
     incident_event_retention: str = Form("30"),
     syslog_port:        str = Form("1514"),
@@ -283,10 +287,16 @@ async def save_settings(
         ("proxmox_cpu_threshold",  cpu_threshold,  1, 100, 85),
         ("proxmox_ram_threshold",  ram_threshold,  1, 100, 85),
         ("proxmox_disk_threshold", disk_threshold, 1, 100, 90),
+        # Agent volumes (services.agent_disks); 0 turns the level off. Left
+        # as stored when a client does not send them.
+        ("agent_disk_warning_pct", agent_disk_warning, 0, 100, 85),
+        ("agent_disk_critical_pct", agent_disk_critical, 0, 100, 95),
     ]:
+        if val is None:
+            continue
         try:
             pct = max(lo, min(hi, int(float(val))))
-        except ValueError:
+        except (ValueError, OverflowError):
             pct = default
         await set_setting(db, key, str(pct))
 

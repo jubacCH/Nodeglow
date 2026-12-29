@@ -131,8 +131,9 @@ function incidentHostIds(items: DashboardIncident[]): Set<number> | null {
 /**
  * Everything that wants attention and is not an open incident: silent
  * probes (folded per probe), failing integrations, hosts with issues outside
- * every incident, capacity and certificate forecasts (aggregated when there
- * are several), new hosts from discovery. Worst first.
+ * every incident, agent volumes over a disk limit, capacity and certificate
+ * forecasts (aggregated when there are several), new hosts from discovery.
+ * Worst first.
  */
 export function needItems(
   d: Pick<DashboardV2, 'groups' | 'health' | 'incidents' | 'upcoming'> | undefined,
@@ -213,6 +214,35 @@ export function needItems(
       detail: f.error ?? `${f.type} integration`,
       href: `/integration/${encodeURIComponent(f.type)}/${f.id}`,
       action: 'Open',
+    });
+  }
+
+  // Agent volumes over a disk limit; critical ones get an incident once
+  // they stay there, which then takes them off this list.
+  const full = d.health?.full_disks ?? [];
+  const pctText = (pct: number | null) => (pct === null ? '' : ` ${pct.toFixed(1)} %`);
+  if (full.length === 1) {
+    const f = full[0];
+    out.push({
+      key: 'full-disk',
+      tone: f.level === 'critical' ? 'down' : 'warning',
+      icon: 'disk',
+      title: `${f.agent_name} · ${f.mount}${pctText(f.pct)} full`,
+      detail: f.level === 'critical' ? 'Above the critical disk limit' : 'Above the disk warning limit',
+      href: `/agents/${f.agent_id}`,
+      action: 'Open',
+    });
+  } else if (full.length > 1) {
+    // Fullest first (backend order): open its agent, the detail names it.
+    const critical = full.some((f) => f.level === 'critical');
+    out.push({
+      key: 'full-disk',
+      tone: critical ? 'down' : 'warning',
+      icon: 'disk',
+      title: `${full.length} agent volumes nearly full`,
+      detail: full.slice(0, 2).map((f) => `${f.agent_name} ${f.mount}${pctText(f.pct)}`).join(' · '),
+      href: `/agents/${full[0].agent_id}`,
+      action: 'Review',
     });
   }
 

@@ -38,6 +38,9 @@ class Condition:
     # one of them is closed without a "resolved" notification: its problem is
     # not over, it is reported here from now on.
     absorbs: frozenset[str] = frozenset()
+    # False for a summary that carries a live value (a fill level): the
+    # timeline keeps the opening entry instead of one per changed value.
+    refresh_timeline: bool = True
 
 
 @dataclass
@@ -78,6 +81,7 @@ async def sync_rule(db, rule: str, wanted: dict[str, Condition], *,
             db, rule=rule, title=cond.title, severity=cond.severity, host_ids=[],
             event_type=event_type, summary=cond.summary, key_hash=key,
             send_notification=False, affected_host_ids=cond.host_ids,
+            refresh_timeline=cond.refresh_timeline,
         )
         if existing is None:
             await db.flush()

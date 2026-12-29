@@ -46,6 +46,15 @@ export interface FailingIntegration {
   since_check: string | null;
 }
 
+/** An agent volume over a disk limit that no incident covers (yet). */
+export interface FullDisk {
+  agent_id: number;
+  agent_name: string;
+  mount: string;
+  pct: number | null;
+  level: 'warning' | 'critical';
+}
+
 export interface HealthSection {
   counts: StateCounts;
   reasons: Partial<Record<HostStateName, StateReason[]>>;
@@ -62,6 +71,8 @@ export interface HealthSection {
     probes_stale: number;
   };
   failing_integrations?: FailingIntegration[];
+  /** Agent volumes over the warning or critical disk limit, fullest first. */
+  full_disks?: FullDisk[];
   /** Channels that are set up but get no alerts because "Send notifications" is off. */
   muted_channels?: string[];
   /** No notification channel is set up at all, so alerts reach nobody (admins only). */

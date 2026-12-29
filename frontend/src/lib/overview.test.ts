@@ -156,6 +156,40 @@ describe('needItems', () => {
     expect(items[0].detail).toBe('Earliest: L: on sql-07 in ~3 days');
   });
 
+  describe('agent volumes over a disk limit (#246)', () => {
+    const health = (full_disks: NonNullable<DashboardV2['health']>['full_disks']) => dash({ health: {
+      counts: { up: 3, degraded: 0, warning: 0, down: 0, unknown: 0, maintenance: 0, disabled: 0 }, reasons: {}, worst: null,
+      totals: { hosts: 3, disabled: 0, with_current_data: 3, agents: 3, agents_reporting: 3, integrations: 0, integrations_error: 0, probes: 0, probes_stale: 0 },
+      full_disks,
+    } } as Parameters<typeof dash>[0]);
+
+    it('names one volume and opens its agent', () => {
+      const items = needItems(health([{ agent_id: 4, agent_name: 'backup-srv', mount: '/', pct: 94.7, level: 'warning' }]), undefined, NOW);
+      expect(items).toEqual([{
+        key: 'full-disk', tone: 'warning', icon: 'disk', title: 'backup-srv · / 94.7 % full',
+        detail: 'Above the disk warning limit', href: '/agents/4', action: 'Open',
+      }]);
+    });
+
+    it('folds several volumes into one row, worst tone, fullest named first', () => {
+      const items = needItems(health([
+        { agent_id: 9, agent_name: 'sql-07', mount: 'D:\\', pct: 96, level: 'critical' },
+        { agent_id: 4, agent_name: 'backup-srv', mount: '/', pct: 94.7, level: 'warning' },
+        { agent_id: 5, agent_name: 'web', mount: '/var', pct: 88.2, level: 'warning' },
+      ]), undefined, NOW);
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({
+        tone: 'down', title: '3 agent volumes nearly full', detail: 'sql-07 D:\\ 96.0 % · backup-srv / 94.7 %',
+        href: '/agents/9', action: 'Review',
+      });
+    });
+
+    it('shows nothing while no volume is over a limit', () => {
+      expect(needItems(health([]), undefined, NOW)).toEqual([]);
+      expect(needItems(health(undefined), undefined, NOW)).toEqual([]);
+    });
+  });
+
   describe('link targets', () => {
     const disk = (days: number, object: { kind: string; id: number | null; name: string; type?: string }) => ({
       kind: 'disk' as const, due_at: null, days, title: `${object.name} · Pool 1 90.7 %`, estimated_due: true as const,
