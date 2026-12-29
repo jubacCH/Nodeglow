@@ -9,6 +9,8 @@ from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import httpx
+
 from utils.net_safety import safe_async_client
 
 logger = logging.getLogger(__name__)
@@ -109,6 +111,43 @@ def parse_backup_log(lines: list[str], tz, *, complete: bool = True) -> list[dic
     return runs
 
 
+# Name of a standalone node's "cluster": the same on every standalone node, so
+# it must never group configs (each would be another one's standby).
+DEFAULT_CLUSTER_NAME = "Proxmox Cluster"
+
+
+_PERMISSION = re.compile(r"Permission check failed \(([^,()]+), ([\w.]+)\)")
+
+
+def _forbidden_text(path: str, reason: str) -> str:
+    """A refused request, with the privilege Proxmox names in its answer."""
+    m = _PERMISSION.search(reason)
+    lacks = f"{m[2]} on {m[1]}" if m else (reason or "HTTP 403")
+    return (f"The API token may not read {path} (lacks {lacks}). The PVEAuditor role on / "
+            "is enough; with privilege separation, give the role to the token as well as its user")
+
+
+def _check(resp, path: str) -> None:
+    """Raise with a message that names the cause and holds no secret."""
+    if resp.status_code < 400:
+        return
+    reason = (resp.reason_phrase or "").strip()
+    if resp.status_code == 403 and not reason.startswith("Permission check failed"):
+        try:
+            body = resp.json()
+            if isinstance(body, dict):
+                reason = str(body.get("message") or reason).strip()
+        except ValueError:
+            pass
+    if resp.status_code == 401:
+        raise ValueError("Proxmox rejected the API token (HTTP 401): check the token ID "
+                         "(user@realm!tokenname) and the secret")
+    if resp.status_code == 403:
+        raise ValueError(_forbidden_text(path, reason))
+    raise ValueError(f"Proxmox request {path} failed (HTTP {resp.status_code}"
+                     + (f": {reason})" if reason else ")"))
+
+
 class ProxmoxAPI:
     """Thin async client for the Proxmox REST API."""
 
@@ -121,18 +160,32 @@ class ProxmoxAPI:
         # Parts of the last fetch that could not be read (shown as such, not as empty).
         self.unavailable: set[str] = set()
 
+    def _transport_error(self, exc: httpx.TransportError, timeout: float) -> Exception:
+        """A stopped node fails with httpx errors that carry no message."""
+        if str(exc):
+            return exc
+        if isinstance(exc, httpx.TimeoutException):
+            return ValueError(f"Proxmox at {self.base} timed out after {timeout:g} s ({type(exc).__name__})")
+        return ValueError(f"Connection to Proxmox at {self.base} failed ({type(exc).__name__})")
+
     async def get(self, path: str) -> list | dict:
         url = f"{self.base}/api2/json{path}"
         async with safe_async_client(verify=self._verify_ssl, timeout=10.0) as client:
-            resp = await client.get(url, headers=self._headers)
-            resp.raise_for_status()
+            try:
+                resp = await client.get(url, headers=self._headers)
+            except httpx.TransportError as exc:
+                raise self._transport_error(exc, 10.0) from exc
+            _check(resp, path.split("?")[0])
             return resp.json().get("data", [])
 
     async def post(self, path: str, data: dict | None = None) -> dict:
         url = f"{self.base}/api2/json{path}"
         async with safe_async_client(verify=self._verify_ssl, timeout=30.0) as client:
-            resp = await client.post(url, headers=self._headers, data=data or {})
-            resp.raise_for_status()
+            try:
+                resp = await client.post(url, headers=self._headers, data=data or {})
+            except httpx.TransportError as exc:
+                raise self._transport_error(exc, 30.0) from exc
+            _check(resp, path)
             return resp.json().get("data", {})
 
     async def cluster_status(self) -> list[dict]:
@@ -373,9 +426,12 @@ class ProxmoxAPI:
 def parse_cluster_data(resources: list[dict], cluster_status: list[dict],
                        tasks: list[dict] | None = None) -> dict:
     quorum_ok = True
-    cluster_name = "Proxmox Cluster"
+    cluster_name = DEFAULT_CLUSTER_NAME
+    # A standalone node answers /cluster/status without a "cluster" entry.
+    clustered = False
     for item in cluster_status:
         if item.get("type") == "cluster":
+            clustered = True
             quorum_ok = bool(item.get("quorate", 1))
             cluster_name = item.get("name", cluster_name)
 
@@ -509,6 +565,7 @@ def parse_cluster_data(resources: list[dict], cluster_status: list[dict],
     return {
         "quorum_ok": quorum_ok,
         "cluster_name": cluster_name,
+        "clustered": clustered,
         "nodes": nodes,
         "vms": vms,
         "containers": containers,
@@ -520,14 +577,40 @@ def parse_cluster_data(resources: list[dict], cluster_status: list[dict],
 # ── Host Import ───────────────────────────────────────────────────────────────
 
 
+def _name_match_allowed(host, scopes: tuple[str, ...]) -> bool:
+    """May a guest take over this host only because the names are equal?
+
+    A Proxmox host keyed by another scope belongs to that scope's guest: two
+    standalone nodes (or two clusters) both running a "web" guest would
+    otherwise take the one host from each other on every collection, moving
+    its key and address back and forth. Hosts from elsewhere, unkeyed ones
+    and keys of the scopes in ``scopes`` (this config's own earlier keys) are
+    free to take.
+    """
+    if host.source != "proxmox" or not host.source_detail or ":" not in host.source_detail:
+        return True
+    return any(host.source_detail.startswith(f"{s}:") for s in scopes)
+
+
 @backend_only
-async def import_proxmox_hosts(cluster_name: str, data: dict, db) -> dict:
+async def import_proxmox_hosts(cluster_name: str, data: dict, db,
+                               adoptable_scopes: tuple[str, ...] = ()) -> dict:
+    """Import nodes and guests as ping hosts keyed "<cluster_name>:<vmid>".
+
+    ``adoptable_scopes`` are other scopes whose hosts are this config's own
+    (the default cluster name of earlier versions, its address after joining
+    a cluster), so a name match may re-key them.
+    """
     from models.ping import PingHost
     from sqlalchemy import select
 
+    scopes = (cluster_name, *adoptable_scopes)
     existing_q = await db.execute(select(PingHost))
     existing_all: list[PingHost] = existing_q.scalars().all()
-    by_hostname: dict[str, PingHost] = {h.hostname: h for h in existing_all}
+    by_hostname: dict[str, PingHost] = {}
+    for h in existing_all:
+        if _name_match_allowed(h, scopes):
+            by_hostname.setdefault(h.hostname, h)
     # Index proxmox-sourced hosts by source_detail for stable VMID matching
     by_source_key: dict[str, PingHost] = {}
     for h in existing_all:
@@ -565,6 +648,11 @@ async def import_proxmox_hosts(cluster_name: str, data: dict, db) -> dict:
         host = by_source_key.get(source_key) or by_hostname.get(hostname)
 
         if host:
+            # Claimed: a second guest of the same name in this collection
+            # gets its own host instead of taking this one as well.
+            for name in (hostname, host.hostname):
+                if by_hostname.get(name) is host:
+                    del by_hostname[name]
             changed = False
             if host.source == "manual":
                 host.source = "proxmox"
@@ -612,7 +700,6 @@ async def import_proxmox_hosts(cluster_name: str, data: dict, db) -> dict:
                 source_detail=source_key,
             )
             db.add(new_host)
-            by_hostname[hostname] = new_host
             by_source_key[source_key] = new_host
             added += 1
             dirty = True
@@ -738,8 +825,32 @@ class ProxmoxIntegration(BaseIntegration):
 
     async def on_snapshot(self, data: dict, config: dict, db) -> None:
         """Auto-import VMs/LXCs as ping hosts and sync backup data after each successful collect."""
-        cluster_name = data.get("cluster_name", config.get("host", "Proxmox"))
-        await import_proxmox_hosts(cluster_name, data, db)
+        # The scope of the hosts' stable keys ("<scope>:<vmid>"). Every
+        # standalone node reports the same default cluster name, so keyed by
+        # it VM 100 of one node and VM 100 of another were one host, renamed
+        # on every collection. A standalone node is scoped by its config id:
+        # the operator never edits that, unlike the address, so changing the
+        # URL keeps the hosts (and two nodes both named "pve" stay apart).
+        name = data.get("cluster_name")
+        clustered = data.get("clustered", bool(name) and name != DEFAULT_CLUSTER_NAME)
+        host = str(config.get("host") or "").rstrip("/")
+        own = f"proxmox-config:{self.config_id}" if self.config_id is not None else None
+        scope = name if clustered and name else (own or host or name or "Proxmox")
+        # Hosts this config keyed earlier are its own, so a name match may
+        # re-key them: the default name (earlier versions), its address (a
+        # pre-release build), its config scope (before joining a cluster)
+        # and the cluster it was grouped under (before leaving that cluster).
+        previous_cluster = None
+        if not clustered and self.config_id is not None:
+            from models.integration import IntegrationConfig
+            from sqlalchemy import select as _select
+            previous_cluster = (await db.execute(
+                _select(IntegrationConfig.cluster_group).where(IntegrationConfig.id == self.config_id)
+            )).scalar_one_or_none()
+        adoptable = tuple(dict.fromkeys(
+            s for s in (DEFAULT_CLUSTER_NAME, host, own, previous_cluster) if s and s != scope
+        ))
+        await import_proxmox_hosts(scope, data, db, adoptable)
 
         # Sync backup jobs from collected data.
         #

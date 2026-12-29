@@ -70,6 +70,7 @@ def test_proxmox_parse_empty():
     data = parse_cluster_data([], [])
     assert data["quorum_ok"] is True
     assert data["cluster_name"] == "Proxmox Cluster"
+    assert data["clustered"] is False
     assert data["nodes"] == []
     assert data["vms"] == []
     assert data["containers"] == []

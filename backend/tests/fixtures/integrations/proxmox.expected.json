@@ -66,6 +66,7 @@
  },
  "backups_unread": false,
  "cluster_name": "lab-cluster",
+ "clustered": true,
  "containers": [
   {
    "cpu_pct": 0.4,

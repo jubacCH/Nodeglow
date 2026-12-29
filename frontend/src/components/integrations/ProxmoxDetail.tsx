@@ -70,6 +70,7 @@ interface BackupRun {
   start: string;
   status: string;
   size_bytes?: number | null;
+  error?: string | null;
   node?: string;
 }
 
@@ -172,11 +173,23 @@ export function ProxmoxDetail({ data, configId }: { data: ProxmoxData; configId?
   }
 
   // Task logs fill in where the API token may not list the files.
+  const runTime = (run: BackupRun) => Date.parse(`${run.start.replace(' ', 'T')}Z`) / 1000;
   for (const run of data.backup_runs ?? []) {
-    const ctime = Date.parse(`${run.start.replace(' ', 'T')}Z`) / 1000;
+    const ctime = runTime(run);
     const existing = backupsByVmid[run.vmid];
     if (run.status === 'ok' && isNum(ctime) && (!existing || ctime > existing.ctime)) {
       backupsByVmid[run.vmid] = { ctime, size: run.size_bytes ?? 0, storage: '' };
+    }
+  }
+  // The newest run failed: that is what the row must say, not "No backup"
+  // (never backed up) or the age of an older good backup.
+  const failedByVmid: Record<number, { ctime: number; error: string }> = {};
+  for (const run of data.backup_runs ?? []) {
+    const ctime = runTime(run);
+    if (run.status === 'ok' || !isNum(ctime)) continue;
+    const good = backupsByVmid[run.vmid];
+    if (!good || ctime > good.ctime) {
+      failedByVmid[run.vmid] = { ctime, error: run.error || run.status };
     }
   }
   const backupsUnread = data.backups_unread || (data.backups === null && !data.backup_runs?.length);
@@ -283,6 +296,7 @@ export function ProxmoxDetail({ data, configId }: { data: ProxmoxData; configId?
               {allGuests.map((g) => {
                 const bk = g.id ? backupsByVmid[g.id] : undefined;
                 const age = bk ? backupAge(bk.ctime) : null;
+                const failed = g.id ? failedByVmid[g.id] : undefined;
                 return (
                   <Tr key={`${g.guestType}-${g.id}`}>
                     <Td><GuestStatus status={g.status} /></Td>
@@ -295,6 +309,8 @@ export function ProxmoxDetail({ data, configId }: { data: ProxmoxData; configId?
                     <Td className="whitespace-nowrap">
                       {backupsUnread ? (
                         <span className="text-meta text-fg-3" title="Backups could not be read">—</span>
+                      ) : failed ? (
+                        <span className="text-meta text-down" title={failed.error}>Failed {timeAgo(failed.ctime)}</span>
                       ) : !bk || !age ? (
                         <span className="text-meta text-fg-3">No backup</span>
                       ) : (

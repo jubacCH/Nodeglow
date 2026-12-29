@@ -313,6 +313,80 @@ async def test_cluster_group_standby_through_ingest(db, fake):
     assert (snap_b.ok, snap_b.error, snap_b.data_json) == (True, ingest_mod.STANDBY_MARKER, None)
 
 
+async def _ingest_proxmox(db, cfg_id, data, owners):
+    async with ingest_mod.snapshot_write_lock():
+        out = await ingest_mod.ingest(
+            db, integration_type="proxmox", cfg_id=cfg_id, stamp=CollectStamp(1),
+            result=CollectorResult(success=True, data=data),
+            integration_cls=_Fake, config={}, cluster_owners=owners)
+        await db.commit()
+    return out
+
+
+_STANDALONE = {"cluster_name": "Proxmox Cluster", "clustered": False, "nodes": []}
+
+
+async def test_standalone_proxmox_nodes_are_not_grouped(db, fake):
+    """Two unrelated standalone nodes both report the default cluster name."""
+    a = await _cfg(db, "pve-a")
+    b = await _cfg(db, "pve-b", host="https://192.0.2.11")
+    owners: set = set()
+    assert await _ingest_proxmox(db, a.id, _STANDALONE, owners) is Outcome.STORED
+    assert await _ingest_proxmox(db, b.id, _STANDALONE, owners) is Outcome.STORED
+    assert (a.cluster_group, b.cluster_group) == (None, None)
+
+
+async def test_a_default_group_from_earlier_versions_is_cleared(db, fake):
+    a = await _cfg(db, "pve-a")
+    b = await _cfg(db, "pve-b", host="https://192.0.2.11")
+    a.cluster_group = b.cluster_group = "Proxmox Cluster"
+    await db.commit()
+    owners: set = set()
+    assert await _ingest_proxmox(db, a.id, _STANDALONE, owners) is Outcome.STORED
+    # Data from an older probe has no "clustered" flag: the default name decides.
+    old = {"cluster_name": "Proxmox Cluster", "nodes": []}
+    assert await _ingest_proxmox(db, b.id, old, owners) is Outcome.STORED
+    assert (a.cluster_group, b.cluster_group) == (None, None)
+
+
+async def test_members_of_a_real_proxmox_cluster_are_grouped(db, fake):
+    a = await _cfg(db, "pve-a")
+    b = await _cfg(db, "pve-b", host="https://192.0.2.11")
+    own = await _cfg(db, "pve-c", host="https://192.0.2.12")
+    own.cluster_group = "Proxmox Cluster"   # set by the operator for a cluster of that name
+    await db.commit()
+    data = {"cluster_name": "lab", "clustered": True, "nodes": []}
+    owners: set = set()
+    assert await _ingest_proxmox(db, a.id, data, owners) is Outcome.STORED
+    assert await _ingest_proxmox(db, b.id, data, owners) is Outcome.STANDBY
+    assert (a.cluster_group, b.cluster_group) == ("lab", "lab")
+    named = {"cluster_name": "Proxmox Cluster", "clustered": True, "nodes": []}
+    assert await _ingest_proxmox(db, own.id, named, owners) is Outcome.STORED
+    assert own.cluster_group == "Proxmox Cluster"
+
+
+async def test_editing_a_standalone_nodes_address_keeps_its_hosts(db, fake):
+    """Through ingest (which sets config_id), a new URL does not duplicate hosts."""
+    from integrations.proxmox import ProxmoxIntegration
+    from models.ping import PingHost
+
+    cfg = await _cfg(db, "pve-a")
+    data = {**_STANDALONE, "nodes": [{"name": "pve-a", "online": True}], "vms": [],
+            "containers": [{"id": 100, "name": "web", "ip": "192.0.2.50", "running": True}]}
+    for url in ("https://192.0.2.10:8006", "https://pve-a.example.com:8006"):
+        async with ingest_mod.snapshot_write_lock():
+            assert await ingest_mod.ingest(
+                db, integration_type="proxmox", cfg_id=cfg.id, stamp=CollectStamp(1),
+                result=CollectorResult(success=True, data=data),
+                integration_cls=ProxmoxIntegration, config={"host": url},
+                cluster_owners=set()) is Outcome.STORED
+            await db.commit()
+
+    rows = (await db.execute(select(PingHost).order_by(PingHost.name))).scalars().all()
+    assert [(h.name, h.source_detail) for h in rows] == [
+        ("pve-a", f"proxmox-config:{cfg.id}:node:pve-a"), ("web", f"proxmox-config:{cfg.id}:100")]
+
+
 # ── network_scope ─────────────────────────────────────────────────────────────
 
 def test_every_integration_declares_a_known_network_scope():

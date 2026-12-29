@@ -26,6 +26,24 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   earlier samples it names the minute the answers stopped. The "Rule-based"
   and "Confirmed" tags appear once, in the row header only while it is
   closed.
+- Proxmox VE: standalone nodes were all given the same cluster name and
+  grouped as one cluster, so a second, unrelated node became a passive
+  member ("Standby") of the first and its data and alerts were dropped. Only
+  nodes of a real cluster are grouped now, and the default group of
+  standalone nodes is cleared on the next collection.
+- Proxmox VE: a wrong token or secret and a token that lacks a privilege
+  are named (the privilege and path Proxmox reports, and that the PVEAuditor
+  role on / is enough) instead of the raw HTTP error, and a stopped node
+  names its address instead of "unknown error".
+- Proxmox VE: on two standalone nodes, guests with the same VMID or the
+  same name were imported as one host, which was renamed to the other
+  node's guest and moved to its address on every collection. Each
+  standalone node, and each cluster, now keeps its own hosts, also when
+  its address is edited or it joins or leaves a cluster; a host imported
+  before is matched by name and taken over by one node only.
+- Proxmox VE: a guest whose newest backup run failed showed "No backup" on
+  the detail page, or the age of an older backup; it now shows "Failed" with
+  the time and the reason from the task log. Tested against Proxmox VE 9.3.1.
 - "Needs a look" on the overview words hosts with issues plainly: "7 hosts
   with issues" while no incident is open, "7 hosts with issues, not in an
   incident" otherwise, instead of "outside every incident". The card no
