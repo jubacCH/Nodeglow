@@ -142,7 +142,8 @@ def _report_unusable_pattern(rule, reason: str) -> None:
 
 async def evaluate_rules(db: AsyncSession) -> int:
     """
-    Evaluate all enabled rules. Returns number of rules that triggered.
+    Evaluate all enabled rules. Returns the number of rules that opened a new
+    incident; refreshing an open one is not counted.
     """
     rules = (await db.execute(
         select(AlertRule).where(AlertRule.enabled == True)
@@ -186,8 +187,8 @@ async def evaluate_rules(db: AsyncSession) -> int:
                     seen_rule_ids.add(rule.id)
                     _consecutive_matches[rule.id] = _consecutive_matches.get(rule.id, 0) + 1
                     if is_open or _consecutive_matches[rule.id] >= min_consecutive:
-                        triggered += 1
-                        await _fire_syslog_rule(db, rule, match_count, now)
+                        if await _fire_syslog_rule(db, rule, match_count, now):
+                            triggered += 1
                         _consecutive_matches[rule.id] = 0
                 if not matched:
                     _consecutive_matches.pop(rule.id, None)
@@ -214,8 +215,8 @@ async def evaluate_rules(db: AsyncSession) -> int:
                 seen_rule_ids.add(rule.id)
                 _consecutive_matches[rule.id] = _consecutive_matches.get(rule.id, 0) + 1
                 if is_open or _consecutive_matches[rule.id] >= min_consecutive:
-                    triggered += 1
-                    await _fire_rule(db, rule, value, now)
+                    if await _fire_rule(db, rule, value, now):
+                        triggered += 1
                     _consecutive_matches[rule.id] = 0
             else:
                 _consecutive_matches.pop(rule.id, None)
@@ -270,8 +271,9 @@ async def _evaluate_syslog_rule(rule: AlertRule, now: datetime) -> int:
     return count
 
 
-async def _fire_syslog_rule(db: AsyncSession, rule: AlertRule, match_count: int, now: datetime):
-    """Fire a syslog rule — opens or refreshes its incident."""
+async def _fire_syslog_rule(db: AsyncSession, rule: AlertRule, match_count: int,
+                            now: datetime) -> bool:
+    """Fire a syslog rule — opens or refreshes its incident. True if it opened one."""
     op_label = OPERATORS.get(rule.operator, ("?",))[0]
     detail = f"{rule.field_path} {op_label} '{rule.threshold}' — {match_count} matches in 60s"
 
@@ -283,9 +285,11 @@ async def _fire_syslog_rule(db: AsyncSession, rule: AlertRule, match_count: int,
     else:
         summary = f"Rule '{rule.name}': {match_count} log messages matching {rule.field_path} {op_label} '{rule.threshold}'"
 
-    await _open_rule_incident(db, rule, summary, detail, "syslog_error", now)
-
-    logger.info("Syslog rule triggered: %s (%d matches)", rule.name, match_count)
+    is_new = await _open_rule_incident(db, rule, summary, detail, "syslog_error", now)
+    logger.log(logging.INFO if is_new else logging.DEBUG,
+               "Syslog rule %s: %s (%d matches)",
+               "triggered" if is_new else "still matching", rule.name, match_count)
+    return is_new
 
 
 async def _get_source_data(db: AsyncSession, rule: AlertRule) -> dict | None:
@@ -351,8 +355,9 @@ async def _get_ping_data(db: AsyncSession, source_id: int | None) -> dict | None
     }
 
 
-async def _fire_rule(db: AsyncSession, rule: AlertRule, value, now: datetime):
-    """Fire a ping or integration rule — opens or refreshes its incident."""
+async def _fire_rule(db: AsyncSession, rule: AlertRule, value, now: datetime) -> bool:
+    """Fire a ping or integration rule — opens or refreshes its incident.
+    True if it opened one."""
     source_label = rule.source_type
     host_id = None
     if rule.source_id:
@@ -380,11 +385,13 @@ async def _fire_rule(db: AsyncSession, rule: AlertRule, value, now: datetime):
     else:
         message = f"Rule '{rule.name}' triggered: {detail}"
 
-    await _open_rule_incident(
+    is_new = await _open_rule_incident(
         db, rule, message, detail, "rule_triggered", now,
         affected_host_ids=[host_id] if host_id else [],
     )
-    logger.info("Rule triggered: %s (value=%s)", rule.name, value)
+    logger.log(logging.INFO if is_new else logging.DEBUG, "Rule %s: %s (value=%s)",
+               "triggered" if is_new else "still matching", rule.name, value)
+    return is_new
 
 
 def rule_channels(rule: AlertRule | None) -> list[str] | None:
@@ -415,11 +422,13 @@ async def _rules_with_open_incident(db: AsyncSession) -> set[int]:
 
 async def _open_rule_incident(db: AsyncSession, rule: AlertRule, summary: str, detail: str,
                               event_type: str, now: datetime,
-                              affected_host_ids: list[int] | None = None) -> None:
-    """Open the rule's incident, or refresh the open one.
+                              affected_host_ids: list[int] | None = None) -> bool:
+    """Open the rule's incident, or refresh the open one. True if it opened one.
 
     One incident per rule (key ``alert_rule_<id>``): a repeat while it is open
-    updates it and sends nothing. A new incident is announced to the rule's
+    updates it and sends nothing. A refresh adds no timeline entry: the
+    summary carries the live value, which may change every cycle; the value
+    that opened the incident stays in its ``created`` entry. A new incident is announced to the rule's
     channels. It resolves once the rule stopped refreshing it
     (services.correlation, "rule condition no longer met").
     """
@@ -438,6 +447,7 @@ async def _open_rule_incident(db: AsyncSession, rule: AlertRule, summary: str, d
         detail=detail,
         send_notification=False,
         affected_host_ids=affected_host_ids,
+        refresh_timeline=False,
     )
     if is_new:
         await db.execute(
@@ -453,6 +463,7 @@ async def _open_rule_incident(db: AsyncSession, rule: AlertRule, summary: str, d
                          channels=rule_channels(rule), link_path=f"/incidents/{incident_id}")
         except Exception as exc:
             logger.warning("Failed to send the notification of rule %s: %s", rule.id, exc)
+    return is_new
 
 
 # ── CRUD helpers ─────────────────────────────────────────────────────────────

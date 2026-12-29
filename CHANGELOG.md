@@ -572,7 +572,8 @@ named below:
   send only a message titled "Rule: …", again after every cooldown for as
   long as the condition held, with nothing to acknowledge or resolve. While
   a rule's incident is open, every match keeps it open, also during the
-  cooldown, which now only spaces out new incidents. Messages of all alert
+  cooldown, which now only spaces out new incidents; its timeline keeps the
+  value that opened it instead of a new entry per changed value. Messages of all alert
   rules, syslog ones included, go to the channels selected on the rule; a
   syslog rule's incident used to notify every channel.
 - Discovered ports, the Discovery page, the alert rule list ("last

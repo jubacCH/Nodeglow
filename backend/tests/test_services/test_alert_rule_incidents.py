@@ -76,7 +76,7 @@ async def test_repeat_after_cooldown_updates_the_incident_without_a_message(db):
         await db.commit()
         notify.reset_mock()
 
-        assert await rules.evaluate_rules(db) == 1
+        assert await rules.evaluate_rules(db) == 0  # a refresh, no new incident
 
     [again] = await _incidents(db)
     assert again.id == incident.id
@@ -178,3 +178,53 @@ async def test_syslog_rule_notifies_only_its_channels(db):
     assert incident.rule == f"alert_rule_{rule.id}"
     notify.assert_awaited_once()
     assert notify.call_args.kwargs["channels"] == ["email"]
+
+
+async def _timeline(db, incident_id):
+    return (await db.execute(
+        select(IncidentEvent.event_type).where(IncidentEvent.incident_id == incident_id)
+        .order_by(IncidentEvent.id)
+    )).scalars().all()
+
+
+async def test_changing_value_does_not_fill_the_timeline(db):
+    """An open rule is refreshed every cycle; a value that moves (5, 6, 5, 7)
+    must not add a timeline entry each time."""
+    rule = AlertRule(name="Too many targets down", source_type="prometheus",
+                     field_path="targets_down", operator="gt", threshold="2",
+                     severity="warning", required_consecutive=1)
+    db.add(rule)
+    snap = Snapshot(entity_type="prometheus", entity_id=7, ok=True,
+                    data_json=json.dumps({"targets_down": 5}))
+    db.add(snap)
+    await db.commit()
+
+    with patch("notifications.notify", new_callable=AsyncMock) as notify:
+        assert await rules.evaluate_rules(db) == 1
+        for value in (6, 5, 7):
+            snap.data_json = json.dumps({"targets_down": value})
+            await db.commit()
+            # Refreshes are not counted: the job logs only new incidents.
+            assert await rules.evaluate_rules(db) == 0
+
+    [incident] = await _incidents(db)
+    assert await _timeline(db, incident.id) == ["created"]
+    notify.assert_awaited_once()
+    assert incident.updated_at > datetime.utcnow() - timedelta(minutes=1)
+
+
+async def test_syslog_match_count_does_not_fill_the_timeline(db):
+    rule = AlertRule(name="Disk errors", source_type="syslog", field_path="message",
+                     operator="contains", threshold="I/O error", severity="warning",
+                     required_consecutive=1)
+    db.add(rule)
+    await db.commit()
+
+    with patch("services.rules._evaluate_syslog_rule", new_callable=AsyncMock,
+               side_effect=[4, 9, 2]), \
+         patch("notifications.notify", new_callable=AsyncMock):
+        for _ in range(3):
+            await rules.evaluate_rules(db)
+
+    [incident] = await _incidents(db)
+    assert await _timeline(db, incident.id) == ["created"]

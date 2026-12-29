@@ -176,6 +176,7 @@ async def _find_or_create_incident(
     affected_host_ids: list[int] | None = None,
     confirmed: list[dict] | None = None,
     cause: tuple[str, int] | None = None,
+    refresh_timeline: bool = True,
 ) -> Incident:
     """Find existing open incident for this rule+hosts combo, or create new one.
 
@@ -193,6 +194,10 @@ async def _find_or_create_incident(
     used (each a dict for ``incident_relations.record``), ``cause`` the object
     the hosts share as ``(kind, id)``. Both are refreshed on every call, so a
     cause that moves is followed.
+
+    ``refresh_timeline=False`` keeps a refresh off the timeline altogether,
+    for callers whose summary carries a live value (an alert rule's
+    ``targets_down = 6``) that would otherwise add an entry nearly every cycle.
     """
     h = key_hash or _host_ids_hash(host_ids)
     if affected_host_ids is not None:
@@ -223,19 +228,20 @@ async def _find_or_create_incident(
         # rules), but the timeline only gets an entry when something changed:
         # a day-long outage used to collect one identical line per minute.
         existing.updated_at = datetime.utcnow()
-        last_summary = (await db.execute(
-            select(IncidentEvent.summary)
-            .where(IncidentEvent.incident_id == existing.id,
-                   IncidentEvent.event_type.notin_(["acknowledged", "resolved"]))
-            .order_by(IncidentEvent.id.desc()).limit(1)
-        )).scalar()
-        if last_summary != summary:
-            db.add(IncidentEvent(
-                incident_id=existing.id,
-                event_type=event_type,
-                summary=summary,
-                detail=detail,
-            ))
+        if refresh_timeline:
+            last_summary = (await db.execute(
+                select(IncidentEvent.summary)
+                .where(IncidentEvent.incident_id == existing.id,
+                       IncidentEvent.event_type.notin_(["acknowledged", "resolved"]))
+                .order_by(IncidentEvent.id.desc()).limit(1)
+            )).scalar()
+            if last_summary != summary:
+                db.add(IncidentEvent(
+                    incident_id=existing.id,
+                    event_type=event_type,
+                    summary=summary,
+                    detail=detail,
+                ))
         await _record_evidence(db, existing, rule, summary, confirmed, cause)
         return existing
 
