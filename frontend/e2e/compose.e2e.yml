@@ -19,10 +19,29 @@ services:
     ports: !override
       - "127.0.0.1:${E2E_PORT:-8100}:3000"
   # The machine the suite adds as a host: a plain web server on the stack's
-  # network (Nodeglow refuses its own service names as check targets).
+  # network (Nodeglow refuses its own service names as check targets). It
+  # also sends a syslog line to Nodeglow every two seconds for the live tail
+  # test; they are accepted once the host is known (allowlist).
   target:
     image: python:3.12-slim
-    command: ["python", "-m", "http.server", "80", "--directory", "/srv"]
+    command:
+      - python
+      - -c
+      - |
+        import http.server, functools, socket, threading, time
+        def send():
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            n = 0
+            while True:
+                n += 1
+                try:
+                    s.sendto(b"<14>1 - e2e-target e2e - - - live tail line %d" % n, ("nodeglow", 1514))
+                except OSError:
+                    pass
+                time.sleep(2)
+        threading.Thread(target=send, daemon=True).start()
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory="/srv")
+        http.server.ThreadingHTTPServer(("", 80), handler).serve_forever()
     mem_limit: 64m
 
 volumes:

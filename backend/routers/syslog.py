@@ -222,7 +222,9 @@ async def syslog_stream(
                     continue
 
                 data = {
-                    "timestamp": localtime(msg["timestamp"], "%m-%d %H:%M:%S") if isinstance(msg["timestamp"], datetime) else str(msg["timestamp"]),
+                    # ISO 8601 UTC like the list endpoint, so live tail and
+                    # list show the same time in the browser's time zone.
+                    "timestamp": iso(msg["timestamp"]) if isinstance(msg["timestamp"], datetime) else str(msg["timestamp"]),
                     "severity": msg.get("severity"),
                     "severity_label": SEVERITY_LABELS.get(msg.get("severity"), "?"),
                     "hostname": msg.get("hostname") or "",
@@ -244,7 +246,10 @@ async def syslog_stream(
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        # no-transform: proxies must not compress the stream. The Next.js
+        # server in front of it gzips everything else and would buffer the
+        # events until the stream ends, so the live tail would stay empty.
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
 
 
