@@ -1702,31 +1702,46 @@ SYSLOG_SELECT_COLUMNS = (
 )
 
 
+# Orders messages that share a ``received_at`` (every line of one agent push
+# does): by their own time first, so a push reads in order, then by a hash.
+# ClickHouse keeps no stable order among equal sort keys, and paging by
+# offset inside such a group needs one. Identical rows hash alike, but they
+# are interchangeable, so which copy lands on which page does not matter.
+SYSLOG_TIE_BREAKER = (
+    "timestamp DESC, cityHash64(source_ip, hostname, app_name, message, timestamp, severity) DESC"
+)
+
+
 async def query_syslog_messages(
     since: datetime,
     *,
     before: datetime | None = None,
+    skip: int = 0,
     max_severity: int | None = None,
     hostname: str = "",
     host_id: int | None = None,
     q: str = "",
     limit: int = 100,
 ) -> list[dict]:
-    """Newest syslog messages received in ``[since, before)``, newest first.
+    """Newest syslog messages received in ``[since, before]``, newest first.
 
-    ``before`` is the paging cursor: pass the ``received_at`` of the last row
-    of the previous page to get the next older page (naive UTC, as the rows
-    carry it). ``hostname`` matches the
-    sender's hostname exactly (the Logs page source filter); ``q`` is the
-    search syntax of :func:`_where_clauses`.
+    ``before`` and ``skip`` are the paging cursor: pass the ``received_at`` of
+    the last row received so far (naive UTC, as the rows carry it) and how
+    many of the rows received so far carry exactly that ``received_at``. The
+    next page then starts right after them, so a group of messages with the
+    same ``received_at`` that spans pages is returned completely and once.
+    ``hostname`` matches the sender's hostname exactly (the Logs page source
+    filter); ``q`` is the search syntax of :func:`_where_clauses`.
     """
     where, params = _where_clauses(since, host_id=host_id, q=q)
+    offset = 0
     if before is not None:
         # As a UTC string with milliseconds: the driver sends a datetime
         # parameter as whole epoch seconds, and a cursor cut to the second
         # would skip the rest of that second's messages.
-        where += " AND received_at < {before:DateTime64(3, 'UTC')}"
+        where += " AND received_at <= {before:DateTime64(3, 'UTC')}"
         params["before"] = before.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        offset = max(0, int(skip))
     if max_severity is not None:
         where += " AND severity <= {max_sev:Int8}"
         params["max_sev"] = int(max_severity)
@@ -1737,25 +1752,27 @@ async def query_syslog_messages(
         f"""SELECT {SYSLOG_SELECT_COLUMNS}
             FROM syslog_messages
             WHERE {where}
-            ORDER BY received_at DESC
-            LIMIT {int(limit)}""",
+            ORDER BY received_at DESC, {SYSLOG_TIE_BREAKER}
+            LIMIT {int(limit)} OFFSET {offset}""",
         params,
     )
 
 
-async def syslog_sources(since: datetime, limit: int = 500) -> list[dict]:
+async def syslog_sources(since: datetime, limit: int = 5000) -> tuple[list[dict], bool]:
     """Hostnames that sent syslog since ``since``, with their message count.
 
     Feeds the Logs page source filter, so a quiet sender is listed even when
-    none of its messages is among the newest ones.
+    none of its messages is among the newest ones. Returns at most ``limit``
+    names, by hostname, and whether more exist.
     """
     where, params = _where_clauses(since)
-    return await query(
+    rows = await query(
         f"""SELECT hostname, max(host_id) AS host_id, count() AS messages
             FROM syslog_messages
             WHERE {where}
             GROUP BY hostname
             ORDER BY hostname
-            LIMIT {int(limit)}""",
+            LIMIT {int(limit) + 1}""",
         params,
     )
+    return rows[:limit], len(rows) > limit

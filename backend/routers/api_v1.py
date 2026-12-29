@@ -2299,14 +2299,19 @@ async def query_syslog(
     hours: int = Query(24, ge=1, le=720),
     minutes: int = Query(None, ge=1, le=43200, description="Time range in minutes; overrides hours"),
     before: datetime = Query(
-        None, description="Only messages received before this time (ISO 8601); "
-        "pass the timestamp of the last message to page back",
+        None, description="Paging cursor (ISO 8601): the timestamp of the last "
+        "message received so far; returns messages received at or before it",
+    ),
+    skip: int = Query(
+        0, ge=0, le=100000, description="With before: how many messages received "
+        "so far carry exactly that timestamp, so they are not returned again",
     ),
     limit: int = Query(100, ge=1, le=1000),
 ):
     rows = await query_syslog_messages(
         _syslog_since(hours, minutes),
         before=_naive_utc(before),
+        skip=skip,
         max_severity=severity,
         hostname=hostname or "",
         host_id=host_id,
@@ -2341,11 +2346,14 @@ async def list_syslog_sources(
     hours: int = Query(24, ge=1, le=720),
     minutes: int = Query(None, ge=1, le=43200, description="Time range in minutes; overrides hours"),
 ):
-    rows = await syslog_sources(_syslog_since(hours, minutes))
-    return [
-        {"hostname": r["hostname"], "host_id": r["host_id"] or None, "messages": int(r["messages"])}
-        for r in rows
-    ]
+    rows, truncated = await syslog_sources(_syslog_since(hours, minutes))
+    return {
+        "sources": [
+            {"hostname": r["hostname"], "host_id": r["host_id"] or None, "messages": int(r["messages"])}
+            for r in rows
+        ],
+        "truncated": truncated,
+    }
 
 
 @router.get("/syslog/intelligence", summary="Syslog intelligence summary")

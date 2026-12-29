@@ -400,7 +400,8 @@ async def test_syslog_query_passes_filters_to_the_server(client):
         resp = await client.get(
             "/api/v1/syslog",
             params={"search": "SIGSEGV", "hostname": "web-1", "severity": 3,
-                    "minutes": 15, "before": "2026-12-29T10:00:00.250Z", "limit": 200},
+                    "minutes": 15, "before": "2026-12-29T10:00:00.250Z", "skip": 3,
+                    "limit": 200},
         )
     assert resp.status_code == 200
     since = q.await_args.args[0]
@@ -412,6 +413,7 @@ async def test_syslog_query_passes_filters_to_the_server(client):
     assert kwargs["limit"] == 200
     assert kwargs["before"] == datetime(2026, 12, 29, 10, 0, 0, 250000)
     assert kwargs["before"].tzinfo is None
+    assert kwargs["skip"] == 3
 
 
 async def test_syslog_query_rejects_a_range_over_30_days(client):
@@ -424,13 +426,17 @@ async def test_syslog_sources_lists_senders(client):
 
     rows = [{"hostname": "quiet-switch", "host_id": 0, "messages": 3},
             {"hostname": "web-1", "host_id": 7, "messages": 900}]
-    with patch("routers.api_v1.syslog_sources", new_callable=AsyncMock, return_value=rows) as q:
+    with patch("routers.api_v1.syslog_sources", new_callable=AsyncMock,
+               return_value=(rows, True)) as q:
         resp = await client.get("/api/v1/syslog/sources", params={"hours": 168})
     assert resp.status_code == 200
-    assert resp.json() == [
-        {"hostname": "quiet-switch", "host_id": None, "messages": 3},
-        {"hostname": "web-1", "host_id": 7, "messages": 900},
-    ]
+    assert resp.json() == {
+        "sources": [
+            {"hostname": "quiet-switch", "host_id": None, "messages": 3},
+            {"hostname": "web-1", "host_id": 7, "messages": 900},
+        ],
+        "truncated": True,
+    }
     assert timedelta(hours=167) < datetime.utcnow() - q.await_args.args[0] < timedelta(hours=169)
 
 

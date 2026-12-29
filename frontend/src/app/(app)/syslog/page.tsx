@@ -73,7 +73,7 @@ export default function SyslogPage() {
   // none of its messages is among the newest ones.
   const { data: sources } = useSyslogSources(rangeMinutes);
   const hosts = useMemo(() => {
-    const names = new Set((sources ?? []).map((s) => s.hostname).filter(Boolean));
+    const names = new Set((sources?.sources ?? []).map((s) => s.hostname).filter(Boolean));
     if (selectedHost) names.add(selectedHost);
     return Array.from(names).sort();
   }, [sources, selectedHost]);
@@ -118,6 +118,7 @@ export default function SyslogPage() {
   };
   const asOf = formatAsOf(dataUpdatedAt);
   const loadedCount = messages?.length ?? 0;
+  const pagesLoaded = data?.pages.length ?? 0;
   // A new filter is on its way; the rows shown still belong to the old one.
   const updating = isFetching && isPlaceholderData;
 
@@ -182,7 +183,10 @@ export default function SyslogPage() {
             ))}
           </Select>
         </Field>
-        <Field label="Host">
+        <Field
+          label="Host"
+          hint={sources?.truncated ? `First ${sources.sources.length} senders by name; narrow the time range to see others.` : undefined}
+        >
           <Select value={selectedHost} onChange={(e) => setSelectedHost(e.target.value)}>
             <option value="">All hosts</option>
             {hosts.map((h) => (
@@ -211,10 +215,16 @@ export default function SyslogPage() {
                 ? <>Newest <span className="num text-fg-2">{loadedCount}</span> messages in {range.phrase}. Older ones load at the end of the list.</>
                 : <><span className="num text-fg-2">{loadedCount}</span> {loadedCount === 1 ? 'message' : 'messages'} in {range.phrase}.</>
               : ' '}
+          {pagesLoaded > 1 && !updating && <> Automatic refresh is paused while older messages are shown.</>}
         </p>
-        {hasFilters && (
-          <Button variant="ghost" size="sm" onClick={resetFilters}>Reset filters</Button>
-        )}
+        <span className="flex gap-2">
+          {pagesLoaded > 1 && (
+            <Button variant="ghost" size="sm" onClick={() => refetch()} disabled={isFetching}>Refresh</Button>
+          )}
+          {hasFilters && (
+            <Button variant="ghost" size="sm" onClick={resetFilters}>Reset filters</Button>
+          )}
+        </span>
       </div>
 
       {isError && messages && <StaleDataBanner error={error} onRetry={refetch} updatedAt={dataUpdatedAt} />}

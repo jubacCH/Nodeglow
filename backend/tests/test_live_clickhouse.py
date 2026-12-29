@@ -345,16 +345,67 @@ async def test_logs_search_reaches_past_the_newest_page(ch):
         first = await ch.query_syslog_messages(hour, hostname=busy, limit=200)
         assert len(first) == 200
         older = await ch.query_syslog_messages(hour, hostname=busy, limit=200,
-                                               before=first[-1]["received_at"])
+                                               before=first[-1]["received_at"], skip=1)
         assert len(older) == 50
         messages = [r["message"] for r in first + older]
         assert len(set(messages)) == 250
         assert messages[0] == f"GET /item/0 req-{uid}"
         assert messages[-1] == f"GET /item/249 req-{uid}"
 
-        sources = {r["hostname"]: r["messages"] for r in await ch.syslog_sources(hour)}
+        listed, truncated = await ch.syslog_sources(hour)
+        sources = {r["hostname"]: r["messages"] for r in listed}
     assert sources[busy] == 250
     assert sources[quiet] == 1
+    assert truncated is False
+
+
+async def _page_all(ch, since, page_size, **filters):
+    """Page through query_syslog_messages the way the Logs page does: the
+    cursor is the last row's received_at plus how many rows received so far
+    carry exactly that time."""
+    got, before, skip = [], None, 0
+    for _ in range(50):
+        page = await ch.query_syslog_messages(since, before=before, skip=skip, limit=page_size, **filters)
+        got += page
+        if len(page) < page_size:
+            return got
+        before = page[-1]["received_at"]
+        skip = sum(1 for r in got if r["received_at"] == before)
+    raise AssertionError("paging did not end")
+
+
+async def test_logs_paging_returns_every_line_of_one_agent_push(ch):
+    """Every line of one agent push carries the same received_at (#285
+    review): a page boundary inside such a push must neither drop nor repeat
+    lines, also when the group spans several pages and when lines repeat
+    word for word."""
+    uid = _uid()
+    now = datetime.utcnow().replace(microsecond=123000)
+    push = now - timedelta(minutes=5)
+    host = f"agent-{uid}"
+
+    def row(at, msg, ts=None):
+        return {"tenant_id": A, "timestamp": ts or at, "received_at": at, "source_ip": "10.0.0.4",
+                "hostname": host, "message": msg, "severity": 6}
+
+    rows = [row(now - timedelta(seconds=i), f"before-{i} {uid}") for i in range(30)]
+    rows += [row(push, f"journal line {i} {uid}", ts=push - timedelta(milliseconds=i)) for i in range(500)]
+    rows += [row(push, f"repeated {uid}", ts=push) for _ in range(7)]  # identical lines
+    rows += [row(push - timedelta(seconds=1 + i), f"after-{i} {uid}") for i in range(20)]
+    await ch.insert_batch(rows)
+
+    with tenant_scope(A):
+        hour = now - timedelta(hours=1)
+        for page_size in (200, 77, 1000):
+            got = await _page_all(ch, hour, page_size, hostname=host)
+            assert len(got) == len(rows), page_size
+            assert sorted(r["message"] for r in got) == sorted(r["message"] for r in rows), page_size
+            # Newest first throughout.
+            times = [r["received_at"] for r in got]
+            assert times == sorted(times, reverse=True)
+            # Inside the push by the lines' own time, newest first.
+            journal = [r["message"] for r in got if r["message"].startswith("journal line")]
+            assert journal == [f"journal line {i} {uid}" for i in range(500)], page_size
 
 
 # ── Purge of a deleted tenant (phase 9) ───────────────────────────────────

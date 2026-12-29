@@ -1,6 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { get } from '@/lib/api';
-import type { SyslogMessage, SyslogSource } from '@/types';
+import type { SyslogMessage, SyslogSources } from '@/types';
 
 export interface SyslogFilters {
   /** Max severity, '0'..'7'. */
@@ -14,8 +14,19 @@ export interface SyslogFilters {
   pageSize: number;
 }
 
-/** Query string for `/api/v1/syslog`; `before` pages back from a message's timestamp. */
-export function syslogParams(filters: SyslogFilters, before?: string): string {
+/**
+ * Paging cursor: the timestamp of the last message received so far and how
+ * many received messages carry exactly that timestamp. Every line of one agent
+ * push shares its timestamp, so a page can end inside such a group; the count
+ * lets the next page continue inside it instead of skipping the rest.
+ */
+export interface SyslogCursor {
+  before: string;
+  skip: number;
+}
+
+/** Query string for `/api/v1/syslog`; a cursor pages back from the last message. */
+export function syslogParams(filters: SyslogFilters, cursor?: SyslogCursor): string {
   const params = new URLSearchParams();
   params.set('minutes', String(filters.minutes));
   params.set('limit', String(filters.pageSize));
@@ -23,30 +34,51 @@ export function syslogParams(filters: SyslogFilters, before?: string): string {
   if (filters.hostname) params.set('hostname', filters.hostname);
   const q = filters.search?.trim();
   if (q) params.set('search', q);
-  if (before) params.set('before', before);
+  if (cursor) {
+    params.set('before', cursor.before);
+    params.set('skip', String(cursor.skip));
+  }
   return params.toString();
 }
+
+/** Cursor for the page after `pages`, or undefined when the last page was not full. */
+export function nextSyslogCursor(pages: SyslogMessage[][], pageSize: number): SyslogCursor | undefined {
+  const last = pages[pages.length - 1];
+  if (!last || last.length < pageSize || last.length === 0) return undefined;
+  const before = last[last.length - 1].timestamp;
+  let skip = 0;
+  for (const page of pages) for (const m of page) if (m.timestamp === before) skip += 1;
+  return { before, skip };
+}
+
+/** Refresh interval of the Logs list: only while just the newest page is shown. */
+export const SYSLOG_REFETCH_MS = 10_000;
 
 /**
  * Syslog messages, newest first, filtered on the server. Each page holds up to
  * `pageSize` messages; `fetchNextPage` loads the next older ones.
+ *
+ * A refetch of an infinite query reloads every loaded page in turn, and each
+ * page of a long range with a search is a full scan. So the list refreshes
+ * itself only while it shows the newest page; once older pages are loaded it
+ * stays as it is until the filters change or the user refreshes.
  */
 export function useSyslog(filters: SyslogFilters) {
   return useInfiniteQuery({
     queryKey: ['syslog', filters],
     queryFn: ({ pageParam }) => get<SyslogMessage[]>(`/api/v1/syslog?${syslogParams(filters, pageParam)}`),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => (last.length < filters.pageSize ? undefined : last[last.length - 1]?.timestamp),
+    initialPageParam: undefined as SyslogCursor | undefined,
+    getNextPageParam: (_last, pages) => nextSyslogCursor(pages, filters.pageSize),
     placeholderData: keepPreviousData,
-    refetchInterval: 10_000,
+    refetchInterval: (query) => ((query.state.data?.pages.length ?? 0) > 1 ? false : SYSLOG_REFETCH_MS),
   });
 }
 
-/** Hostnames that sent syslog in the time range, for the source filter. */
+/** Hostnames that sent syslog in the time range, for the source filter; `truncated` when the list was cut. */
 export function useSyslogSources(minutes: number) {
   return useQuery({
     queryKey: ['syslog-sources', minutes],
-    queryFn: () => get<SyslogSource[]>(`/api/v1/syslog/sources?minutes=${minutes}`),
+    queryFn: () => get<SyslogSources>(`/api/v1/syslog/sources?minutes=${minutes}`),
     placeholderData: keepPreviousData,
     refetchInterval: 60_000,
   });
