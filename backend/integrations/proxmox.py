@@ -134,7 +134,9 @@ def _check(resp, path: str) -> None:
     reason = (resp.reason_phrase or "").strip()
     if resp.status_code == 403 and not reason.startswith("Permission check failed"):
         try:
-            reason = str((resp.json() or {}).get("message") or reason).strip()
+            body = resp.json()
+            if isinstance(body, dict):
+                reason = str(body.get("message") or reason).strip()
         except ValueError:
             pass
     if resp.status_code == 401:
@@ -575,14 +577,40 @@ def parse_cluster_data(resources: list[dict], cluster_status: list[dict],
 # ── Host Import ───────────────────────────────────────────────────────────────
 
 
+def _name_match_allowed(host, scopes: tuple[str, ...]) -> bool:
+    """May a guest take over this host only because the names are equal?
+
+    A Proxmox host keyed by another scope belongs to that scope's guest: two
+    standalone nodes (or two clusters) both running a "web" guest would
+    otherwise take the one host from each other on every collection, moving
+    its key and address back and forth. Hosts from elsewhere, unkeyed ones
+    and keys of the scopes in ``scopes`` (this config's own earlier keys) are
+    free to take.
+    """
+    if host.source != "proxmox" or not host.source_detail or ":" not in host.source_detail:
+        return True
+    return any(host.source_detail.startswith(f"{s}:") for s in scopes)
+
+
 @backend_only
-async def import_proxmox_hosts(cluster_name: str, data: dict, db) -> dict:
+async def import_proxmox_hosts(cluster_name: str, data: dict, db,
+                               adoptable_scopes: tuple[str, ...] = ()) -> dict:
+    """Import nodes and guests as ping hosts keyed "<cluster_name>:<vmid>".
+
+    ``adoptable_scopes`` are other scopes whose hosts are this config's own
+    (the default cluster name of earlier versions, its address after joining
+    a cluster), so a name match may re-key them.
+    """
     from models.ping import PingHost
     from sqlalchemy import select
 
+    scopes = (cluster_name, *adoptable_scopes)
     existing_q = await db.execute(select(PingHost))
     existing_all: list[PingHost] = existing_q.scalars().all()
-    by_hostname: dict[str, PingHost] = {h.hostname: h for h in existing_all}
+    by_hostname: dict[str, PingHost] = {}
+    for h in existing_all:
+        if _name_match_allowed(h, scopes):
+            by_hostname.setdefault(h.hostname, h)
     # Index proxmox-sourced hosts by source_detail for stable VMID matching
     by_source_key: dict[str, PingHost] = {}
     for h in existing_all:
@@ -620,6 +648,11 @@ async def import_proxmox_hosts(cluster_name: str, data: dict, db) -> dict:
         host = by_source_key.get(source_key) or by_hostname.get(hostname)
 
         if host:
+            # Claimed: a second guest of the same name in this collection
+            # gets its own host instead of taking this one as well.
+            for name in (hostname, host.hostname):
+                if by_hostname.get(name) is host:
+                    del by_hostname[name]
             changed = False
             if host.source == "manual":
                 host.source = "proxmox"
@@ -667,7 +700,6 @@ async def import_proxmox_hosts(cluster_name: str, data: dict, db) -> dict:
                 source_detail=source_key,
             )
             db.add(new_host)
-            by_hostname[hostname] = new_host
             by_source_key[source_key] = new_host
             added += 1
             dirty = True
@@ -801,7 +833,10 @@ class ProxmoxIntegration(BaseIntegration):
         clustered = data.get("clustered", bool(name) and name != DEFAULT_CLUSTER_NAME)
         host = str(config.get("host") or "").rstrip("/")
         scope = name if clustered and name else (host or name or "Proxmox")
-        await import_proxmox_hosts(scope, data, db)
+        # Hosts keyed by the default name (earlier versions) or by this
+        # node's address (before it joined a cluster) are this config's own.
+        adoptable = tuple(s for s in (DEFAULT_CLUSTER_NAME, host) if s and s != scope)
+        await import_proxmox_hosts(scope, data, db, adoptable)
 
         # Sync backup jobs from collected data.
         #

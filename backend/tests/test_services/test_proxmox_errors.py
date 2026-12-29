@@ -84,3 +84,10 @@ async def test_a_certificate_error_keeps_its_text(monkeypatch):
         raise httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
 
     assert "certificate verify failed" in await _collect(monkeypatch, handler)
+
+
+@pytest.mark.parametrize("body", ["forbidden", ["forbidden"], None])
+def test_a_forbidden_body_that_is_no_object_keeps_the_status_line(body):
+    resp = httpx.Response(403, json=body, extensions={"reason_phrase": b"Forbidden"})
+    with pytest.raises(ValueError, match=r"lacks Forbidden"):
+        proxmox._check(resp, "/cluster/status")

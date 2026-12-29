@@ -35,10 +35,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   are named (the privilege and path Proxmox reports, and that the PVEAuditor
   role on / is enough) instead of the raw HTTP error, and a stopped node
   names its address instead of "unknown error".
-- Proxmox VE: on two standalone nodes, guests with the same VMID were
-  imported as one host, which was renamed to the other node's guest on
-  every collection. Each standalone node now keeps its own hosts; hosts
-  imported before are matched by name and kept.
+- Proxmox VE: on two standalone nodes, guests with the same VMID or the
+  same name were imported as one host, which was renamed to the other
+  node's guest and moved to its address on every collection. Each
+  standalone node, and each cluster, now keeps its own hosts; a host
+  imported before is matched by name and taken over by one node only.
 - Proxmox VE: a guest whose newest backup run failed showed "No backup" on
   the detail page, or the age of an older backup; it now shows "Failed" with
   the time and the reason from the task log. Tested against Proxmox VE 9.3.1.
