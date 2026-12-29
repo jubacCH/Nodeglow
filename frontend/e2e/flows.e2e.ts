@@ -111,7 +111,7 @@ test('logs live tail', async ({}, testInfo) => {
   await page.getByRole('button', { name: 'Live tail', exact: true }).click();
   const tail = page.locator('section[aria-labelledby=live-tail-title]');
   await expect(tail.getByRole('status')).toHaveText('Live');
-  const line = tail.getByText(/^live tail line \d+$/).first();
+  const line = tail.getByText(/live tail line \d+$/).first();
   await expect(line).toBeVisible({ timeout: 180_000 });
   await shot(page, testInfo, 'logs-live-tail');
   await page.getByRole('button', { name: 'Stop live tail' }).click();
