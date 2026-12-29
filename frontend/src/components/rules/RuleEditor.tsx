@@ -225,7 +225,7 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
               {SEVERITIES.map((s) => <option key={s} value={s}>{s.charAt(0).toUpperCase() + s.slice(1)}</option>)}
             </Select>
           </Field>
-          <Field label="Cooldown (min)" error={shown.cooldown_minutes} hint="Wait before alerting again.">
+          <Field label="Cooldown (min)" error={shown.cooldown_minutes} hint="Minimum time between two incidents of this rule.">
             <Input type="number" inputMode="numeric" min={1} value={form.cooldown_minutes} onChange={(e) => update('cooldown_minutes', e.target.value)} />
           </Field>
           <Field label="Consecutive matches" error={shown.required_consecutive} hint="Polls in a row before alerting.">

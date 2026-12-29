@@ -576,6 +576,17 @@ named below:
   editor says how `*` is read. `/api/rules/test` also returns
   `matched_path`, `matches` and `items_checked`. Check rules with `*` and a
   "not" condition: they used to fire as soon as the first item did not match.
+- Ping and integration alert rules (for example a Prometheus series) open an
+  incident when they fire, like syslog rules: with the rule's severity, the
+  ping host as affected host, a "🔴 Incident" message and a "✅ Resolved"
+  message once the condition no longer held for ten minutes. They used to
+  send only a message titled "Rule: …", again after every cooldown for as
+  long as the condition held, with nothing to acknowledge or resolve. While
+  a rule's incident is open, every match keeps it open, also during the
+  cooldown, which now only spaces out new incidents; its timeline keeps the
+  value that opened it instead of a new entry per changed value. Messages of
+  all alert rules, syslog ones included, go to the channels selected on the
+  rule; a syslog rule's incident used to notify every channel.
 - The Logs page searched only the newest 200 messages, so on a busy
   installation a line from an hour ago could not be found. Search, host,
   severity and a new time range (15 minutes to 30 days) are now applied by

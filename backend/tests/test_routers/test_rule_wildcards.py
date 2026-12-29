@@ -162,7 +162,7 @@ async def test_rule_run_fires_on_later_item_and_names_it():
                 assert await rules_svc.evaluate_rules(db) == 1
         sent.assert_awaited_once()
         title, message = sent.await_args.args[:2]
-        assert title == "Rule: load"
+        assert title == "🔴 Incident: Rule: load"
         assert "preview.1.value = 5200000000.0 (greater than 1), 1 more item" in message
         rules_svc._consecutive_matches.pop(rule_id, None)
 
