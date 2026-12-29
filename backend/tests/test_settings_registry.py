@@ -305,6 +305,8 @@ def test_migration_042_moved_exactly_the_tenant_keys():
         "pagerduty_enabled", "pagerduty_routing_key", "notify_pagerduty_min_severity",
         "opsgenie_enabled", "opsgenie_region", "opsgenie_api_key", "notify_opsgenie_min_severity",
         "jsm_enabled", "jsm_api_key", "notify_jsm_min_severity",
+        # 2026-12: agent disk limits (#246), new, no rows before they existed
+        "agent_disk_warning_pct", "agent_disk_critical_pct",
     }
     assert set(m.TENANT_KEYS) == reg.tenant_keys() - added_later
 

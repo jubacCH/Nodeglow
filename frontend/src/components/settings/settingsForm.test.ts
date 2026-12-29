@@ -38,6 +38,10 @@ describe('general settings', () => {
     expect(p.get('syslog_allowlist_only')).toBe('1');
     expect(p.get('predictor_min_confidence')).toBe('0.8');
     expect(p.get('predictor_template_blacklist')).toBe('["^dhcp","ntp sync"]');
+    expect(p.get('agent_disk_warning')).toBe('85');
+    expect(p.get('agent_disk_critical')).toBe('95');
+    const off = buildGeneralParams(generalFromSettings({ ...base, agent_disk_warning_pct: '80', agent_disk_critical_pct: '0' }));
+    expect([off.get('agent_disk_warning'), off.get('agent_disk_critical')]).toEqual(['80', '0']);
   });
 
   it('keeps blank lines out of the blacklist but lets the textarea hold them', () => {
