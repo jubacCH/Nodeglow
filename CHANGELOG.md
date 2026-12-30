@@ -39,6 +39,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   search and a time range from shortly before the incident opened. The Logs
   page takes `search`, `hostname`, `app`, `severity` and `minutes` from its
   URL, and the Alert rules page opens a rule's editor from `?edit=<id>`.
+- Integration incident titles no longer name the same thing twice. A proxy
+  host nginx rejected read "npm: Proxy host offline in NPM: a.example – proxy
+  host: a.example"; now the suffix is left out when the title already names
+  it. This applies to every integration, and open incidents stay the same.
 - The alert rule dialog shows real data. "Current value" under Field was
   fixed sample data for Ping and Syslog rules ("true" for a host that is
   down); it is now the selected host's latest ping result, or the totals over
