@@ -1675,8 +1675,14 @@ def _where_clauses(
                 # which needs a MATERIALIZE INDEX mutation over the whole
                 # table — out of scope here. The timestamp bound above is
                 # what keeps these scans small.
+                # The program name counts as text of the message: a search
+                # for "sshd" finds sshd's lines, although syslog keeps the
+                # tag apart from the message body.
                 key = f"q{i}"
-                clauses.append(f"positionCaseInsensitive(message, {{{key}:String}}) > 0")
+                clauses.append(
+                    f"(positionCaseInsensitive(message, {{{key}:String}}) > 0 "
+                    f"OR positionCaseInsensitive(app_name, {{{key}:String}}) > 0)"
+                )
                 params[key] = token
     if host_id is not None:
         sub = ["host_id = {hid:Int32}"]
@@ -1719,6 +1725,7 @@ async def query_syslog_messages(
     skip: int = 0,
     max_severity: int | None = None,
     hostname: str = "",
+    app: str = "",
     host_id: int | None = None,
     q: str = "",
     limit: int = 100,
@@ -1731,7 +1738,8 @@ async def query_syslog_messages(
     next page then starts right after them, so a group of messages with the
     same ``received_at`` that spans pages is returned completely and once.
     ``hostname`` matches the sender's hostname exactly (the Logs page source
-    filter); ``q`` is the search syntax of :func:`_where_clauses`.
+    filter), ``app`` the program name exactly (the app filter); ``q`` is the
+    search syntax of :func:`_where_clauses`.
     """
     where, params = _where_clauses(since, host_id=host_id, q=q)
     offset = 0
@@ -1748,6 +1756,9 @@ async def query_syslog_messages(
     if hostname:
         where += " AND hostname = {exact_hostname:String}"
         params["exact_hostname"] = hostname
+    if app:
+        where += " AND app_name = {exact_app:String}"
+        params["exact_app"] = app
     return await query(
         f"""SELECT {SYSLOG_SELECT_COLUMNS}
             FROM syslog_messages
@@ -1772,6 +1783,25 @@ async def syslog_sources(since: datetime, limit: int = 5000) -> tuple[list[dict]
             WHERE {where}
             GROUP BY hostname
             ORDER BY hostname
+            LIMIT {int(limit) + 1}""",
+        params,
+    )
+    return rows[:limit], len(rows) > limit
+
+
+async def syslog_apps(since: datetime, limit: int = 500) -> tuple[list[dict], bool]:
+    """Program names that logged since ``since``, with their message count.
+
+    Feeds the Logs page app filter. Messages without a program name are left
+    out. Returns at most ``limit`` names, by name, and whether more exist.
+    """
+    where, params = _where_clauses(since)
+    rows = await query(
+        f"""SELECT app_name, count() AS messages
+            FROM syslog_messages
+            WHERE {where} AND app_name != ''
+            GROUP BY app_name
+            ORDER BY app_name
             LIMIT {int(limit) + 1}""",
         params,
     )

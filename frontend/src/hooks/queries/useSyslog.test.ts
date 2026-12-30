@@ -7,10 +7,10 @@ const msg = (timestamp: string, message = 'x') => ({ timestamp, message }) as Sy
 describe('syslogParams', () => {
   it('sends search, sender, severity, time range and page size to the server', () => {
     const qs = new URLSearchParams(syslogParams({
-      search: '  SIGSEGV ', hostname: 'web-1', severity: '3', minutes: 60, pageSize: 200,
+      search: '  SIGSEGV ', hostname: 'web-1', app: 'sshd', severity: '3', minutes: 60, pageSize: 200,
     }));
     expect(Object.fromEntries(qs)).toEqual({
-      minutes: '60', limit: '200', severity: '3', hostname: 'web-1', search: 'SIGSEGV',
+      minutes: '60', limit: '200', severity: '3', hostname: 'web-1', app: 'sshd', search: 'SIGSEGV',
     });
   });
 

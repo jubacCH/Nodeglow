@@ -7,6 +7,9 @@ export interface SyslogFilters {
   severity?: string;
   /** Exact sender hostname. */
   hostname?: string;
+  /** Exact program name (syslog app name). */
+  app?: string;
+  /** Matches message text and program name. */
   search?: string;
   /** Time range, counted back from now. */
   minutes: number;
@@ -32,6 +35,7 @@ export function syslogParams(filters: SyslogFilters, cursor?: SyslogCursor): str
   params.set('limit', String(filters.pageSize));
   if (filters.severity) params.set('severity', filters.severity);
   if (filters.hostname) params.set('hostname', filters.hostname);
+  if (filters.app) params.set('app', filters.app);
   const q = filters.search?.trim();
   if (q) params.set('search', q);
   if (cursor) {
@@ -74,7 +78,7 @@ export function useSyslog(filters: SyslogFilters) {
   });
 }
 
-/** Hostnames that sent syslog in the time range, for the source filter; `truncated` when the list was cut. */
+/** Hostnames and program names that sent syslog in the time range, for the host and app filters; `truncated` when a list was cut. */
 export function useSyslogSources(minutes: number) {
   return useQuery({
     queryKey: ['syslog-sources', minutes],

@@ -414,6 +414,18 @@ async def test_syslog_query_passes_filters_to_the_server(client):
     assert kwargs["before"] == datetime(2026, 12, 29, 10, 0, 0, 250000)
     assert kwargs["before"].tzinfo is None
     assert kwargs["skip"] == 3
+    assert kwargs["app"] == ""
+
+
+async def test_syslog_query_filters_by_app(client):
+    """The app filter of the Logs page (#270) reaches the query as an exact name."""
+    from unittest.mock import AsyncMock, patch
+
+    with patch("routers.api_v1.query_syslog_messages", new_callable=AsyncMock,
+               return_value=[]) as q:
+        resp = await client.get("/api/v1/syslog", params={"app": "sshd"})
+    assert resp.status_code == 200
+    assert q.await_args.kwargs["app"] == "sshd"
 
 
 async def test_syslog_query_rejects_a_range_over_30_days(client):
@@ -426,8 +438,11 @@ async def test_syslog_sources_lists_senders(client):
 
     rows = [{"hostname": "quiet-switch", "host_id": 0, "messages": 3},
             {"hostname": "web-1", "host_id": 7, "messages": 900}]
+    apps = [{"app_name": "smartd", "messages": 2}, {"app_name": "sshd", "messages": 24}]
     with patch("routers.api_v1.syslog_sources", new_callable=AsyncMock,
-               return_value=(rows, True)) as q:
+               return_value=(rows, True)) as q, \
+         patch("routers.api_v1.syslog_apps", new_callable=AsyncMock,
+               return_value=(apps, False)) as qa:
         resp = await client.get("/api/v1/syslog/sources", params={"hours": 168})
     assert resp.status_code == 200
     assert resp.json() == {
@@ -436,8 +451,14 @@ async def test_syslog_sources_lists_senders(client):
             {"hostname": "web-1", "host_id": 7, "messages": 900},
         ],
         "truncated": True,
+        "apps": [
+            {"app_name": "smartd", "messages": 2},
+            {"app_name": "sshd", "messages": 24},
+        ],
+        "apps_truncated": False,
     }
     assert timedelta(hours=167) < datetime.utcnow() - q.await_args.args[0] < timedelta(hours=169)
+    assert qa.await_args.args[0] == q.await_args.args[0]
 
 
 # ── API Keys ─────────────────────────────────────────────────────────────────

@@ -126,6 +126,20 @@ test('logs live tail', async ({}, testInfo) => {
   await expect(tail).toHaveCount(0);
 });
 
+test('logs search finds the program name', async ({}, testInfo) => {
+  // The target's lines carry the program "e2e", which their text never
+  // names: a search for it finds them only through the app name (#270).
+  await page.goto('/syslog');
+  await page.getByPlaceholder(/Message text or app/).fill('e2e');
+  const table = page.getByRole('table', { name: 'Log messages' });
+  await expect(table.getByText(/live tail line \d+$/).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^No messages match/)).toHaveCount(0);
+  await page.getByPlaceholder(/Message text or app/).fill('');
+  await page.getByLabel('App').selectOption('e2e');
+  await expect(table.getByText(/live tail line \d+$/).first()).toBeVisible({ timeout: 30_000 });
+  await shot(page, testInfo, 'logs-app-filter');
+});
+
 test('overview with hosts', async ({}, testInfo) => {
   // Now with the hosts added above, one of them down: the cards carry their
   // subtitles, which must not cut the titles on a phone.

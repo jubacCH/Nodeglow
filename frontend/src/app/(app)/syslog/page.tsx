@@ -35,7 +35,7 @@ const RANGES: { minutes: number; label: string; phrase: string }[] = [
 ];
 const DEFAULT_RANGE = 1440;
 
-type SortKey = 'timestamp' | 'severity' | 'hostname';
+type SortKey = 'timestamp' | 'severity' | 'hostname' | 'app';
 type SortDir = 'asc' | 'desc';
 
 /** Stable row identity, so an expanded row stays open across the 10 s refetch and re-sorting. */
@@ -48,13 +48,14 @@ export default function SyslogPage() {
   const [search, setSearch] = useState('');
   const [selectedSeverity, setSelectedSeverity] = useState<string | undefined>(undefined);
   const [selectedHost, setSelectedHost] = useState<string>('');
+  const [selectedApp, setSelectedApp] = useState<string>('');
   const [rangeMinutes, setRangeMinutes] = useState<number>(DEFAULT_RANGE);
   const [liveEnabled, setLiveEnabled] = useState(false);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('timestamp');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
 
-  // Search, host, severity and time range are applied by the server, so the
+  // Search, host, app, severity and time range are applied by the server, so the
   // search reaches every stored message in the range, not just one page.
   const debouncedSearch = useDebouncedValue(search.trim(), 300);
   const {
@@ -63,6 +64,7 @@ export default function SyslogPage() {
   } = useSyslog({
     severity: selectedSeverity,
     hostname: selectedHost || undefined,
+    app: selectedApp || undefined,
     search: debouncedSearch || undefined,
     minutes: rangeMinutes,
     pageSize: PAGE_SIZE,
@@ -78,6 +80,11 @@ export default function SyslogPage() {
     if (selectedHost) names.add(selectedHost);
     return Array.from(names).sort();
   }, [sources, selectedHost]);
+  const apps = useMemo(() => {
+    const names = new Set((sources?.apps ?? []).map((a) => a.app_name).filter(Boolean));
+    if (selectedApp) names.add(selectedApp);
+    return Array.from(names).sort();
+  }, [sources, selectedApp]);
 
   // Key every message once, then filter + sort.
   const keyed = useMemo(() => {
@@ -99,6 +106,7 @@ export default function SyslogPage() {
       if (sortKey === 'timestamp') cmp = a.timestamp.localeCompare(b.timestamp);
       else if (sortKey === 'severity') cmp = a.severity - b.severity;
       else if (sortKey === 'hostname') cmp = a.hostname.localeCompare(b.hostname);
+      else if (sortKey === 'app') cmp = (a.app_name || '').localeCompare(b.app_name || '');
       return sortDir === 'asc' ? cmp : -cmp;
     });
   }, [keyed, sortKey, sortDir]);
@@ -108,14 +116,16 @@ export default function SyslogPage() {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortKey(key);
-      setSortDir(key === 'severity' ? 'asc' : 'desc');
+      setSortDir(key === 'severity' || key === 'app' ? 'asc' : 'desc');
     }
   }
 
   const sortOf = (key: SortKey) => (sortKey === key ? sortDir : 'none');
-  const hasFilters = Boolean(search || selectedSeverity !== undefined || selectedHost || rangeMinutes !== DEFAULT_RANGE);
+  const hasFilters = Boolean(
+    search || selectedSeverity !== undefined || selectedHost || selectedApp || rangeMinutes !== DEFAULT_RANGE,
+  );
   const resetFilters = () => {
-    setSearch(''); setSelectedSeverity(undefined); setSelectedHost(''); setRangeMinutes(DEFAULT_RANGE);
+    setSearch(''); setSelectedSeverity(undefined); setSelectedHost(''); setSelectedApp(''); setRangeMinutes(DEFAULT_RANGE);
   };
   const asOf = formatAsOf(dataUpdatedAt);
   const loadedCount = messages?.length ?? 0;
@@ -150,6 +160,7 @@ export default function SyslogPage() {
                   timestamp: m.timestamp,
                   severity: SEVERITY_LABELS[m.severity] ?? m.severity,
                   hostname: m.hostname,
+                  app: m.app_name,
                   message: m.message,
                 }))}
                 filename="syslog"
@@ -157,6 +168,7 @@ export default function SyslogPage() {
                   { key: 'timestamp', label: 'Timestamp' },
                   { key: 'severity', label: 'Severity' },
                   { key: 'hostname', label: 'Hostname' },
+                  { key: 'app', label: 'App' },
                   { key: 'message', label: 'Message' },
                 ]}
               />
@@ -165,15 +177,15 @@ export default function SyslogPage() {
         }
       />
 
-      <SyslogLiveTail enabled={liveEnabled} severity={selectedSeverity} />
+      <SyslogLiveTail enabled={liveEnabled} severity={selectedSeverity} app={selectedApp || undefined} />
 
       {/* Filters */}
-      <div role="search" aria-label="Filter log messages" className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_180px_180px_180px]">
+      <div role="search" aria-label="Filter log messages" className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,1fr)_170px_180px_170px_170px]">
         <Field label="Search">
           <SearchInput
             value={search}
             onValueChange={setSearch}
-            placeholder="Message text…"
+            placeholder="Message text or app…"
           />
         </Field>
         <Field label="Time range">
@@ -191,6 +203,17 @@ export default function SyslogPage() {
             <option value="">All hosts</option>
             {hosts.map((h) => (
               <option key={h} value={h}>{h}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field
+          label="App"
+          hint={sources?.apps_truncated ? `First ${sources.apps.length} apps by name; narrow the time range to see others.` : undefined}
+        >
+          <Select value={selectedApp} onChange={(e) => setSelectedApp(e.target.value)}>
+            <option value="">All apps</option>
+            {apps.map((a) => (
+              <option key={a} value={a}>{a}</option>
             ))}
           </Select>
         </Field>
@@ -261,6 +284,7 @@ export default function SyslogPage() {
                   <Th className="w-[1%]" sort={sortOf('timestamp')} onSort={() => toggleSort('timestamp')}>Time</Th>
                   <Th className="w-[1%]" sort={sortOf('severity')} onSort={() => toggleSort('severity')}>Severity</Th>
                   <Th className="w-[1%]" sort={sortOf('hostname')} onSort={() => toggleSort('hostname')}>Host</Th>
+                  <Th className="w-[1%] max-[759px]:hidden" sort={sortOf('app')} onSort={() => toggleSort('app')}>App</Th>
                   <Th>Message</Th>
                 </Tr>
               </THead>
@@ -272,6 +296,7 @@ export default function SyslogPage() {
                       <Td><Skeleton className="h-3.5 w-20" /></Td>
                       <Td><Skeleton className="h-3.5 w-14" /></Td>
                       <Td><Skeleton className="h-3.5 w-24" /></Td>
+                      <Td className="max-[759px]:hidden"><Skeleton className="h-3.5 w-16" /></Td>
                       <Td><Skeleton className="h-3.5 w-full" /></Td>
                     </Tr>
                   ))}
@@ -305,6 +330,21 @@ export default function SyslogPage() {
                             {msg.hostname || '—'}
                           </Link>
                         </Td>
+                        <Td className="whitespace-nowrap font-mono text-meta max-[759px]:hidden">
+                          {msg.app_name ? (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedApp(msg.app_name)}
+                              aria-label={`Show only messages from ${msg.app_name}`}
+                              title={`Show only messages from ${msg.app_name}`}
+                              className="max-w-[160px] truncate rounded-ng-sm text-left text-fg-2 hover:text-accent"
+                            >
+                              {msg.app_name}
+                            </button>
+                          ) : (
+                            <span className="text-fg-3">—</span>
+                          )}
+                        </Td>
                         <Td className="w-full max-w-0 max-[759px]:min-w-[280px]">
                           <span className="flex min-w-0 items-center gap-2">
                             <span className="truncate font-mono text-meta text-fg" title={msg.message}>{msg.message}</span>
@@ -323,7 +363,7 @@ export default function SyslogPage() {
                       </Tr>
                       {isExpanded && (
                         <tr id={detailId} className="border-b border-border bg-bg">
-                          <td colSpan={5} className="px-4 py-3">
+                          <td colSpan={6} className="px-4 py-3">
                             <pre className="whitespace-pre-wrap wrap-break-word font-mono text-meta leading-relaxed text-fg">{msg.message}</pre>
                             <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1.5 text-meta">
                               <DetailItem term="time" value={time.full} />

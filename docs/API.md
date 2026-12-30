@@ -323,8 +323,8 @@ Changes are audited (`site.create`, `site.rename`, `site.delete`). An unknown
 |---|---|---|
 | GET | `/integrations` | All integration instances with latest status |
 | GET | `/integrations/{id}` | Detail with snapshot data |
-| GET | `/syslog` | Query syslog messages, newest first: `search`, `hostname` (exact sender), `host_id`, `severity` (this or worse), `hours` (1–720, default 24) or `minutes` (1–43200), `limit` (1–1000); page back with `before` = the `timestamp` of the last message received and `skip` = how many received messages carry exactly that timestamp (lines of one agent push share it) |
-| GET | `/syslog/sources` | `{sources, truncated}`: hostnames that sent syslog in `hours` or `minutes`, with `host_id` and message count; at most 5000 by name, `truncated` when more exist |
+| GET | `/syslog` | Query syslog messages, newest first: `search` (message text and app name), `hostname` (exact sender), `app` (exact app name), `host_id`, `severity` (this or worse), `hours` (1–720, default 24) or `minutes` (1–43200), `limit` (1–1000); page back with `before` = the `timestamp` of the last message received and `skip` = how many received messages carry exactly that timestamp (lines of one agent push share it) |
+| GET | `/syslog/sources` | `{sources, truncated, apps, apps_truncated}`: hostnames that sent syslog in `hours` or `minutes`, with `host_id` and message count, at most 5000 by name; app names with message count, at most 500 by name; `truncated`/`apps_truncated` when more exist |
 | GET | `/syslog/stats` | Log overview statistics |
 | GET | `/syslog/intelligence` | Patterns, noise, bursts |
 | GET | `/topology` | Topology graph: `nodes` (with state and `site_id`, the effective site) and `edges` |

@@ -26,7 +26,7 @@ from models.audit import AuditLog
 from models.base import get_db
 from models.incident import Incident, IncidentEvent
 from models.integration import IntegrationConfig, Snapshot
-from services.clickhouse_client import query as ch_query, query_syslog_messages, syslog_sources
+from services.clickhouse_client import query as ch_query, query_syslog_messages, syslog_apps, syslog_sources
 from ratelimit import rate_limit
 from services import ping as ping_svc
 from services import snapshot as snap_svc
@@ -2355,8 +2355,9 @@ async def query_syslog(
     _key: ApiKey = Depends(require_api_key),
     host_id: int = Query(None, description="Filter by host ID"),
     hostname: str = Query(None, max_length=255, description="Exact sender hostname"),
+    app: str = Query(None, max_length=255, description="Exact program name (syslog app name)"),
     severity: int = Query(None, ge=0, le=7, description="Max severity (0=emergency, 7=debug)"),
-    search: str = Query(None, max_length=500, description="Full-text search"),
+    search: str = Query(None, max_length=500, description="Search in message text and program name"),
     hours: int = Query(24, ge=1, le=720),
     minutes: int = Query(None, ge=1, le=43200, description="Time range in minutes; overrides hours"),
     before: datetime = Query(
@@ -2375,6 +2376,7 @@ async def query_syslog(
         skip=skip,
         max_severity=severity,
         hostname=hostname or "",
+        app=app or "",
         host_id=host_id,
         q=search or "",
         limit=limit,
@@ -2400,20 +2402,24 @@ async def query_syslog(
     ]
 
 
-@router.get("/syslog/sources", summary="Hostnames that sent syslog in a time range")
+@router.get("/syslog/sources", summary="Hostnames and programs that sent syslog in a time range")
 async def list_syslog_sources(
     db: AsyncSession = Depends(get_db),
     _key: ApiKey = Depends(require_api_key),
     hours: int = Query(24, ge=1, le=720),
     minutes: int = Query(None, ge=1, le=43200, description="Time range in minutes; overrides hours"),
 ):
-    rows, truncated = await syslog_sources(_syslog_since(hours, minutes))
+    since = _syslog_since(hours, minutes)
+    rows, truncated = await syslog_sources(since)
+    apps, apps_truncated = await syslog_apps(since)
     return {
         "sources": [
             {"hostname": r["hostname"], "host_id": r["host_id"] or None, "messages": int(r["messages"])}
             for r in rows
         ],
         "truncated": truncated,
+        "apps": [{"app_name": r["app_name"], "messages": int(r["messages"])} for r in apps],
+        "apps_truncated": apps_truncated,
     }
 
 
