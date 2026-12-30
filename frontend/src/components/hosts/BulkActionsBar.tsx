@@ -12,7 +12,7 @@ import { hasSeveralSites, useSites } from '@/hooks/queries/useSites';
 import { ApiError, apiErrorMessage, del, patch } from '@/lib/api';
 import { useToastStore } from '@/stores/toast';
 import {
-  bulkUpdatesFor, describeBulkResult, type BulkAction, type BulkReport, type BulkResponse, type BulkUpdates,
+  bulkDeleteConfirm, bulkUpdatesFor, describeBulkResult, type BulkAction, type BulkReport, type BulkResponse, type BulkUpdates,
 } from './bulk';
 import { CHECK_TYPES } from './hostForm';
 import { probeOptionLabel, type ProbeAgent } from './probes';
@@ -68,8 +68,7 @@ export function BulkActionsBar({ ids, names, onClear, onReport }: BulkActionsBar
 
   async function runDelete() {
     const ok = await confirm({
-      title: `Delete ${n} host${n === 1 ? '' : 's'}?`,
-      description: 'Monitoring stops and the hosts are removed from Nodeglow. This cannot be undone.',
+      ...bulkDeleteConfirm(ids, names),
       confirmLabel: 'Delete',
       variant: 'danger',
     });

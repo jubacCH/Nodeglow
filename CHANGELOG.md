@@ -18,6 +18,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   on the overview, above the critical limit (default 95 %) a critical incident
   opens and is notified, resolved once the volume stays below the limit again
   ([Agent disks](docs/OPERATIONS.md#agent-disks)).
+- A host can be deleted from its own page: "Delete" in the header asks
+  once, naming the host, and warns when an integration may add it again on
+  its next sync or when an agent keeps running on it. The bulk delete on the
+  hosts list now names up to five selected hosts in its confirm dialog.
 
 ### Fixed
 - An HTTP(S) host added with a URL (`https://…`) can be edited and saved
