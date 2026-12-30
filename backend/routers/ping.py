@@ -3,7 +3,7 @@ import asyncio
 import ipaddress
 import json
 import socket
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -469,29 +469,66 @@ async def api_search_hosts(q: str = "", db: AsyncSession = Depends(get_db)):
 
 # ── Port Discovery ────────────────────────────────────────────────────────────
 
+def _port_dict(p: DiscoveredPort) -> dict:
+    return {
+        "id": p.id, "port": p.port, "protocol": p.protocol,
+        "service": p.service, "status": p.status,
+        "has_ssl": p.has_ssl, "ssl_issuer": p.ssl_issuer,
+        "ssl_subject": p.ssl_subject, "ssl_expiry_days": p.ssl_expiry_days,
+        "ssl_expiry_date": p.ssl_expiry_date, "ssl_status": p.ssl_status,
+        "first_seen": iso(p.first_seen),
+        "last_seen": iso(p.last_seen),
+        "last_open": p.last_open,
+    }
+
+
+def _next_port_scan(sched=None) -> datetime | None:
+    """When the scheduled port discovery runs next on this node.
+
+    None when no scan is due here: the scheduler is stopped, or paused as on
+    an HA standby (APScheduler's ``running`` is also true while paused, and a
+    paused job keeps a frozen ``next_run_time``), or the time already passed.
+    """
+    try:
+        from apscheduler.schedulers.base import STATE_RUNNING
+
+        if sched is None:
+            from scheduler import scheduler as sched
+        if sched.state != STATE_RUNNING:
+            return None
+        job = sched.get_job("port_discovery")
+    except Exception:
+        return None
+    next_run = job.next_run_time if job else None
+    if next_run is None or next_run <= datetime.now(timezone.utc):
+        return None
+    return next_run
+
+
 @router.get("/api/{host_id}/discovered-ports")
 async def get_discovered_ports(host_id: int, db: AsyncSession = Depends(get_db)):
-    """Return discovered ports for a host."""
-    if await db.get(PingHost, host_id) is None:
+    """Discovered ports for a host, with when it was last and is next scanned.
+
+    ``scanned_at`` is None until the first scan: then the empty list means
+    "not measured", not "no open ports".
+    """
+    host = await db.get(PingHost, host_id)
+    if host is None:
         return JSONResponse({"error": "Host not found"}, status_code=404)
     ports = (await db.execute(
         select(DiscoveredPort)
         .where(DiscoveredPort.host_id == host_id)
         .order_by(DiscoveredPort.port)
     )).scalars().all()
-    return [
-        {
-            "id": p.id, "port": p.port, "protocol": p.protocol,
-            "service": p.service, "status": p.status,
-            "has_ssl": p.has_ssl, "ssl_issuer": p.ssl_issuer,
-            "ssl_subject": p.ssl_subject, "ssl_expiry_days": p.ssl_expiry_days,
-            "ssl_expiry_date": p.ssl_expiry_date, "ssl_status": p.ssl_status,
-            "first_seen": iso(p.first_seen),
-            "last_seen": iso(p.last_seen),
-            "last_open": p.last_open,
-        }
-        for p in ports
-    ]
+    # The job skips disabled hosts and hosts in maintenance (manual flag or an
+    # active window), so promise no next scan for them.
+    from services.maintenance import is_in_maintenance, load_windows
+    skipped = not host.enabled or is_in_maintenance(host, windows=await load_windows(db))
+    return {
+        "scanned_at": iso(host.ports_scanned_at),
+        "next_scan_at": None if skipped else iso(_next_port_scan()),
+        "ports": [_port_dict(p) for p in ports],
+    }
 
 
 def _reset_port_streaks(host_id: int) -> None:
@@ -618,6 +655,7 @@ async def trigger_port_scan(host_id: int, db: AsyncSession = Depends(get_db)):
 
     from services.port_discovery import discover_ports_for_host
     await discover_ports_for_host(db, host)
+    await db.refresh(host)
 
     # Return updated ports
     ports = (await db.execute(
@@ -627,17 +665,6 @@ async def trigger_port_scan(host_id: int, db: AsyncSession = Depends(get_db)):
     )).scalars().all()
     return {
         "ok": True,
-        "ports": [
-            {
-                "id": p.id, "port": p.port, "protocol": p.protocol,
-                "service": p.service, "status": p.status,
-                "has_ssl": p.has_ssl, "ssl_issuer": p.ssl_issuer,
-                "ssl_subject": p.ssl_subject, "ssl_expiry_days": p.ssl_expiry_days,
-                "ssl_expiry_date": p.ssl_expiry_date, "ssl_status": p.ssl_status,
-                "first_seen": iso(p.first_seen),
-                "last_seen": iso(p.last_seen),
-                "last_open": p.last_open,
-            }
-            for p in ports
-        ],
+        "scanned_at": iso(host.ports_scanned_at),
+        "ports": [_port_dict(p) for p in ports],
     }

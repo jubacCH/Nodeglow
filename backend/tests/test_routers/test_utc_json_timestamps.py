@@ -32,7 +32,7 @@ async def test_discovered_ports_carry_utc_zone():
         host_id = await _seed_port(sf)
         resp = await client.get(f"/hosts/api/{host_id}/discovered-ports")
     assert resp.status_code == 200
-    port = resp.json()[0]
+    port = resp.json()["ports"][0]
     assert port["first_seen"] == SEEN_ISO
     assert port["last_seen"] == SEEN_ISO
 

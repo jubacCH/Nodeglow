@@ -14,6 +14,7 @@ import { Table, TableContainer, TBody, Td, Th, THead, Tr } from '@/components/ui
 import { useHostsV1 } from '@/hooks/queries/useHosts';
 import { apiErrorMessage, get, patch, post } from '@/lib/api';
 import { cn, timeAgo } from '@/lib/utils';
+import { portScanEmpty, type PortScanState } from '@/lib/portScan';
 import { useToastStore } from '@/stores/toast';
 import { MetricTile } from './MetricSections';
 import type { ConnectedClient, HostDetailData, PortInfo } from './types';
@@ -178,6 +179,10 @@ interface DiscoveredPort {
   last_open: boolean;
 }
 
+interface DiscoveredPortsResponse extends PortScanState {
+  ports: DiscoveredPort[];
+}
+
 const ORDER: Record<string, number> = { new: 0, monitored: 1, dismissed: 2 };
 
 function MonitoredResult({ ok, label }: { ok: boolean | null; label: string }) {
@@ -192,7 +197,7 @@ export function DiscoveredPortsCard({ host }: { host: HostDetailData }) {
   const toast = useToastStore((s) => s.show);
   const query = useQuery({
     queryKey: ['discovered-ports', host.id],
-    queryFn: () => get<DiscoveredPort[]>(`/hosts/api/${host.id}/discovered-ports`),
+    queryFn: () => get<DiscoveredPortsResponse>(`/hosts/api/${host.id}/discovered-ports`),
   });
   const scan = useMutation({
     mutationFn: () => post(`/hosts/api/${host.id}/scan-ports`),
@@ -209,18 +214,23 @@ export function DiscoveredPortsCard({ host }: { host: HostDetailData }) {
     onError: (e) => toast(apiErrorMessage(e, 'Action failed'), 'error'),
   });
   const detail = host.check_detail ?? {};
-  const open = (query.data ?? []).filter((p) => p.last_open).sort((a, b) => {
+  const open = (query.data?.ports ?? []).filter((p) => p.last_open).sort((a, b) => {
     const ao = Math.min(ORDER[a.status] ?? 0, ORDER[a.ssl_status] ?? 0);
     const bo = Math.min(ORDER[b.status] ?? 0, ORDER[b.ssl_status] ?? 0);
     return ao - bo || a.port - b.port;
   });
+
+  const scannedAt = query.data?.scanned_at ?? null;
+  const empty = portScanEmpty(query.data ?? { scanned_at: null, next_scan_at: null });
 
   return (
     <Card as="section" aria-labelledby="host-dports-title">
       <CardHeader
         title="Discovered ports"
         titleId="host-dports-title"
-        meta={open.length ? `${open.length} open` : undefined}
+        meta={scannedAt
+          ? <time dateTime={scannedAt} title={new Date(scannedAt).toLocaleString()}>{open.length ? `${open.length} open · ` : ''}scanned {timeAgo(scannedAt)}</time>
+          : undefined}
         actions={
           <Button size="sm" variant="ghost" onClick={() => scan.mutate()} loading={scan.isPending}>
             {!scan.isPending && <RefreshCw size={13} aria-hidden="true" />} {scan.isPending ? 'Scanning…' : 'Scan now'}
@@ -231,7 +241,7 @@ export function DiscoveredPortsCard({ host }: { host: HostDetailData }) {
         query={query}
         compact
         isEmpty={() => open.length === 0}
-        empty={<EmptyState compact title="No open ports found" description="Run a scan to discover open ports on this host." />}
+        empty={<EmptyState compact title={empty.title} description={empty.description} />}
       >
         {() => (
           <ul className="space-y-2">

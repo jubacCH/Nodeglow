@@ -24,6 +24,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   hosts list now names up to five selected hosts in its confirm dialog.
 
 ### Fixed
+- "Discovered ports" on a host page no longer says "No open ports found"
+  before any scan ran. Until the first scan it says "Not scanned yet" with
+  the time of the next automatic scan; afterwards the card header shows when
+  the host was last scanned. Hosts with earlier scan results take the time
+  of their newest result on upgrade; the others show "Not scanned yet" until
+  their next scan.
 - Proxmox VE clusters: a node that was offline, or sent no status, when
   Nodeglow first imported it was added as a disabled host, and a disabled host
   silences its alerts: "Node offline" never opened for that node, even when it

@@ -44,6 +44,9 @@ class PingHost(TenantScoped, Base):
     probe_id             = Column(Integer, nullable=True, index=True)
     site_id              = Column(Integer, nullable=True)
     created_at           = Column(DateTime, default=datetime.utcnow)
+    # End of the last port discovery scan (scheduled or "Scan now"); NULL
+    # until the first one, so "no open ports" is never claimed unmeasured.
+    ports_scanned_at     = Column(DateTime, nullable=True)
 
     __table_args__ = (
         tenant_parent_unique("ping_hosts"),
