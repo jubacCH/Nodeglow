@@ -852,6 +852,9 @@ ROUTER_TESTS_ON_PG = [
     # The phase-8 isolation walk (every route, session / API key / header,
     # reference check, walk with AI on) as nodeglow_app with RLS on.
     "tests/test_routers/test_tenant_isolation.py",
+    # System status (#341): the database figures and largest tables are
+    # PostgreSQL-only SQL that the SQLite suite cannot run.
+    "tests/test_routers/test_system_status_ping_stats.py",
     # Phase 9: lifecycle incl. the RLS check for the second tenant,
     # support access, and the purge of every tenant-owned table under RLS.
     "tests/test_features/test_tenancy_lifecycle.py",

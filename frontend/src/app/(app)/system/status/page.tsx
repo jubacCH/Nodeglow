@@ -90,7 +90,8 @@ interface SystemStatus {
     days_until_full: number | null;
     trend: 'stable' | 'normal' | 'warning' | 'critical';
   } | null;
-  top_tables: Array<{ name: string; size: string; rows: number }>;
+  /** rows: null while PostgreSQL has no estimate yet. */
+  top_tables: Array<{ name: string; size: string; rows: number | null }>;
   pool: {
     size?: number;
     checked_in?: number;
@@ -121,8 +122,10 @@ interface SystemStatus {
     ping_stats: {
       checks_1h?: number;
       success_rate?: number;
-      avg_latency?: number;
-      max_latency?: number;
+      avg_latency?: number | null;
+      max_latency?: number | null;
+      /** Set when the ping results could not be read. */
+      error?: string;
     };
     syslog_status: {
       running?: boolean;
@@ -173,6 +176,7 @@ function pctState(pct: number | null | undefined): HealthState | undefined {
 }
 
 function pingState(p: SystemStatus['operational']['ping_stats']): HealthState {
+  if (p.error) return 'down';
   if (!p.checks_1h || p.success_rate == null) return 'unknown';
   if (p.success_rate >= 95) return 'ok';
   if (p.success_rate >= 80) return 'degraded';
@@ -424,7 +428,8 @@ export default function SystemStatusPage() {
                     <ComponentRow
                       name="Ping checks"
                       state={pingState(ops.ping_stats)}
-                      detail={ops.ping_stats.checks_1h ? `${ops.ping_stats.success_rate}% success · ${n(ops.ping_stats.checks_1h)} checks in 1 h` : 'No checks in the last hour'}
+                      detail={ops.ping_stats.error ?? (ops.ping_stats.checks_1h ? `${ops.ping_stats.success_rate}% success · ${n(ops.ping_stats.checks_1h)} checks in 1 h` : 'No checks in the last hour')}
+                      label={ops.ping_stats.error ? 'Not readable' : undefined}
                     />
                     <ComponentRow
                       name="Syslog receiver"
@@ -565,7 +570,7 @@ export default function SystemStatusPage() {
                 <Card as="section" aria-labelledby="h-ops">
                   <CardHeader title="Operations" titleId="h-ops" />
                   <dl>
-                    <StatRow label="Ping latency (avg / max)" value={ops.ping_stats.avg_latency != null ? `${ops.ping_stats.avg_latency} / ${ops.ping_stats.max_latency} ms` : '—'} />
+                    <StatRow label="Ping latency (avg / max)" value={ops.ping_stats.error ? <span className="text-down">Not readable</span> : ops.ping_stats.avg_latency != null ? `${ops.ping_stats.avg_latency} / ${ops.ping_stats.max_latency ?? '—'} ms` : '—'} />
                     <StatRow
                       label="Incidents (open / ack / resolved)"
                       value={ops.incidents.total !== undefined ? (
@@ -607,7 +612,7 @@ export default function SystemStatusPage() {
                             {status.top_tables.slice(0, 5).map((t) => (
                               <li key={t.name} className="flex min-w-0 justify-between gap-3 text-meta">
                                 <span className="truncate font-mono text-fg-2">{t.name}</span>
-                                <span className="num shrink-0 text-fg-3">{t.size} · {t.rows.toLocaleString()} rows</span>
+                                <span className="num shrink-0 text-fg-3">{t.size} · {t.rows != null ? `${t.rows.toLocaleString()} ${t.rows === 1 ? 'row' : 'rows'}` : 'rows not counted yet'}</span>
                               </li>
                             ))}
                           </ul>

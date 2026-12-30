@@ -444,6 +444,31 @@ async def test_logs_paging_returns_every_line_of_one_agent_push(ch):
 # ── Purge of a deleted tenant (phase 9) ───────────────────────────────────
 
 
+async def test_system_status_ping_stats_cover_the_last_hour_of_one_tenant(ch):
+    """System status "Ping checks" (#341): the last hour of the request's
+    tenant, latency over the checks that have one."""
+    from routers.system import _ping_stats_1h
+    tid, other = _tid(), _tid() + 10**6
+    host = random.randint(10**8, 2 * 10**8)
+    now = datetime.utcnow()
+    await ch.insert_ping_checks([
+        {"tenant_id": tid, "timestamp": now - timedelta(minutes=1), "host_id": host,
+         "success": True, "latency_ms": 4.0},
+        {"tenant_id": tid, "timestamp": now - timedelta(minutes=2), "host_id": host,
+         "success": True, "latency_ms": 8.0},
+        {"tenant_id": tid, "timestamp": now - timedelta(minutes=3), "host_id": host,
+         "success": False},
+        {"tenant_id": tid, "timestamp": now - timedelta(hours=2), "host_id": host,
+         "success": True, "latency_ms": 500.0},
+        {"tenant_id": other, "timestamp": now - timedelta(minutes=1), "host_id": host,
+         "success": True, "latency_ms": 900.0},
+    ])
+    with tenant_scope(tid):
+        stats = await _ping_stats_1h()
+    assert stats == {"checks_1h": 3, "success_rate": 66.7,
+                     "avg_latency": 6.0, "max_latency": 8.0}
+
+
 async def test_purge_deletes_every_row_of_one_tenant_and_nothing_else(ch):
     """The tenant purge: a lightweight DELETE per tenant table, confined to the
     tenant; another tenant's rows (same host ids) stay. Tenant ids are unique
