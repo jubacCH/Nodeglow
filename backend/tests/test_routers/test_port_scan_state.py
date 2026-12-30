@@ -1,5 +1,6 @@
 """The discovered ports card tells "not scanned yet" from "no open ports" (#260)."""
-from datetime import datetime
+import json
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from tests.test_routers.conftest import make_client
@@ -60,8 +61,50 @@ async def test_scheduled_scan_records_the_scan_per_host():
     assert [p["port"] for p in body["ports"]] == [22]
 
 
-async def test_disabled_host_has_no_next_scan():
+# The scheduler does not run in tests; pretend the job is scheduled so the
+# per-host checks decide, not the missing job.
+_NEXT_RUN = datetime(2030, 1, 1, 12, 0, 0)
+
+
+async def _next_scan_at(**host_kw):
     async with make_client() as (client, sf):
-        host_id = await _seed_host(sf, enabled=False)
-        resp = await client.get(f"/hosts/api/{host_id}/discovered-ports")
+        host_id = await _seed_host(sf, **host_kw)
+        with patch("routers.ping._next_port_scan", return_value=_NEXT_RUN):
+            resp = await client.get(f"/hosts/api/{host_id}/discovered-ports")
+    assert resp.status_code == 200, resp.text
+    return resp.json()["next_scan_at"]
+
+
+async def test_enabled_host_reports_next_scan():
+    assert await _next_scan_at() == "2030-01-01T12:00:00Z"
+
+
+async def test_disabled_host_has_no_next_scan():
+    assert await _next_scan_at(enabled=False) is None
+
+
+async def test_host_in_manual_maintenance_has_no_next_scan():
+    assert await _next_scan_at(maintenance=True) is None
+
+
+async def test_expired_manual_maintenance_reports_next_scan():
+    past = datetime.utcnow() - timedelta(hours=1)
+    assert await _next_scan_at(maintenance=True, maintenance_until=past) == "2030-01-01T12:00:00Z"
+
+
+async def test_host_in_maintenance_window_has_no_next_scan():
+    from models.maintenance import MaintenanceWindow
+
+    async with make_client() as (client, sf):
+        host_id = await _seed_host(sf)
+        now = datetime.utcnow()
+        async with sf() as db:
+            db.add(MaintenanceWindow(name="Firmware update", kind="once",
+                                     starts_at=now - timedelta(minutes=30),
+                                     ends_at=now + timedelta(minutes=30),
+                                     host_ids=json.dumps([host_id])))
+            await db.commit()
+        with patch("routers.ping._next_port_scan", return_value=_NEXT_RUN):
+            resp = await client.get(f"/hosts/api/{host_id}/discovered-ports")
+    assert resp.status_code == 200, resp.text
     assert resp.json()["next_scan_at"] is None

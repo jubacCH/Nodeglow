@@ -508,10 +508,13 @@ async def get_discovered_ports(host_id: int, db: AsyncSession = Depends(get_db))
         .where(DiscoveredPort.host_id == host_id)
         .order_by(DiscoveredPort.port)
     )).scalars().all()
+    # The job skips disabled hosts and hosts in maintenance (manual flag or an
+    # active window), so promise no next scan for them.
+    from services.maintenance import is_in_maintenance, load_windows
+    skipped = not host.enabled or is_in_maintenance(host, windows=await load_windows(db))
     return {
         "scanned_at": iso(host.ports_scanned_at),
-        # Disabled hosts and hosts in maintenance are skipped by the job.
-        "next_scan_at": iso(_next_port_scan()) if host.enabled else None,
+        "next_scan_at": None if skipped else iso(_next_port_scan()),
         "ports": [_port_dict(p) for p in ports],
     }
 
