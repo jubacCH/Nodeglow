@@ -533,8 +533,11 @@ def http_base_url(host: "PingHost", ct: str) -> str:
     """scheme://host[:port] of this host's http/https checks, before options."""
     # Use hostname (FQDN) for HTTP/HTTPS — SSL certs need the domain name
     hostname = host.hostname
-    if hostname.startswith("http://") or hostname.startswith("https://"):
-        return hostname  # a full URL brings its own port
+    # A full URL brings its own port. The scheme is case-insensitive
+    # (RFC 3986), so "HTTPS://..." is a URL too; it is lower-cased here.
+    url_scheme, sep, after = hostname.partition("://")
+    if sep and url_scheme.lower() in ("http", "https"):
+        return f"{url_scheme.lower()}://{after}"
     scheme = "https" if ct == "https" else "http"
     # A hostname may carry a path ("status.example.com/health"): the port
     # goes into the authority only, the rest is reattached after it.

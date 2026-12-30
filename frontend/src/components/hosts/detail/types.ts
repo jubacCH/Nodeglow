@@ -105,6 +105,8 @@ export interface HostDetailData {
   source: string;
   source_detail: string | null;
   latency_threshold_ms: number | null;
+  /** What an empty threshold falls back to; null = no global threshold. */
+  global_latency_threshold_ms?: number | null;
   ssl_expiry_days: number | null;
   mac_address: string | null;
   parent_id: number | null;
