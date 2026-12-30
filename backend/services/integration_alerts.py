@@ -102,8 +102,21 @@ def failed_key(cfg: IntegrationConfig) -> str:
     return f"if:{cfg.id}"
 
 
+def _names_entity(title: str, entity: str) -> bool:
+    """True when the title already names the entity ("kind: name" or a name).
+
+    Many integrations put the name into the title and the entity, which read
+    "Proxy host offline in NPM: a.example – proxy host: a.example". Whole
+    words only, so entity "VM: 1" is not taken as named by "VM 100 stopped".
+    """
+    name = entity.split(": ", 1)[1] if ": " in entity else entity
+    name = name.strip()
+    return bool(name) and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", title) is not None
+
+
 def _alert_title(cfg: IntegrationConfig, alert) -> str:
-    entity = f" – {alert.entity}" if alert.entity else ""
+    # Display only: the dedup key (alert_key) keeps the raw title and entity.
+    entity = f" – {alert.entity}" if alert.entity and not _names_entity(alert.title, alert.entity) else ""
     return f"{cfg.name}: {alert.title}{entity}"[:256]
 
 

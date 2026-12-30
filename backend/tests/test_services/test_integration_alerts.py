@@ -428,3 +428,35 @@ def test_a_collection_error_reads_as_something_to_act_on():
     # NPM's permission error names its "Certificates" items, not a TLS problem.
     npm_denied = "The NPM user may not view: Certificates. Give it at least View permission."
     assert explain_failure(npm_denied) == npm_denied
+
+
+async def test_the_title_does_not_repeat_a_name_it_already_carries(db):
+    # NPM, 2026-12-30: "npm: Proxy host offline in NPM: ok2.example.test –
+    # proxy host: ok2.example.test". The entity stays part of the dedup key.
+    cfg = await _cfg(db)
+    offline = {"title": "Proxy host offline in NPM: ok2.example.test",
+               "entity": "proxy host: ok2.example.test"}
+    for _ in range(2):
+        await _ok(db, cfg, offline, DISK)
+    titles = sorted(i.title for i in await _incidents(db))
+    assert titles == ["nas: Disk error – Slot 3", "nas: Proxy host offline in NPM: ok2.example.test"]
+
+
+@pytest.mark.parametrize("title, entity, expected", [
+    ("Zone a.ch is pending", "zone: a.ch", "x: Zone a.ch is pending"),
+    ("Deployment replicas not ready", "deployment: ns/web", "x: Deployment replicas not ready – deployment: ns/web"),
+    ("Server web is not running", "server:42", "x: Server web is not running – server:42"),
+    ("Disk error", "Slot 3", "x: Disk error – Slot 3"),
+    ("Slot 3 failed", "Slot 3", "x: Slot 3 failed"),
+    ("Disk error", "", "x: Disk error"),
+])
+def test_alert_title_drops_only_an_entity_the_title_names(title, entity, expected):
+    cfg = type("Cfg", (), {"name": "x"})()
+    alert = Alert(severity="warning", title=title, entity=entity)
+    assert ia._alert_title(cfg, alert) == expected
+
+
+def test_alert_title_matches_the_entity_name_as_whole_words_only():
+    cfg = type("Cfg", (), {"name": "x"})()
+    alert = Alert(severity="warning", title="VM 100 stopped", entity="VM: 1")
+    assert ia._alert_title(cfg, alert) == "x: VM 100 stopped – VM: 1"
