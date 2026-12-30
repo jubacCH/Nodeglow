@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { FileText, Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { FileText, Pencil, RefreshCw } from 'lucide-react';
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Button, IconButton, buttonClasses } from '@/components/ui/Button';
@@ -21,6 +21,7 @@ import { useToastStore } from '@/stores/toast';
 import { HostStatePill } from '@/components/hosts/HostStatePill';
 import { HostFormModal } from '@/components/hosts/HostFormModal';
 import { hostDeleteConfirm } from '@/components/hosts/bulk';
+import { HostDeleteButton } from '@/components/hosts/HostDeleteButton';
 import { HostTimeline } from '@/components/hosts/HostTimeline';
 import { normalizeHostState } from '@/components/hosts/hostState';
 import { probeById, type ProbeAgent } from '@/components/hosts/probes';
@@ -67,9 +68,10 @@ export default function HostDetailPage() {
 
   const crumbs = [{ label: 'Hosts', href: '/hosts' }, { label: host?.name ?? `Host #${hostId}` }];
 
-  // A failed or 404 request must not render an empty host page.
-  if (!hostQuery.isLoading && !host && hostQuery.isError) {
-    const notFound = hostQuery.error instanceof ApiError && hostQuery.error.status === 404;
+  // A failed or 404 request must not render an empty host page. A 404 wins
+  // over cached data too: after a delete, Back must not show the stale host.
+  const notFound = hostQuery.error instanceof ApiError && hostQuery.error.status === 404;
+  if (!hostQuery.isLoading && hostQuery.isError && (!host || notFound)) {
     return (
       <div>
         <Breadcrumbs items={crumbs} />
@@ -112,6 +114,11 @@ export default function HostDetailPage() {
       }
     }
     toast(`Deleted ${host.name}.`, 'success');
+    // Mark this host's data stale without refetching it now (that would 404
+    // while the page is still mounted): Back then reloads and shows "not found".
+    for (const key of ['host', 'host-history', 'host-timeline', 'host-incidents']) {
+      qc.invalidateQueries({ queryKey: [key, hostId], refetchType: 'none' });
+    }
     router.push('/hosts');
     qc.invalidateQueries({ queryKey: ['hosts-v1'] });
     qc.invalidateQueries({ queryKey: ['hosts'] });
@@ -157,9 +164,7 @@ export default function HostDetailPage() {
               <IconButton aria-label="Refresh" variant="secondary" onClick={refresh} disabled={hostQuery.isFetching}>
                 <RefreshCw size={15} aria-hidden="true" className={hostQuery.isFetching ? 'animate-spin' : undefined} />
               </IconButton>
-              <Button variant="danger" onClick={deleteHost} loading={deleting}>
-                <Trash2 size={14} aria-hidden="true" /> Delete
-              </Button>
+              <HostDeleteButton onClick={deleteHost} loading={deleting} />
             </>
           )
         }
