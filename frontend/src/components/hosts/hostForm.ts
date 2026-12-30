@@ -54,9 +54,19 @@ function isHttpUrl(raw: string): boolean {
   }
 }
 
-/** Hint under the address field: HTTP(S) checks also take a URL. */
+/**
+ * True if every check part is http or https. Only then may the address be a
+ * URL: ping, TCP and DNS checks use the address as written and cannot
+ * resolve a URL, so a mixed host (e.g. "icmp,https") needs the bare host.
+ */
+export function onlyHttpChecks(checkType: string | null | undefined): boolean {
+  const parts = (checkType ?? '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+  return parts.length > 0 && parts.every((t) => t === 'http' || t === 'https');
+}
+
+/** Hint under the address field: hosts with only HTTP(S) checks also take a URL. */
 export function hostnameHint(checkType: string): string {
-  return hasHttpCheck(checkType) ? 'Hostname, IP or URL (http:// or https://)' : 'FQDN or IP address, without protocol';
+  return onlyHttpChecks(checkType) ? 'Hostname, IP or URL (http:// or https://)' : 'FQDN or IP address, without protocol';
 }
 
 /**
@@ -83,8 +93,10 @@ export function validateHostForm(v: HostFormValues, mode: 'add' | 'edit'): HostF
   else if (host.length > 253) e.hostname = 'Use at most 253 characters.';
   else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(host)) {
     // HTTP(S) checks take a full URL (the backend requests it as written);
-    // every other check needs the bare host.
-    if (!hasHttpCheck(v.check_type)) e.hostname = 'Enter the host only, without http:// or another protocol.';
+    // every other check needs the bare host, also next to an HTTP check.
+    if (hasHttpCheck(v.check_type) && !onlyHttpChecks(v.check_type)) {
+      e.hostname = 'Ping, TCP and DNS checks need the bare host, without http://; set the path in the HTTP options.';
+    } else if (!hasHttpCheck(v.check_type)) e.hostname = 'Enter the host only, without http:// or another protocol.';
     else if (!isHttpUrl(host)) e.hostname = 'Enter a URL starting with http:// or https://, without spaces.';
   } else if (!HOSTNAME.test(host)) e.hostname = 'Only letters, digits, dots, hyphens and colons; no spaces or slashes.';
   if (mode === 'add') {

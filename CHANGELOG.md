@@ -22,8 +22,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
 ### Fixed
 - An HTTP(S) host added with a URL (`https://…`) can be edited and saved
   again: the edit form refused the URL it was created with, and its hint
-  asked for the address "without protocol". For HTTP(S) checks the form now
-  takes a hostname, IP or URL. An empty latency threshold shows the global
+  asked for the address "without protocol". When all of a host's checks are
+  HTTP(S), the form now takes a hostname, IP or URL; a host that also runs a
+  ping, TCP or DNS check keeps the bare host, which those checks need. An empty latency threshold shows the global
   value it falls back to ("Global: 300 ms") or "No threshold", instead of a
   grey 200 that was never in effect; the host's Details card names it too.
 - The latency chart on a host page no longer draws its time labels on top

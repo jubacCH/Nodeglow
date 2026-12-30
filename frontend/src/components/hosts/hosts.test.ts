@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   hostStateRank, hostStatusProp, normalizeHostState, observedText, reasonText, stateFromLegacyParam,
 } from './hostState';
-import { EMPTY_HOST_FORM, hasErrors, hostnameHint, latencyPlaceholder, validateHostForm } from './hostForm';
+import { EMPTY_HOST_FORM, hasErrors, hostnameHint, latencyPlaceholder, onlyHttpChecks, validateHostForm } from './hostForm';
 import { thresholdFact } from './detail/MetricSections';
 import { bulkUpdatesFor, describeBulkResult } from './bulk';
 import { withGaps } from './detail/latency';
@@ -71,7 +71,7 @@ describe('host form validation', () => {
   });
 
   it('takes a URL for HTTP(S) checks, as the check requests it (#259)', () => {
-    for (const check_type of ['http', 'https', 'icmp,https']) {
+    for (const check_type of ['http', 'https', 'http,https']) {
       expect(validateHostForm({ ...ok, check_type, hostname: 'http://192.0.2.10/' }, 'edit').hostname).toBeUndefined();
       expect(validateHostForm({ ...ok, check_type, hostname: 'https://x.example:8443/health' }, 'add').hostname).toBeUndefined();
       expect(validateHostForm({ ...ok, check_type, hostname: 'ftp://x.example' }, 'edit').hostname).toMatch(/http:\/\/ or https:\/\//);
@@ -80,9 +80,21 @@ describe('host form validation', () => {
     expect(validateHostForm({ ...ok, check_type: 'tcp', hostname: 'http://x.example' }, 'edit').hostname).toMatch(/without http/);
   });
 
+  it('needs the bare host when an HTTP check runs next to ping, TCP or DNS (#259)', () => {
+    // Those checks use the address as written and cannot resolve a URL.
+    for (const check_type of ['icmp,https', 'http,tcp:443', 'dns,http']) {
+      expect(validateHostForm({ ...ok, check_type, hostname: 'https://x.example/health' }, 'edit').hostname).toMatch(/bare host/);
+      expect(validateHostForm({ ...ok, check_type, hostname: 'x.example' }, 'edit').hostname).toBeUndefined();
+    }
+    expect(onlyHttpChecks('http, https')).toBe(true);
+    expect(onlyHttpChecks('icmp,https')).toBe(false);
+    expect(onlyHttpChecks('')).toBe(false);
+  });
+
   it('words the address hint after the check type (#259)', () => {
     expect(hostnameHint('https')).toMatch(/URL/);
-    expect(hostnameHint('icmp,http')).toMatch(/URL/);
+    expect(hostnameHint('http,https')).toMatch(/URL/);
+    expect(hostnameHint('icmp,http')).toMatch(/without protocol/);
     expect(hostnameHint('icmp')).toMatch(/without protocol/);
   });
 

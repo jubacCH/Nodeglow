@@ -13,7 +13,7 @@ import {
 import type { HttpOptions } from '@/types';
 import { HttpOptionsFields } from './HttpOptionsFields';
 import {
-  CHECK_TYPES, EMPTY_HOST_FORM, hasErrors, hostnameHint, latencyPlaceholder, validateHostForm,
+  CHECK_TYPES, EMPTY_HOST_FORM, hasErrors, hostnameHint, latencyPlaceholder, onlyHttpChecks, validateHostForm,
   type HostFormErrors, type HostFormValues,
 } from './hostForm';
 import { probeOptionLabel, type ProbeAgent } from './probes';
@@ -160,7 +160,7 @@ export function HostFormModal({ open, onClose, mode, host, initialHostname, onSa
               autoComplete="off"
               spellCheck={false}
               className="font-mono"
-              placeholder={isHttp ? 'https://server.example.com' : 'server.example.com'}
+              placeholder={onlyHttpChecks(form.check_type) ? 'https://server.example.com' : 'server.example.com'}
               value={form.hostname}
               onChange={(e) => set('hostname', e.target.value)}
             />
