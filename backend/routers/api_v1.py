@@ -1138,6 +1138,9 @@ async def update_host(
         if host_err:
             raise HTTPException(400, host_err)
         body["hostname"] = hostname
+        if hostname != host.hostname:
+            from utils.ping import address_after_hostname_edit
+            host.ip_address = address_after_hostname_edit(hostname)
     if "http_options" in body:
         body["http_options"] = http_opts.dump(await _http_options_from_body(body))
     if "probe_id" in body and body["probe_id"] is not None:

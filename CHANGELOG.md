@@ -36,7 +36,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   collection, while the integration was collecting from it. A standalone
   node now gets the address of the integration's URL (when that is an IP
   address), cluster nodes the address each reports in `/cluster/status`.
-  Nodes imported earlier get their address on the next collection.
+  Nodes imported earlier get their address on the next collection. The
+  address only fills a blank: an address set on the node host stays, so a
+  node that reports an address Nodeglow cannot reach can be corrected by
+  hand.
 - A refused login or permission of Home Assistant, phpIPAM or NUT no longer
   ends with "No connection. Check the address …" on the integrations page
   and in its incident. Only a refused connection gets that hint now.

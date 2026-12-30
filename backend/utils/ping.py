@@ -571,6 +571,22 @@ def https_target(host: "PingHost") -> tuple[str, int] | None:
     return parts.hostname, port or 443
 
 
+def address_after_hostname_edit(hostname: str) -> str | None:
+    """The ``ip_address`` a host gets when its "Hostname or IP" is edited.
+
+    Network checks ping ``ip_address`` before ``hostname``, and nothing in
+    the host form shows or edits ``ip_address``. Left as it was, the address
+    an integration or the DNS pass stored there kept being pinged after the
+    operator entered another target. An IP literal is the address itself; a
+    name clears it, so the DNS pass resolves the new name.
+    """
+    value = (hostname or "").strip().strip("[]")
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return None
+
+
 async def _check_single(host: "PingHost", ct: str) -> tuple[bool, float | None]:
     """Run a single check type for the given host.
 

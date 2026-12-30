@@ -723,10 +723,21 @@ async def import_proxmox_hosts(cluster_name: str, data: dict, db,
             # read as down on NAT hairpin, and one whose name sits behind a CDN
             # read as *up* because the CDN edge answered the ping. A false green
             # on a monitoring product is the worse half of that.
-            if host.source == "proxmox" and g.get("ip") and host.ip_address != g["ip"]:
+            #
+            # A node is different: the address it reports in /cluster/status
+            # is what its name resolves to on the node, which says nothing
+            # about whether it answers from here (NAT, a separate cluster
+            # network). It only fills a blank, and not once the operator has
+            # given the node host another target ("Hostname or IP"): what
+            # they entered stays.
+            keep_stored = bool(g.get("_is_node")
+                               and (host.ip_address or host.hostname != hostname))
+            if (host.source == "proxmox" and g.get("ip") and host.ip_address != g["ip"]
+                    and not keep_stored):
                 logger.info(
-                    "Proxmox address: %s %s → %s (guest config)",
+                    "Proxmox address: %s %s → %s (%s)",
                     host.name, host.ip_address or "unset", g["ip"],
+                    "node" if g.get("_is_node") else "guest config",
                 )
                 host.ip_address = g["ip"]
                 changed = True
