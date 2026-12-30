@@ -148,6 +148,9 @@ describe('delete confirm text', () => {
     const pve = hostDeleteConfirm({ name: 'vm-1', source: 'proxmox' });
     expect(pve.title).toBe('Delete host “vm-1”?');
     expect(pve.description).toContain('Proxmox may add it again on its next sync');
+    const scanned = hostDeleteConfirm({ name: '10.0.0.5', source: 'scanner' }).description;
+    expect(scanned).toContain('subnet scanner may add it again on its next scan');
+    expect(scanned).toContain('Auto-add is off');
     expect(hostDeleteConfirm({ name: 'srv', source: 'agent', agent: { agent_id: 3 } }).description).toContain('agent on it keeps running');
   });
 });

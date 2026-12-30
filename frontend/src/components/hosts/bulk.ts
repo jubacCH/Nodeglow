@@ -96,6 +96,9 @@ export function hostDeleteConfirm(host: { name: string; source?: string | null; 
   const parts = ['Monitoring stops and the host is removed from Nodeglow. This cannot be undone.'];
   const synced = host.source ? SYNCED_SOURCES[host.source] : undefined;
   if (synced) parts.push(`${synced} may add it again on its next sync unless it is removed there too.`);
+  if (host.source === 'scanner') {
+    parts.push('The subnet scanner may add it again on its next scan unless Auto-add is off for that scan schedule.');
+  }
   if (host.agent) parts.push('The agent on it keeps running; uninstall it from the agent page.');
   return { title: `Delete host “${host.name}”?`, description: parts.join(' ') };
 }
