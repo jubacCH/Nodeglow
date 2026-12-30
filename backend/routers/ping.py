@@ -3,7 +3,7 @@ import asyncio
 import ipaddress
 import json
 import socket
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import List
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -482,15 +482,27 @@ def _port_dict(p: DiscoveredPort) -> dict:
     }
 
 
-def _next_port_scan() -> datetime | None:
-    """When the scheduled port discovery runs next (None: not scheduled here,
-    e.g. a standby node, or the scheduler is not running)."""
+def _next_port_scan(sched=None) -> datetime | None:
+    """When the scheduled port discovery runs next on this node.
+
+    None when no scan is due here: the scheduler is stopped, or paused as on
+    an HA standby (APScheduler's ``running`` is also true while paused, and a
+    paused job keeps a frozen ``next_run_time``), or the time already passed.
+    """
     try:
-        from scheduler import scheduler
-        job = scheduler.get_job("port_discovery") if scheduler.running else None
+        from apscheduler.schedulers.base import STATE_RUNNING
+
+        if sched is None:
+            from scheduler import scheduler as sched
+        if sched.state != STATE_RUNNING:
+            return None
+        job = sched.get_job("port_discovery")
     except Exception:
         return None
-    return job.next_run_time if job else None
+    next_run = job.next_run_time if job else None
+    if next_run is None or next_run <= datetime.now(timezone.utc):
+        return None
+    return next_run
 
 
 @router.get("/api/{host_id}/discovered-ports")

@@ -108,3 +108,53 @@ async def test_host_in_maintenance_window_has_no_next_scan():
             resp = await client.get(f"/hosts/api/{host_id}/discovered-ports")
     assert resp.status_code == 200, resp.text
     assert resp.json()["next_scan_at"] is None
+
+
+def _scheduler_with_port_job(next_run_time=None):
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+
+    sched = AsyncIOScheduler()
+    kw = {"next_run_time": next_run_time} if next_run_time else {}
+    sched.add_job(lambda: None, "interval", hours=6, id="port_discovery", **kw)
+    return sched
+
+
+async def test_next_scan_reported_when_scheduler_runs():
+    from routers.ping import _next_port_scan
+
+    sched = _scheduler_with_port_job()
+    sched.start()
+    try:
+        assert _next_port_scan(sched) is not None
+    finally:
+        sched.shutdown(wait=False)
+
+
+async def test_paused_scheduler_reports_no_next_scan():
+    """An HA standby starts its scheduler paused: no job runs on that node."""
+    from routers.ping import _next_port_scan
+
+    sched = _scheduler_with_port_job()
+    sched.start(paused=True)
+    try:
+        assert sched.running  # APScheduler counts a paused scheduler as running
+        assert _next_port_scan(sched) is None
+    finally:
+        sched.shutdown(wait=False)
+
+
+async def test_overdue_next_run_is_not_reported():
+    """A next run time in the past is no promise of a scan."""
+    from datetime import timezone
+    from types import SimpleNamespace
+
+    from apscheduler.schedulers.base import STATE_RUNNING
+
+    from routers.ping import _next_port_scan
+
+    past = datetime.now(timezone.utc) - timedelta(hours=1)
+    sched = SimpleNamespace(
+        state=STATE_RUNNING,
+        get_job=lambda _id: SimpleNamespace(next_run_time=past),
+    )
+    assert _next_port_scan(sched) is None
