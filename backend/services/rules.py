@@ -623,19 +623,29 @@ async def get_source_options(db: AsyncSession) -> list[dict]:
 async def get_fields_for_source(db: AsyncSession, source_type: str, source_id: int | None = None) -> list[dict]:
     """Discover available fields from the latest snapshot of a source."""
     if source_type == "syslog":
+        # A syslog rule counts matching messages; a field has no single
+        # current value, so none is shown (no made-up sample values).
         return [
-            {"path": "message", "value": "log message text", "type": "string"},
-            {"path": "hostname", "value": "source hostname", "type": "string"},
-            {"path": "app_name", "value": "application name", "type": "string"},
-            {"path": "severity", "value": 6, "type": "number"},
+            {"path": "message", "value": None, "type": "string"},
+            {"path": "hostname", "value": None, "type": "string"},
+            {"path": "app_name", "value": None, "type": "string"},
+            {"path": "severity", "value": None, "type": "number"},
         ]
     if source_type == "ping":
-        # Return static ping fields
-        return [
-            {"path": "success", "value": True, "type": "boolean"},
-            {"path": "latency_ms", "value": 12.5, "type": "number"},
-            {"path": "host", "value": "example", "type": "string"},
-        ]
+        # The same data the rule is evaluated against: one host's latest
+        # result, or the aggregate over all hosts when no host is chosen.
+        if source_id:
+            names = [("host", "string"), ("hostname", "string"),
+                     ("success", "boolean"), ("latency_ms", "number")]
+        else:
+            names = [("total_hosts", "number"), ("online", "number"),
+                     ("offline", "number"), ("offline_pct", "number")]
+        try:
+            data = await _get_ping_data(db, source_id) or {}
+        except Exception:
+            logger.debug("No ping data for rule fields", exc_info=True)
+            data = {}
+        return [{"path": n, "value": data.get(n), "type": t} for n, t in names]
 
     query = (
         select(Snapshot)

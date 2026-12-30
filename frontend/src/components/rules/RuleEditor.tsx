@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Play } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -54,6 +54,7 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
+  const testOutcome = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -63,6 +64,15 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
     setTestResult(null);
     setTestError(null);
   }, [open, rule]);
+
+  // The result is added at the end of a scrolling form: bring it into view
+  // and move focus to it, so the button visibly did something.
+  useEffect(() => {
+    const el = testOutcome.current;
+    if (!el || (!testResult && !testError)) return;
+    el.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    el.focus({ preventScroll: true });
+  }, [testResult, testError]);
 
   const sources = useQuery({
     queryKey: ['rule-sources'],
@@ -194,6 +204,8 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
             <Select value={form.field_path} onChange={(e) => update('field_path', e.target.value)}>
               <option value="">Select a field…</option>
               {fieldOptions.map((f) => <option key={f.path} value={f.path}>{fieldOptionLabel(f.path, f.type)}</option>)}
+              {/* A saved path the source no longer lists stays selected instead of silently blank. */}
+              {form.field_path && !selectedField && <option value={form.field_path}>{form.field_path}</option>}
             </Select>
           </Field>
         ) : (
@@ -253,20 +265,22 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
           />
         </Field>
 
-        {testResult && (
-          <div role="status" className={testResult.would_trigger
-            ? 'rounded-ctl border border-warning/30 bg-warning-soft px-3 py-2.5'
-            : 'rounded-ctl border border-border-2 bg-surface-2 px-3 py-2.5'}>
-            <p className={testResult.would_trigger ? 'text-ui font-medium text-warning' : 'text-ui font-medium text-fg'}>
-              {testResult.would_trigger ? 'Would trigger now' : 'Would not trigger now'}
-            </p>
-            <p className="mt-0.5 font-mono text-meta text-fg-2 wrap-anywhere">{testResult.detail}</p>
-            {testResult.current_value != null && (testResult.items_checked ?? 1) <= 1 && (
-              <p className="mt-0.5 text-meta text-fg-2">Current value: <span className="font-mono">{display(testResult.current_value)}</span></p>
-            )}
-          </div>
-        )}
-        {testError && <p role="alert" className="text-meta text-down">{testError}</p>}
+        <div ref={testOutcome} tabIndex={-1} className="space-y-4 empty:hidden focus:outline-none">
+          {testResult && (
+            <div role="status" className={testResult.would_trigger
+              ? 'rounded-ctl border border-warning/30 bg-warning-soft px-3 py-2.5'
+              : 'rounded-ctl border border-border-2 bg-surface-2 px-3 py-2.5'}>
+              <p className={testResult.would_trigger ? 'text-ui font-medium text-warning' : 'text-ui font-medium text-fg'}>
+                {testResult.would_trigger ? 'Would trigger now' : 'Would not trigger now'}
+              </p>
+              <p className="mt-0.5 font-mono text-meta text-fg-2 wrap-anywhere">{testResult.detail}</p>
+              {testResult.current_value != null && (testResult.items_checked ?? 1) <= 1 && (
+                <p className="mt-0.5 text-meta text-fg-2">Current value: <span className="font-mono">{display(testResult.current_value)}</span></p>
+              )}
+            </div>
+          )}
+          {testError && <p role="alert" className="text-meta text-down">{testError}</p>}
+        </div>
         {submitted && Object.keys(errors).length > 0 && (
           <p role="alert" className="text-meta text-down">Fix the highlighted fields to save the rule.</p>
         )}
