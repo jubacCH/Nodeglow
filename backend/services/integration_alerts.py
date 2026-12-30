@@ -102,16 +102,24 @@ def failed_key(cfg: IntegrationConfig) -> str:
     return f"if:{cfg.id}"
 
 
+_PLAIN_WORDS = re.compile(r"[^\W\d_]+(?:\s+[^\W\d_]+)*")
+
+
 def _names_entity(title: str, entity: str) -> bool:
     """True when the title already names the entity ("kind: name" or a name).
 
     Many integrations put the name into the title and the entity, which read
     "Proxy host offline in NPM: a.example – proxy host: a.example". Whole
     words only, so entity "VM: 1" is not taken as named by "VM 100 stopped".
+    A name of plain words only ("Backup", "domain") cannot be told apart from
+    the title's own wording ("Backup job failed", "Invalid domain entry"), so
+    it never counts as named and the suffix stays.
     """
     name = entity.split(": ", 1)[1] if ": " in entity else entity
     name = name.strip()
-    return bool(name) and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", title) is not None
+    if not name or _PLAIN_WORDS.fullmatch(name):
+        return False
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", title) is not None
 
 
 def _alert_title(cfg: IntegrationConfig, alert) -> str:
