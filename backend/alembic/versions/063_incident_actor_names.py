@@ -5,6 +5,9 @@ and acknowledge, resolve and feedback stored that name: the incident said
 "Acknowledged by session:admin". Strip the prefix from the stored actors
 and from the timeline texts that quoted it.
 
+Data only, no schema change. ``incidents`` and ``incident_events`` are under
+forced RLS, so this runs in the system scope.
+
 Revision ID: 063
 Revises: 062
 """
@@ -20,6 +23,8 @@ _PREFIX = "session:"
 
 
 def _strip(conn) -> None:
+    if conn.dialect.name == "postgresql":
+        conn.execute(sa.text("SELECT set_config('nodeglow.system', 'on', true)"))
     start = len(_PREFIX) + 1
     for column in ("acknowledged_by", "feedback_by"):
         conn.execute(sa.text(
