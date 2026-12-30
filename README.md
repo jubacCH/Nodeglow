@@ -171,6 +171,8 @@ sudo sh install.sh            # → /opt/nodeglow, prints the URL when ready
 `install.sh` checks the prerequisites, generates `.env` with fresh secrets,
 pulls and (with cosign installed) verifies the images, and starts the stack.
 Air-gapped: `sudo sh install.sh --offline nodeglow-X.Y.Z-offline-amd64.tar.gz`.
+A release candidate needs the `install.sh` of that release and `--version`
+([Install (online)](docs/INSTALL.md#install-online)).
 Then open `http://<host>:8000` and finish the setup wizard right away — it
 creates the admin account.
 
