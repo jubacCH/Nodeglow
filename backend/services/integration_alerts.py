@@ -108,10 +108,14 @@ def _names_entity(title: str, entity: str) -> bool:
     Many integrations put the name into the title and the entity, which read
     "Proxy host offline in NPM: a.example – proxy host: a.example". Whole
     words only, so entity "VM: 1" is not taken as named by "VM 100 stopped".
+    A name that is also a word of its own kind ("invalid domain: domain") is
+    the title's wording, not the entity, so the suffix stays.
     """
-    name = entity.split(": ", 1)[1] if ": " in entity else entity
+    kind, _, name = entity.partition(": ") if ": " in entity else ("", "", entity)
     name = name.strip()
-    return bool(name) and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", title) is not None
+    if not name or name.casefold() in kind.casefold().split():
+        return False
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", title) is not None
 
 
 def _alert_title(cfg: IntegrationConfig, alert) -> str:
