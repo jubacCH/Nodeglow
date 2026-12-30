@@ -104,3 +104,15 @@ export function formatLogTime(ts: string): { short: string; full: string } {
 export function hostHref(hostId: number | null | undefined, hostname: string): string {
   return hostId ? `/hosts/${hostId}` : `/hosts?q=${encodeURIComponent(hostname)}`;
 }
+
+/**
+ * Compact timestamp for lists that span several days: the time alone for
+ * today, otherwise the short date and time (no year).
+ */
+export function formatLogStamp(ts: string, now: Date = new Date()): string {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return ts;
+  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return time;
+  return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${time}`;
+}

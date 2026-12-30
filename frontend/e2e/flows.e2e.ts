@@ -131,12 +131,24 @@ test('logs search finds the program name', async ({}, testInfo) => {
   // names: a search for it finds them only through the app name (#270).
   await page.goto('/syslog');
   await page.getByPlaceholder(/Message text or app/).fill('e2e');
-  const table = page.getByRole('table', { name: 'Log messages' });
-  await expect(table.getByText(/live tail line \d+$/).first()).toBeVisible({ timeout: 30_000 });
+  // A table on wide screens, cards on a phone (#271): both carry this name.
+  const list = page.locator('[aria-label="Log messages"]');
+  await expect(list.getByText(/live tail line \d+$/).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(/^No messages match/)).toHaveCount(0);
   await page.getByPlaceholder(/Message text or app/).fill('');
+  // On a phone the other filters fold behind one button that counts them.
+  const fold = page.getByRole('button', { name: /^Filters/ });
+  if (await fold.isVisible()) await fold.click();
   await page.getByLabel('App').selectOption('e2e');
-  await expect(table.getByText(/live tail line \d+$/).first()).toBeVisible({ timeout: 30_000 });
+  await expect(list.getByText(/live tail line \d+$/).first()).toBeVisible({ timeout: 30_000 });
+  if (testInfo.project.name.startsWith('phone')) {
+    await page.getByRole('button', { name: 'Hide filters' }).click();
+    await expect(page.getByRole('button', { name: /^Filters.*1 active$/ })).toBeVisible();
+    await expect(page.getByLabel('App')).toBeHidden();
+    // The message wraps inside its card: nothing reaches past the screen.
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow, 'Logs page wider than the phone').toBeLessThanOrEqual(0);
+  }
   await shot(page, testInfo, 'logs-app-filter');
 });
 

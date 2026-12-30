@@ -35,6 +35,15 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   checked them: an instance without an address was created and then failed
   every collection with a bare "UnsupportedProtocol while requesting". Create
   and edit now refuse it, name the missing fields and mark them in the form.
+- Log messages are readable on a phone. The Logs page and the Syslog tab of
+  a host showed the desktop table, where the message started at the right
+  edge with one word visible and opened details ran off the screen. Below
+  760 px every message is now a card: time, severity, host and app on the
+  first line, the message wrapped over up to three lines below, all of it
+  with its details when tapped. The Logs filters other than the search fold
+  behind one "Filters" button that counts the active ones, and the host's
+  Syslog tab shows the time alone for today and a short date otherwise
+  instead of the full date.
 - RFC 5424 syslog messages without structured data no longer start with
   "- ". Most senders (rsyslog, systemd, switches, firewalls) put the "-"
   placeholder there; it stayed in the message, so the Logs page showed it and
