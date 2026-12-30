@@ -37,9 +37,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   node now gets the address of the integration's URL (when that is an IP
   address), cluster nodes the address each reports in `/cluster/status`.
   Nodes imported earlier get their address on the next collection. The
-  address only fills a blank: an address set on the node host stays, so a
-  node that reports an address Nodeglow cannot reach can be corrected by
-  hand.
+  address only fills a blank and no longer overwrites one, so a node that
+  reports an address Nodeglow cannot reach can be corrected by hand.
+- Changing a host's "Hostname or IP" changes the address its checks use.
+  An address stored earlier by an integration's host import or the DNS pass
+  kept being pinged, so the edit had no effect. An IP entered there is now
+  the address, and a name is resolved anew.
 - A refused login or permission of Home Assistant, phpIPAM or NUT no longer
   ends with "No connection. Check the address …" on the integrations page
   and in its incident. Only a refused connection gets that hint now.
