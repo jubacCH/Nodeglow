@@ -9,7 +9,7 @@ import logging
 import ssl as _ssl
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models.discovered_port import DiscoveredPort
@@ -187,6 +187,10 @@ async def upsert_discovered_ports(db: AsyncSession, host_id: int, open_ports: li
     # Mark ports that were NOT found as closed
     for dp in existing_map.values():
         dp.last_open = False
+
+    await db.execute(
+        update(PingHost).where(PingHost.id == host_id).values(ports_scanned_at=now)
+    )
 
     await db.commit()
 
