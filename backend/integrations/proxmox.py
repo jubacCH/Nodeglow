@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import logging
 import re
 from collections import OrderedDict
+from urllib.parse import urlsplit
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -35,6 +37,30 @@ def extract_ipv4(net_config: str | None) -> str | None:
         return None
     match = _NET_IP_RE.search(net_config)
     return match.group(1) if match else None
+
+
+def node_address(value) -> str | None:
+    """``value`` if it is an address a ping can reach a node at, else None.
+
+    Only a literal: a name is what the host already carries, and whether it
+    resolves from here is exactly what is in doubt. Loopback, unspecified and
+    link-local addresses say nothing about where the node is from here.
+    """
+    try:
+        ip = ipaddress.ip_address(str(value or "").strip().strip("[]"))
+    except ValueError:
+        return None
+    if ip.is_loopback or ip.is_unspecified or ip.is_link_local or ip.is_multicast:
+        return None
+    return str(ip)
+
+
+def url_address(url) -> str | None:
+    """The host of an integration URL, if it is a usable IP literal."""
+    try:
+        return node_address(urlsplit(str(url or "").strip()).hostname)
+    except ValueError:
+        return None
 
 
 # ── Backup task logs ──────────────────────────────────────────────────────────
@@ -433,6 +459,10 @@ def parse_cluster_data(resources: list[dict], cluster_status: list[dict],
     # says "unknown" for a node that is a member but sends no status (its
     # pvestatd is not running), which is not the same as powered off.
     member_online: dict[str, bool] = {}
+    # The address each node reports for itself (what its own name resolves
+    # to on the node, the one its web UI listens on). Host import pings the
+    # node there: the name alone often resolves nowhere but on the node.
+    member_ip: dict[str, str] = {}
     for item in cluster_status:
         if item.get("type") == "cluster":
             clustered = True
@@ -440,6 +470,8 @@ def parse_cluster_data(resources: list[dict], cluster_status: list[dict],
             cluster_name = item.get("name", cluster_name)
         elif item.get("type") == "node" and item.get("name") and "online" in item:
             member_online[item["name"]] = bool(item.get("online"))
+        if item.get("type") == "node" and item.get("name") and node_address(item.get("ip")):
+            member_ip[item["name"]] = node_address(item.get("ip"))
 
     nodes = []
     vms = []
@@ -477,6 +509,8 @@ def parse_cluster_data(resources: list[dict], cluster_status: list[dict],
                 "netout": r.get("netout") or 0,
                 "uptime_s": uptime_s,
             })
+            if node_name in member_ip:
+                nodes[-1]["ip"] = member_ip[node_name]
 
         elif rtype == "qemu":
             cpu_pct = round((r.get("cpu") or 0) * 100, 1)
@@ -871,6 +905,15 @@ class ProxmoxIntegration(BaseIntegration):
         adoptable = tuple(dict.fromkeys(
             s for s in (DEFAULT_CLUSTER_NAME, host, own, previous_cluster) if s and s != scope
         ))
+        # A standalone node is reached at the integration's URL: that address
+        # demonstrably answers from here, so its host is pinged there and not
+        # by a node name that may resolve nowhere but on the node. A cluster's
+        # URL is one member (or a proxy in front of all), so there each node
+        # keeps the address it reports.
+        nodes = data.get("nodes") or []
+        reached_at = url_address(host)
+        if not clustered and reached_at and len(nodes) == 1:
+            data = {**data, "nodes": [{**nodes[0], "ip": reached_at}]}
         await import_proxmox_hosts(scope, data, db, adoptable)
 
         # Sync backup jobs from collected data.
