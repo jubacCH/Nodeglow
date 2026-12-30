@@ -12,14 +12,18 @@ interface PageHeaderProps {
   status?: ReactNode;
 }
 
-/** Page title row (E3 `.phead`): 24px semibold, actions right, wraps on mobile. */
+/**
+ * Page title row (E3 `.phead`): 24px semibold, actions right, wraps on mobile.
+ * A long title (incident, host name) wraps instead of being cut: the page is
+ * the one place where it can be read in full.
+ */
 export function PageHeader({ title, description, actions, status }: PageHeaderProps) {
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
         <div className="flex min-w-0 items-center gap-2.5">
           {status}
-          <h1 className="truncate font-display text-h1 font-semibold tracking-[-0.03em] text-fg max-[759px]:text-[1.5714rem]">
+          <h1 className="min-w-0 wrap-anywhere font-display text-h1 font-semibold tracking-[-0.03em] text-fg max-[759px]:text-[1.5714rem]">
             {title}
           </h1>
         </div>
