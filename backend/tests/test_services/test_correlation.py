@@ -665,7 +665,56 @@ async def test_an_outage_near_half_the_subnet_notifies_once(db):
     assert notifications == ["🔴 Incident: Multiple hosts down in 10.0.0.0/24"]
     events = [e.summary for e in await _events(db, incidents[0].id)]
     assert len(events) == 4, events
-    assert events[1].startswith("6 hosts offline in 10.0.0.0/24")
+    assert events[1].startswith("Also down: h10, h11, h12 · 6 hosts offline in 10.0.0.0/24")
+
+
+async def test_a_partial_recovery_names_the_hosts_that_came_back(db):
+    """#265: a shrinking outage logs who recovered, not another "Host down".
+
+    The entry for a growing one names the hosts that joined; a host that
+    left the group while still offline (now explained by its parent, say)
+    is not called recovered.
+    """
+    from models.ping import PingHost
+
+    _reset_streaks()
+    names = {1: "pve-03", 2: "backup-01", 3: "printer-2og", 4: "ap-garage", 5: "smb-share", 6: "nas"}
+    db.add_all([PingHost(id=i, name=n, hostname=f"10.0.0.{i}", enabled=True, check_type="icmp")
+                for i, n in names.items()])
+    await db.commit()
+    hosts = {i: _host(i, name=n, hostname=f"10.0.0.{i}") for i, n in names.items()}
+
+    await _run_group_rules(db, [hosts[i] for i in (1, 2, 3, 4, 5)])
+    await _run_group_rules(db, [hosts[i] for i in (3, 4, 5)])
+    await _run_group_rules(db, [hosts[i] for i in (3, 4, 5)])
+    await _run_group_rules(db, [hosts[i] for i in (3, 4, 5, 6)])
+
+    incidents = await _open(db, "multi_host_down")
+    assert len(incidents) == 1
+    events = [(e.event_type, e.summary) for e in await _events(db, incidents[0].id)]
+    assert events == [
+        ("created", "5 hosts offline in 10.0.0.0/24: pve-03, backup-01, printer-2og, ap-garage, smb-share"),
+        ("host_recovered", "Recovered: pve-03, backup-01 · "
+                           "3 hosts offline in 10.0.0.0/24: printer-2og, ap-garage, smb-share"),
+        ("host_down", "Also down: nas · "
+                      "4 hosts offline in 10.0.0.0/24: printer-2og, ap-garage, smb-share, nas"),
+    ]
+
+
+async def test_a_host_leaving_a_group_while_still_offline_is_not_recovered(db):
+    from services import correlation as corr
+
+    _reset_streaks()
+    hosts = [_host(i, hostname=f"10.0.0.{i}") for i in (1, 2, 3, 4)]
+    with patch("notifications.notify", new=AsyncMock()):
+        for ids in ([1, 2, 3, 4], [1, 2, 3]):
+            incident = await corr._find_or_create_incident(
+                db, rule="multi_host_down", title="t", severity="critical", host_ids=ids,
+                event_type="host_down", summary=f"{len(ids)} hosts offline", key_hash="mhd:x",
+                affected_host_ids=ids, offline_hosts=hosts)
+            await db.commit()
+    last = (await _events(db, incident.id))[-1]
+    assert (last.event_type, last.summary) == ("update", "No longer counted: h4 · 3 hosts offline")
 
 
 async def test_host_down_stays_open_while_the_host_is_down(db):

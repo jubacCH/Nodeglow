@@ -130,7 +130,11 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 const EVENT_LABEL: Record<string, string> = {
   created: 'Opened', opened: 'Opened', acknowledged: 'Acknowledged', resolved: 'Resolved',
   update: 'Update', updated: 'Update', escalated: 'Escalated', reopened: 'Reopened',
+  host_recovered: 'Hosts recovered',
 };
+
+/** Timeline entries that report something coming back: shown with the "up" dot. */
+const UP_EVENTS = new Set(['resolved', 'host_recovered']);
 
 function eventLabel(t: string | undefined) {
   if (!t) return 'Event';
@@ -372,7 +376,7 @@ function TimelineCard({ events, total }: { events: TimelineEvent[]; total?: numb
             return (
               <li key={`${evt.timestamp}-${i}`} className="relative flex gap-3">
                 {i < sorted.length - 1 && <span aria-hidden="true" className="absolute bottom-[-16px] left-[4px] top-4 w-px bg-border-2" />}
-                <span aria-hidden="true" className={cn('mt-[5px] h-[9px] w-[9px] shrink-0 rounded-full border-2', t === 'resolved' ? 'border-ok bg-ok' : 'border-line bg-surface')} />
+                <span aria-hidden="true" className={cn('mt-[5px] h-[9px] w-[9px] shrink-0 rounded-full border-2', t && UP_EVENTS.has(t) ? 'border-ok bg-ok' : 'border-line bg-surface')} />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-baseline gap-x-2">
                     <span className="text-ui font-medium text-fg">{eventLabel(t)}</span>

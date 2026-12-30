@@ -177,6 +177,7 @@ async def _find_or_create_incident(
     confirmed: list[dict] | None = None,
     cause: tuple[str, int] | None = None,
     refresh_timeline: bool = True,
+    offline_hosts: list | None = None,
 ) -> Incident:
     """Find existing open incident for this rule+hosts combo, or create new one.
 
@@ -198,6 +199,11 @@ async def _find_or_create_incident(
     ``refresh_timeline=False`` keeps a refresh off the timeline altogether,
     for callers whose summary carries a live value (an alert rule's
     ``targets_down = 6``) that would otherwise add an entry nearly every cycle.
+
+    ``offline_hosts`` (every host offline this cycle) is given by rules whose
+    host set changes under one key (an outage that grows or shrinks): a
+    change of the affected hosts then gets its own timeline entry naming the
+    hosts that came back or went down too (see ``_host_change_note``).
     """
     h = key_hash or _host_ids_hash(host_ids)
     if affected_host_ids is not None:
@@ -222,6 +228,7 @@ async def _find_or_create_incident(
         # Same dedup key, so normally the same hosts. Record them when the
         # incident predates the column, or when the caller's set changed (a
         # key_hash incident whose host mapping moved).
+        previous = existing.host_ids
         if recorded is not None and existing.host_ids != recorded:
             existing.host_ids = recorded
         # The incident is refreshed every cycle (inactivity resolves some
@@ -235,7 +242,18 @@ async def _find_or_create_incident(
                        IncidentEvent.event_type.notin_(["acknowledged", "resolved"]))
                 .order_by(IncidentEvent.id.desc()).limit(1)
             )).scalar()
-            if last_summary != summary:
+            note = None
+            if offline_hosts is not None and recorded is not None and previous not in (None, recorded):
+                note = await _host_change_note(db, previous, recorded, offline_hosts)
+            if note is not None:
+                note_type, note_text = note
+                db.add(IncidentEvent(
+                    incident_id=existing.id,
+                    event_type=note_type,
+                    summary=f"{note_text} · {summary}",
+                    detail=detail,
+                ))
+            elif last_summary != summary and not (last_summary or "").endswith(f" · {summary}"):
                 db.add(IncidentEvent(
                     incident_id=existing.id,
                     event_type=event_type,
@@ -280,6 +298,62 @@ async def _find_or_create_incident(
         log.warning("Failed to send incident notification: %s", exc)
 
     return incident
+
+
+def _name_list(names: list[str], limit: int = 5) -> str:
+    text = ", ".join(names[:limit])
+    if len(names) > limit:
+        text += f" (+{len(names) - limit} more)"
+    return text
+
+
+async def _host_change_note(db, previous: str, current: str,
+                            offline_hosts: list) -> tuple[str, str] | None:
+    """Timeline entry for a group incident whose affected hosts changed.
+
+    ``previous`` and ``current`` are ``Incident.host_ids`` values. Returns
+    ``(event_type, text)``: "Recovered: a, b" for hosts that answer again,
+    "Also down: c" for hosts that joined, "No longer counted: d" for hosts
+    that left without being back (still offline but explained elsewhere, in
+    maintenance, disabled or deleted). Only hosts that joined make it a
+    ``host_down`` entry; only recoveries a ``host_recovered`` one (#265).
+    """
+    try:
+        old_ids = {int(i) for i in json.loads(previous or "[]")}
+        new_ids = {int(i) for i in json.loads(current or "[]")}
+    except (TypeError, ValueError):
+        return None
+    added, removed = new_ids - old_ids, old_ids - new_ids
+    if not added and not removed:
+        return None
+    offline = {h.id: h for h in offline_hosts}
+
+    recovered: list[str] = []
+    left: list[str] = []
+    candidates = []
+    for hid in sorted(removed):
+        host = offline.get(hid) or await db.get(PingHost, hid)
+        if host is None:
+            left.append(f"host {hid}")
+        elif hid in offline or not host.enabled:
+            left.append(host.name)
+        else:
+            candidates.append(host)
+    if candidates:
+        watched = {h.id for h in await without_maintenance(db, candidates)}
+        for host in candidates:
+            (recovered if host.id in watched else left).append(host.name)
+
+    parts = []
+    if recovered:
+        parts.append(f"Recovered: {_name_list(recovered)}")
+    if added:
+        parts.append("Also down: " + _name_list(
+            [offline[h].name if h in offline else await _host_name(db, h) for h in sorted(added)]))
+    if left:
+        parts.append(f"No longer counted: {_name_list(left)}")
+    event_type = "host_down" if added else "host_recovered" if recovered else "update"
+    return event_type, " · ".join(parts)
 
 
 async def _record_evidence(db, incident: Incident, rule: str, summary: str,
@@ -588,6 +662,7 @@ async def _rule_host_down(
                 for pid, n in sorted(behind.items())
             ],
             cause=("host", next(iter(parent_ids))) if len(parent_ids) == 1 else None,
+            offline_hosts=offline_hosts,
         )
         incident.title = title
 
@@ -662,6 +737,7 @@ async def _rule_multi_host_down(
             affected_host_ids=host_ids,
             confirmed=confirmed,
             cause=cause,
+            offline_hosts=offline_hosts,
         )
         # The same outage with one host more or less: keep the count current.
         # The severity of a group never changes (critical per /24, warning

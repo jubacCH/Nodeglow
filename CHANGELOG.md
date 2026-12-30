@@ -24,6 +24,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   hosts list now names up to five selected hosts in its confirm dialog.
 
 ### Fixed
+- When some hosts of a multi-host incident come back, the timeline says so:
+  "Hosts recovered" with "Recovered: pve-03, backup-01 · 3 hosts offline …"
+  instead of another "Host down" entry that only listed the hosts still
+  down. A growing outage names the hosts that joined ("Also down: …"), and a
+  host that left the group while still offline (now explained by its
+  upstream device, in maintenance, disabled or deleted) is listed as "No
+  longer counted", not as recovered. Applies to network issue, multiple
+  hosts down and upstream failure incidents.
 - Incidents acknowledged, resolved or labeled in the browser name the user
   ("Acknowledged by admin") instead of an internal key name
   ("session:admin"), on the incident page, in the list, in the timeline, in
