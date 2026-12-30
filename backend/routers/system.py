@@ -1,6 +1,7 @@
 """System status / self-monitoring page."""
 
 import asyncio
+import logging
 import os
 import platform
 import subprocess
@@ -15,6 +16,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -244,11 +247,40 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
     # lives in ClickHouse `ping_checks` since the Phase 3 cutover (Alembic 026).
     db_stats = {}
     top_tables = []
+    # Set when a ClickHouse read of this request failed: the later sections
+    # then report it at once instead of waiting for the same timeout again.
+    ch_failed = False
     # Raw SQL is not seen by the tenant filter: every count of tenant-owned
     # rows below names the request's tenant itself (sizes and planner
     # statistics are installation-level numbers, not tenant data).
     from services.tenancy import current_tenant_id
     tid = {"t": current_tenant_id()}
+    # Time-series stats come from ClickHouse now.
+    result_count = 0
+    oldest_ping = None
+    newest_ping = None
+    syslog_count = 0
+    try:
+        from services.clickhouse_client import query as ch_query, query_scalar as ch_scalar
+        # The request's tenant's rows (installation totals are not a
+        # tenant's business).
+        result_count = int(await ch_scalar(
+            "SELECT count() FROM ping_checks WHERE tenant_id = {nodeglow_tenant:UInt32}"
+        ) or 0)
+        ts_rows = await ch_query(
+            "SELECT min(timestamp) AS oldest, max(timestamp) AS newest FROM ping_checks "
+            "WHERE tenant_id = {nodeglow_tenant:UInt32}"
+        )
+        if ts_rows:
+            oldest_ping = ts_rows[0].get("oldest")
+            newest_ping = ts_rows[0].get("newest")
+        syslog_count = int(await ch_scalar(
+            "SELECT count() FROM syslog_messages WHERE tenant_id = {nodeglow_tenant:UInt32}"
+        ) or 0)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("System status: ClickHouse figures could not be read: %s", exc)
+        ch_failed = True
+
     try:
         row = (await db.execute(text("""
             SELECT
@@ -257,31 +289,6 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
                 (SELECT reltuples::bigint FROM pg_class WHERE relname = 'snapshots') AS snapshot_count,
                 (SELECT pg_size_pretty(pg_database_size(current_database()))) AS db_size
         """), tid)).one()
-
-        # Time-series stats come from ClickHouse now.
-        result_count = 0
-        oldest_ping = None
-        newest_ping = None
-        syslog_count = 0
-        try:
-            from services.clickhouse_client import query as ch_query, query_scalar as ch_scalar
-            # The request's tenant's rows (installation totals are not a
-            # tenant's business).
-            result_count = int(await ch_scalar(
-                "SELECT count() FROM ping_checks WHERE tenant_id = {nodeglow_tenant:UInt32}"
-            ) or 0)
-            ts_rows = await ch_query(
-                "SELECT min(timestamp) AS oldest, max(timestamp) AS newest FROM ping_checks "
-                "WHERE tenant_id = {nodeglow_tenant:UInt32}"
-            )
-            if ts_rows:
-                oldest_ping = ts_rows[0].get("oldest")
-                newest_ping = ts_rows[0].get("newest")
-            syslog_count = int(await ch_scalar(
-                "SELECT count() FROM syslog_messages WHERE tenant_id = {nodeglow_tenant:UInt32}"
-            ) or 0)
-        except Exception:
-            pass
 
         db_stats = {
             "db_size": row.db_size or "—",
@@ -295,12 +302,14 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
         }
         # Top tables by size
         tt_rows = (await db.execute(text("""
-            SELECT relname AS name,
+            SELECT c.relname AS name,
                    pg_size_pretty(pg_total_relation_size(c.oid)) AS total_size,
                    pg_total_relation_size(c.oid) AS raw_size,
-                   reltuples::bigint AS rows
+                   c.reltuples::bigint AS rows,
+                   s.n_live_tup AS live_rows
             FROM pg_class c
             JOIN pg_namespace n ON n.oid = c.relnamespace
+            LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid
             WHERE n.nspname = 'public' AND c.relkind = 'r'
             ORDER BY pg_total_relation_size(c.oid) DESC
             LIMIT 10
@@ -310,7 +319,7 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
                 "name": t.name,
                 "size": t.total_size,
                 "raw_size": t.raw_size,
-                "rows": max(t.rows, 0),
+                "rows": _table_rows(t.rows, t.live_rows),
             })
     except Exception as e:
         db_stats = {"error": str(e)}
@@ -384,30 +393,14 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
         pass
 
     # ── Ping check stats (last hour) ─────────────────────────────────────
-    ping_stats = {}
-    try:
-        window_1h = now - timedelta(hours=1)
-        # ping_results was dropped in revision 026 (ClickHouse now). In a
-        # savepoint: on PostgreSQL the failing statement aborted the
-        # transaction, and every later section of this page (SSL expiry,
-        # notification channels, retention) silently came back empty.
-        async with db.begin_nested():
-            row = (await db.execute(text("""
-                SELECT count(*) AS total,
-                       count(*) FILTER (WHERE success) AS ok,
-                       round(avg(latency_ms)::numeric, 2) AS avg_lat,
-                       round(max(latency_ms)::numeric, 2) AS max_lat
-                FROM ping_results WHERE timestamp >= :since
-            """).bindparams(since=window_1h))).one()
-        if row.total:
-            ping_stats = {
-                "checks_1h": row.total,
-                "success_rate": round(float(row.ok) / row.total * 100, 1),
-                "avg_latency": float(row.avg_lat) if row.avg_lat else 0,
-                "max_latency": float(row.max_lat) if row.max_lat else 0,
-            }
-    except Exception:
-        pass
+    # From ClickHouse ping_checks (PostgreSQL ping_results went in revision
+    # 026). A failed read is reported as such, never as "no checks".
+    ping_stats = {"error": "Ping results could not be read"}
+    if not ch_failed:
+        try:
+            ping_stats = await _ping_stats_1h()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("System status: ping check stats could not be read: %s", exc)
 
     # ── Syslog receiver status ───────────────────────────────────────────
     syslog_status = {"running": False}
@@ -696,6 +689,45 @@ async def system_status(request: Request, db: AsyncSession = Depends(get_db)):
 
     from fastapi.responses import JSONResponse
     return JSONResponse(payload)
+
+
+async def _ping_stats_1h() -> dict:
+    """The request's tenant's ping checks of the last hour, from ClickHouse.
+
+    Raises when ClickHouse cannot be read; the caller reports that.
+    """
+    from services.clickhouse_client import query as ch_query
+    rows = await ch_query(
+        "SELECT count() AS total, countIf(success = 1) AS ok, "
+        "avg(latency_ms) AS avg_lat, max(latency_ms) AS max_lat "
+        "FROM ping_checks WHERE tenant_id = {nodeglow_tenant:UInt32} "
+        "AND timestamp >= now64(3) - INTERVAL 1 HOUR"
+    )
+    row = rows[0] if rows else {}
+    total = int(row.get("total") or 0)
+    if not total:
+        return {"checks_1h": 0}
+    avg_lat, max_lat = row.get("avg_lat"), row.get("max_lat")
+    return {
+        "checks_1h": total,
+        "success_rate": round(int(row.get("ok") or 0) / total * 100, 1),
+        # No latency at all (every check failed): unknown, not 0 ms.
+        "avg_latency": round(float(avg_lat), 2) if avg_lat is not None else None,
+        "max_latency": round(float(max_lat), 2) if max_lat is not None else None,
+    }
+
+
+def _table_rows(reltuples, live_rows) -> int | None:
+    """Row estimate of a table, None while PostgreSQL has none.
+
+    ``reltuples`` is -1 until the first VACUUM or ANALYZE; the activity
+    statistics count inserted rows from the start.
+    """
+    if reltuples is not None and reltuples >= 0:
+        return int(reltuples)
+    if live_rows is not None:
+        return int(live_rows)
+    return None
 
 
 def _tenant_view(payload: dict, version: str) -> None:

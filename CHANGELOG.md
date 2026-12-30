@@ -30,6 +30,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   `/api/v1/syslog/sources` lists the programs of the time range.
 
 ### Fixed
+- Administration → System status showed "Ping checks: No checks in the
+  last hour" and no ping latency while checks were running: it still read the
+  old PostgreSQL table that ClickHouse replaced. It now counts the last
+  hour of ping checks from ClickHouse, and when ClickHouse cannot be read it
+  says so ("Not readable") instead of "No data". The largest tables there
+  showed "0 rows" until PostgreSQL first analysed them; they now show the
+  live row count.
 - Pi-hole 6 with two-factor authentication on: the web interface password
   ended with "HTTP 400 from …/admin/api.php" and a generic login hint, as if
   it were a Pi-hole 5. It now says that two-factor authentication needs an
