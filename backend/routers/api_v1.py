@@ -1129,6 +1129,7 @@ async def update_host(
     body = await request.json()
     old_check_type = host.check_type
     old_port = host.port
+    old_ip_address = host.ip_address
     if "hostname" in body and (body["hostname"] or "") != host.hostname:
         hostname = (body["hostname"] or "").strip()
         if not hostname:
@@ -1138,6 +1139,9 @@ async def update_host(
         if host_err:
             raise HTTPException(400, host_err)
         body["hostname"] = hostname
+        if hostname != host.hostname:
+            from utils.ping import address_after_hostname_edit
+            host.ip_address = address_after_hostname_edit(hostname)
     if "http_options" in body:
         body["http_options"] = http_opts.dump(await _http_options_from_body(body))
     if "probe_id" in body and body["probe_id"] is not None:
@@ -1166,6 +1170,9 @@ async def update_host(
             if before != val:
                 changes[field] = {"from": _audit_value(before), "to": _audit_value(val)}
             setattr(host, field, val)
+    if host.ip_address != old_ip_address:
+        changes["ip_address"] = {"from": _audit_value(old_ip_address),
+                                 "to": _audit_value(host.ip_address)}
     if "check_type" in body and "port" not in body:
         from utils.ping import port_after_check_change
         port = port_after_check_change(old_check_type, host.check_type, host.port)

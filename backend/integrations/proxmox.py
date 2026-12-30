@@ -723,10 +723,25 @@ async def import_proxmox_hosts(cluster_name: str, data: dict, db,
             # read as down on NAT hairpin, and one whose name sits behind a CDN
             # read as *up* because the CDN edge answered the ping. A false green
             # on a monitoring product is the worse half of that.
-            if host.source == "proxmox" and g.get("ip") and host.ip_address != g["ip"]:
+            #
+            # A node is different: the address it reports in /cluster/status
+            # is what its name resolves to on the node, which says nothing
+            # about whether it answers from here (NAT, a separate cluster
+            # network). It only fills a blank, and not once the operator has
+            # given the node host another target ("Hostname or IP"): what
+            # they entered stays. A standalone node's address taken from the
+            # integration's URL is different again: collection reaches the
+            # node there, so it follows a changed URL (node re-addressed)
+            # instead of leaving the host pinging the old address.
+            keep_stored = bool(g.get("_is_node") and (
+                host.hostname != hostname
+                or (host.ip_address and not g.get("_ip_from_url"))))
+            if (host.source == "proxmox" and g.get("ip") and host.ip_address != g["ip"]
+                    and not keep_stored):
                 logger.info(
-                    "Proxmox address: %s %s → %s (guest config)",
+                    "Proxmox address: %s %s → %s (%s)",
                     host.name, host.ip_address or "unset", g["ip"],
+                    "node" if g.get("_is_node") else "guest config",
                 )
                 host.ip_address = g["ip"]
                 changed = True
@@ -913,7 +928,7 @@ class ProxmoxIntegration(BaseIntegration):
         nodes = data.get("nodes") or []
         reached_at = url_address(host)
         if not clustered and reached_at and len(nodes) == 1:
-            data = {**data, "nodes": [{**nodes[0], "ip": reached_at}]}
+            data = {**data, "nodes": [{**nodes[0], "ip": reached_at, "_ip_from_url": True}]}
         await import_proxmox_hosts(scope, data, db, adoptable)
 
         # Sync backup jobs from collected data.

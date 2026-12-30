@@ -332,6 +332,9 @@ async def edit_ping_host(
         return RedirectResponse(url=f"/hosts/{host_id}?tab=info&error={quote('Unknown parent host')}",
                                 status_code=303)
     host.name = name.strip()
+    if hostname.strip() != host.hostname:
+        from utils.ping import address_after_hostname_edit
+        host.ip_address = address_after_hostname_edit(hostname)
     host.hostname = hostname.strip()
     host.check_type = ",".join(t.strip() for t in check_types if t.strip()) or "icmp"
     host.port = int(port) if port.strip() else None

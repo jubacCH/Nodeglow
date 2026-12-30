@@ -82,6 +82,71 @@ async def test_a_node_imported_without_address_gets_one(db):
     assert await _nodes(db) == [("pve1", "pve1", "198.51.100.7")]
 
 
+async def test_an_address_set_on_a_node_is_kept(db):
+    """The reported address only fills a blank; it does not overwrite one.
+
+    Against Proxmox VE 9.3.1 behind a URL by name, the node reported an
+    address Nodeglow cannot reach (its NAT side). The import overwrote the
+    working address the operator had set, on every collection, and the node
+    read as down. Unlike a guest's config address, the one a node reports is
+    no proof that it answers from here.
+    """
+    db.add(PingHost(name="pve1", hostname="pve1", ip_address="198.51.100.7", check_type="icmp",
+                    enabled=True, source="proxmox", source_detail="proxmox-config:7:node:pve1"))
+    await db.commit()
+    p = _integration("https://pve.example.com:8006")
+    for _ in range(2):
+        await p.on_snapshot(parse_cluster_data([NODE], _standalone_status()), p.config, db)
+    assert await _nodes(db) == [("pve1", "pve1", "198.51.100.7")]
+
+
+async def test_a_standalone_node_follows_a_changed_integration_url(db):
+    """The node was re-addressed and the operator updated the integration URL.
+
+    Collection reaches the node at the new URL, so the host follows it. Kept
+    at the old address, it would read "Host down" for good while the
+    integration collects from that very node.
+    """
+    old = _integration("https://198.51.100.7:8006")
+    await old.on_snapshot(parse_cluster_data([NODE], _standalone_status()), old.config, db)
+    new = _integration("https://198.51.100.8:8006")
+    await new.on_snapshot(parse_cluster_data([NODE], _standalone_status()), new.config, db)
+    assert await _nodes(db) == [("pve1", "pve1", "198.51.100.8")]
+
+
+async def test_an_address_entered_for_a_standalone_node_beats_the_url(db):
+    """What the operator entered as "Hostname or IP" stays, URL or not."""
+    db.add(PingHost(name="pve1", hostname="192.0.2.77", ip_address="192.0.2.77",
+                    check_type="icmp", enabled=True, source="proxmox",
+                    source_detail="proxmox-config:7:node:pve1"))
+    await db.commit()
+    p = _integration("https://198.51.100.7:8006")
+    await p.on_snapshot(parse_cluster_data([NODE], _standalone_status()), p.config, db)
+    assert await _nodes(db) == [("pve1", "192.0.2.77", "192.0.2.77")]
+
+
+async def test_a_node_given_another_name_is_not_refilled(db):
+    """The operator entered a name for the node host: it is pinged by that name."""
+    db.add(PingHost(name="pve1", hostname="pve1.lan.example", check_type="icmp",
+                    enabled=True, source="proxmox", source_detail="proxmox-config:7:node:pve1"))
+    await db.commit()
+    p = _integration("https://pve.example.com:8006")
+    await p.on_snapshot(parse_cluster_data([NODE], _standalone_status()), p.config, db)
+    assert await _nodes(db) == [("pve1", "pve1.lan.example", None)]
+
+
+async def test_a_guest_address_still_follows_its_config(db):
+    """Guests keep the overwrite: their config address is the authoritative one."""
+    db.add(PingHost(name="web", hostname="web", ip_address="198.51.100.9", check_type="icmp",
+                    enabled=True, source="proxmox", source_detail="proxmox-config:7:100"))
+    await db.commit()
+    data = parse_cluster_data([NODE], _standalone_status())
+    data["vms"] = [{"id": 100, "name": "web", "ip": "192.0.2.40", "running": True}]
+    await import_proxmox_hosts("proxmox-config:7", data, db)
+    rows = dict((n, ip) for n, _, ip in await _nodes(db))
+    assert rows["web"] == "192.0.2.40"
+
+
 async def test_a_node_without_a_usable_address_keeps_its_name(db):
     data = parse_cluster_data([NODE], _standalone_status(ip="127.0.1.1"))
     assert "ip" not in data["nodes"][0]
