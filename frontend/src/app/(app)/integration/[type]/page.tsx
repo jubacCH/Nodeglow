@@ -84,11 +84,12 @@ export default function IntegrationListPage() {
     setMissingFields([]);
   }
 
-  /** Show the backend's reason; for secrets_required, flag the fields. */
+  /** Show the backend's reason; for empty required fields, flag them. */
   function showSaveError(e: unknown, fallback: string) {
     const body = apiErrorBody(e);
     setFormError(apiErrorMessage(e, fallback));
-    setMissingFields(body?.code === 'secrets_required' && Array.isArray(body.missing_fields) ? body.missing_fields : []);
+    const flags = body?.code === 'secrets_required' || body?.code === 'fields_required';
+    setMissingFields(flags && Array.isArray(body.missing_fields) ? body.missing_fields : []);
   }
 
   // Edit form: an endpoint value that differs from the stored one is a change
@@ -427,7 +428,12 @@ export default function IntegrationListPage() {
             }
             if (field.field_type === 'select' && field.options) {
               return (
-                <Field key={field.key} label={field.label} required={field.required}>
+                <Field
+                  key={field.key}
+                  label={field.label}
+                  required={field.required}
+                  error={missingFields.includes(field.key) ? 'Required.' : undefined}
+                >
                   <Select
                     value={(formData[field.key] as string) ?? ''}
                     onChange={(e) => setFormData({ ...formData, [field.key]: e.target.value })}
