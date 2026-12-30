@@ -74,6 +74,8 @@ describe('host form validation', () => {
     for (const check_type of ['http', 'https', 'http,https']) {
       expect(validateHostForm({ ...ok, check_type, hostname: 'http://192.0.2.10/' }, 'edit').hostname).toBeUndefined();
       expect(validateHostForm({ ...ok, check_type, hostname: 'https://x.example:8443/health' }, 'add').hostname).toBeUndefined();
+      // The scheme is case-insensitive; the backend lower-cases it.
+      expect(validateHostForm({ ...ok, check_type, hostname: 'HTTPS://x.example/health' }, 'edit').hostname).toBeUndefined();
       expect(validateHostForm({ ...ok, check_type, hostname: 'ftp://x.example' }, 'edit').hostname).toMatch(/http:\/\/ or https:\/\//);
       expect(validateHostForm({ ...ok, check_type, hostname: 'https://x .example' }, 'edit').hostname).toBeTruthy();
     }

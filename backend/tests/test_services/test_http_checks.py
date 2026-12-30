@@ -253,6 +253,9 @@ async def test_connection_error_reason():
     ("web.example.test:9000", "http", 8080, "http://web.example.test:9000"),
     ("http://web.example.test:9000/x", "http", 8080, "http://web.example.test:9000/x"),
     ("https://web.example.test", "https", 8443, "https://web.example.test"),
+    # The scheme of a URL is case-insensitive; it is not prefixed again.
+    ("HTTPS://web.example.test/health", "https", None, "https://web.example.test/health"),
+    ("Http://web.example.test:9000", "http", 8080, "http://web.example.test:9000"),
     # With a plain tcp check the port is that check's (port discovery sets it).
     ("web.example.test", "https,icmp,tcp", 22, "https://web.example.test"),
     ("web.example.test", "http,tcp:22", 8080, "http://web.example.test:8080"),
