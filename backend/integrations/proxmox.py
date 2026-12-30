@@ -429,11 +429,17 @@ def parse_cluster_data(resources: list[dict], cluster_status: list[dict],
     cluster_name = DEFAULT_CLUSTER_NAME
     # A standalone node answers /cluster/status without a "cluster" entry.
     clustered = False
+    # Membership as corosync sees it: node name -> online. /cluster/resources
+    # says "unknown" for a node that is a member but sends no status (its
+    # pvestatd is not running), which is not the same as powered off.
+    member_online: dict[str, bool] = {}
     for item in cluster_status:
         if item.get("type") == "cluster":
             clustered = True
             quorum_ok = bool(item.get("quorate", 1))
             cluster_name = item.get("name", cluster_name)
+        elif item.get("type") == "node" and item.get("name") and "online" in item:
+            member_online[item["name"]] = bool(item.get("online"))
 
     nodes = []
     vms = []
@@ -450,10 +456,16 @@ def parse_cluster_data(resources: list[dict], cluster_status: list[dict],
             disk_used = r.get("disk") or 0
             disk_total = r.get("maxdisk") or 1
             uptime_s = r.get("uptime") or 0
+            node_name = r.get("node", r.get("name", "?"))
+            status = r.get("status", "unknown")
+            if status not in ("online", "offline"):
+                # No status from the node: offline if corosync says so, else
+                # a member that is up but does not report.
+                status = "offline" if member_online.get(node_name) is False else "unknown"
             nodes.append({
-                "name": r.get("node", r.get("name", "?")),
-                "status": r.get("status", "unknown"),
-                "online": r.get("status") == "online",
+                "name": node_name,
+                "status": status,
+                "online": status == "online",
                 "cpu_pct": cpu_pct,
                 "mem_pct": mem_pct,
                 "mem_used_gb": round(mem_used / 1024**3, 1),
@@ -622,7 +634,10 @@ async def import_proxmox_hosts(cluster_name: str, data: dict, db,
     for node in data.get("nodes", []):
         all_entries.append({
             **node,
-            "running": node.get("online", False),
+            # A node is watched whatever its state at import. Imported
+            # disabled while it was offline or without status, it stayed
+            # disabled, and a disabled host silences "Node offline".
+            "running": True,
             "_is_node": True,
         })
     for g in data.get("vms", []) + data.get("containers", []):
@@ -807,6 +822,12 @@ class ProxmoxIntegration(BaseIntegration):
                                 detail=f"Cluster: {data.get('cluster_name', '?')}"))
         for node in data.get("nodes", []):
             name = node.get("name", "?")
+            if node.get("status") == "unknown":
+                alerts.append(Alert(severity="warning", title="Node sends no status",
+                                    detail=f"{name} is in the cluster but reports no status "
+                                           "(is pvestatd running on it?)",
+                                    entity=f"node: {name}", host=name))
+                continue
             if node.get("online") is False:
                 alerts.append(Alert(severity="critical", title="Node offline",
                                     detail=name, entity=f"node: {name}", host=name))
