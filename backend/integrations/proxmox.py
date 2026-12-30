@@ -824,7 +824,7 @@ class ProxmoxIntegration(BaseIntegration):
             name = node.get("name", "?")
             if node.get("status") == "unknown":
                 alerts.append(Alert(severity="warning", title="Node sends no status",
-                                    detail=f"{name} is in the cluster but reports no status "
+                                    detail=f"{name} is reachable through the API but reports no status "
                                            "(is pvestatd running on it?)",
                                     entity=f"node: {name}", host=name))
                 continue
