@@ -831,3 +831,25 @@ async def test_cleanup_incident_events_disabled_with_zero(db):
     )).scalars().all())
     assert deleted == 0
     assert count == 1
+
+
+async def test_a_syslog_spike_title_follows_the_current_error_count(db):
+    """The title keeps up with the spike like the summary does (#266)."""
+    from services import correlation as corr
+
+    _reset_streaks()
+    notify = AsyncMock()
+    # (errors in the last 5 min, errors in the last hour) per cycle
+    cycles = [(17, 17), (31, 31), (24, 31)]
+    with patch("notifications.notify", new=notify):
+        for recent, hourly in cycles:
+            with patch.object(corr, "ch_scalar", new=AsyncMock(side_effect=[recent, hourly])):
+                await corr._rule_syslog_spike(db, min_cycles=1)
+            await db.commit()
+            incidents = await _open(db, "syslog_spike")
+            assert len(incidents) == 1
+            assert incidents[0].title == f"Syslog error spike: {recent} errors in 5 min"
+            latest = (await _events(db, incidents[0].id))[-1]
+            assert latest.summary.startswith(f"{recent} syslog errors in last 5 min")
+
+    assert notify.await_count == 1, "a growing spike notifies once"

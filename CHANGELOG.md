@@ -24,6 +24,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   hosts list now names up to five selected hosts in its confirm dialog.
 
 ### Fixed
+- The title of a syslog error spike incident keeps up with the spike: it
+  used to keep the count of its first minute ("17 errors in 5min") while the
+  summary and the timeline already said 31. Title and summary now show the
+  same, current count.
 - When some hosts of a multi-host incident come back, the timeline says so:
   "Hosts recovered" with "Recovered: pve-03, backup-01 · 3 hosts offline …"
   instead of another "Host down" entry that only listed the hosts still
