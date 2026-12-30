@@ -1159,3 +1159,45 @@ def test_055_install_token_agent_cascade(pg_db):
     assert "agent_id" not in cols
     _alembic(pg_db, "upgrade", "head", **env)
     _alembic(pg_db, "check", **env)
+
+
+def test_063_strips_session_prefix_under_forced_rls(pg_db):
+    """063 rewrites old "session:<user>" actors on an installation with
+    forced RLS whose schema owner is no superuser (a managed database): the
+    owner is bound by FORCE ROW LEVEL SECURITY too, so the data migration
+    must run in the system scope or it silently changes nothing."""
+    from sqlalchemy.engine import make_url
+
+    env = _rls_env(pg_db)
+    _alembic(pg_db, "upgrade", "062", **env)
+    assert _rls_flags(pg_db)["incidents"] == (True, True)
+    assert _rls_flags(pg_db)["incident_events"] == (True, True)
+    q(pg_db, "INSERT INTO incidents (id, tenant_id, rule, title, severity, status, acknowledged_by, "
+             "feedback_by, created_at, updated_at) VALUES "
+             "(61, 1, 'host_down', 'a down', 'critical', 'acknowledged', 'session:admin', 'session:ops', "
+             "now(), now()), "
+             "(62, 1, 'host_down', 'b down', 'critical', 'acknowledged', 'pager-bridge', NULL, now(), now())")
+    q(pg_db, "INSERT INTO incident_events (tenant_id, incident_id, timestamp, event_type, summary) VALUES "
+             "(1, 61, now(), 'acknowledged', 'Acknowledged by session:admin'), "
+             "(1, 61, now(), 'syslog_error', 'sshd: closed by session:x')")
+
+    owner = f"ng_owner_{uuid.uuid4().hex[:6]}"
+    tables = ("incidents", "incident_events", "alembic_version")
+    q(pg_db, f"CREATE ROLE {owner} LOGIN PASSWORD 'owner' NOSUPERUSER NOBYPASSRLS")
+    try:
+        for table in tables:
+            q(pg_db, f"ALTER TABLE {table} OWNER TO {owner}")
+        q(pg_db, f"GRANT USAGE ON SCHEMA public TO {owner}")
+        limited = make_url(pg_db).set(username=owner, password="owner").render_as_string(hide_password=False)
+        _alembic(limited, "upgrade", "063")
+    finally:
+        for table in tables:
+            q(pg_db, f"ALTER TABLE {table} OWNER TO CURRENT_USER")
+        q(pg_db, f"DROP OWNED BY {owner}")
+        q(pg_db, f"DROP ROLE {owner}")
+
+    rows = q(pg_db, "SELECT id, acknowledged_by, feedback_by FROM incidents WHERE id IN (61, 62) ORDER BY id")
+    assert [tuple(r) for r in rows] == [(61, "admin", "ops"), (62, "pager-bridge", None)]
+    events = {r[0] for r in q(pg_db, "SELECT summary FROM incident_events WHERE incident_id = 61")}
+    assert events == {"Acknowledged by admin", "sshd: closed by session:x"}
+    _alembic(pg_db, "upgrade", "head", **env)
