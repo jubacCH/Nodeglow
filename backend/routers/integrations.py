@@ -100,6 +100,25 @@ def _config_problems(integration_cls: type[BaseIntegration], config_dict: dict) 
     return [str(p) for p in problems or [] if p]
 
 
+def _missing_required(fields, config_dict: dict) -> JSONResponse | None:
+    """Refuse a configuration whose required fields are empty. The add
+    dialog marks them, but nothing enforced it: an instance without an
+    address was saved and then failed every collection with a bare
+    transport error."""
+    missing = [
+        f for f in fields
+        if f.required and f.field_type != "checkbox"
+        and not str(config_dict.get(f.key) if config_dict.get(f.key) is not None else "").strip()
+    ]
+    if not missing:
+        return None
+    return JSONResponse({
+        "error": "Required: " + ", ".join(f.label for f in missing),
+        "code": "fields_required",
+        "missing_fields": [f.key for f in missing],
+    }, status_code=400)
+
+
 def _problems_response(problems: list[str]) -> JSONResponse:
     shown = problems[:5]
     more = len(problems) - len(shown)
@@ -304,6 +323,8 @@ async def api_create_instance(
         return err
     if interval is not None:
         config_dict["poll_interval_seconds"] = interval
+    if missing := _missing_required(integration_cls.config_fields, config_dict):
+        return missing
     host_err = await _validate_config_hosts_async(config_dict, integration_cls.config_fields)
     if host_err:
         return JSONResponse({"error": host_err}, status_code=400)
@@ -428,6 +449,8 @@ async def api_edit_instance(
             config_dict["poll_interval_seconds"] = interval
 
     fields = integration_cls.config_fields
+    if missing := _missing_required(fields, config_dict):
+        return missing
     changed_endpoints = _endpoint_changed(fields, existing_config, config_dict)
     # Turning certificate verification off is as good as repointing the
     # endpoint: anyone on the path can then impersonate the server and collect

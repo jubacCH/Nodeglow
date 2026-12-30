@@ -30,6 +30,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   `/api/v1/syslog/sources` lists the programs of the time range.
 
 ### Fixed
+- An integration can no longer be saved with a required field left empty.
+  The add dialog marked fields such as "Host URL" as required, but nothing
+  checked them: an instance without an address was created and then failed
+  every collection with a bare "UnsupportedProtocol while requesting". Create
+  and edit now refuse it, name the missing fields and mark them in the form.
 - RFC 5424 syslog messages without structured data no longer start with
   "- ". Most senders (rsyslog, systemd, switches, firewalls) put the "-"
   placeholder there; it stayed in the message, so the Logs page showed it and
