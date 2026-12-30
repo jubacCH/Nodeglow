@@ -86,6 +86,14 @@ interface LogAnalysis {
   }[];
 }
 
+type LogScope = 'hosts' | 'tenant';
+
+/** Raw log titles per scope: tenant-wide errors are not tied to the incident. */
+const RAW_LOG_TITLES: Record<LogScope, string> = {
+  hosts: 'Syslog errors of the affected hosts',
+  tenant: 'Syslog errors of all hosts',
+};
+
 /** Timeline entry as GET /api/v1/incidents/{id} returns it. */
 interface TimelineEvent {
   timestamp: string;
@@ -101,6 +109,9 @@ interface IncidentDetail extends IncidentItem {
   events_total?: number;
   related_logs?: RelatedLog[];
   log_analysis?: LogAnalysis | null;
+  /** Where the syslog errors come from: the affected hosts, or every host
+   *  of the period (log incidents without hosts). Absent: none were read. */
+  log_scope?: LogScope | null;
   postmortem?: string | null;
   postmortem_generated_at?: string | null;
   /** Set for rule ``agent_silent``: the agent that stopped reporting. */
@@ -327,8 +338,10 @@ export default function IncidentDetailPage() {
                 />
               )}
 
-              {inc.log_analysis && <LogAnalysisSection analysis={inc.log_analysis} />}
-              {inc.related_logs && inc.related_logs.length > 0 && <RawLogsSection logs={inc.related_logs} />}
+              {inc.log_analysis && <LogAnalysisSection analysis={inc.log_analysis} scope={inc.log_scope ?? 'tenant'} />}
+              {inc.related_logs && inc.related_logs.length > 0 && (
+                <RawLogsSection logs={inc.related_logs} scope={inc.log_scope ?? 'tenant'} />
+              )}
             </div>
 
             <div className="min-w-0 space-y-4">
@@ -452,7 +465,7 @@ function PostmortemSection({
 
 /* ---------- Log analysis ---------- */
 
-function LogAnalysisSection({ analysis }: { analysis: LogAnalysis }) {
+function LogAnalysisSection({ analysis, scope }: { analysis: LogAnalysis; scope: LogScope }) {
   return (
     <Card as="section" aria-labelledby="inc-analysis">
       <CardHeader
@@ -466,6 +479,11 @@ function LogAnalysisSection({ analysis }: { analysis: LogAnalysis }) {
           </span>
         }
       />
+      {scope === 'tenant' && (
+        <p className="mb-2 text-meta text-fg-2">
+          Errors across all hosts in this period, not only from hosts of this incident.
+        </p>
+      )}
       <p className="mb-4 text-ui leading-relaxed text-fg">{analysis.summary}</p>
 
       {analysis.precursor_hints.length > 0 && (
@@ -524,7 +542,8 @@ function logTime(ts: string) {
   return d ? d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : ts;
 }
 
-function RawLogsSection({ logs }: { logs: RelatedLog[] }) {
+function RawLogsSection({ logs, scope }: { logs: RelatedLog[]; scope: LogScope }) {
+  const title = RAW_LOG_TITLES[scope];
   const [expanded, setExpanded] = useState(false);
   const Icon = expanded ? ChevronDown : ChevronRight;
   return (
@@ -537,7 +556,7 @@ function RawLogsSection({ logs }: { logs: RelatedLog[] }) {
           onClick={() => setExpanded(!expanded)}
           className={buttonClasses({ variant: 'ghost', size: 'sm', className: '-ml-2 text-body text-fg' })}
         >
-          <Icon size={14} aria-hidden="true" /> Related syslog messages
+          <Icon size={14} aria-hidden="true" /> {title}
           <span className="num text-meta font-normal text-fg-3">({logs.length})</span>
         </button>
       </h2>
@@ -547,7 +566,7 @@ function RawLogsSection({ logs }: { logs: RelatedLog[] }) {
             <EmptyState compact variant="no-results" title="No related messages" />
           ) : (
             <TableContainer maxHeight={480}>
-              <Table density="compact" aria-label="Related syslog messages">
+              <Table density="compact" aria-label={title}>
                 <THead sticky>
                   <Tr>
                     <Th>Time</Th>

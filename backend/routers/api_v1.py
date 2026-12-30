@@ -1750,8 +1750,47 @@ async def list_incidents(
 SEVERITY_NAMES = {0: "Emergency", 1: "Alert", 2: "Critical", 3: "Error"}
 
 
+# Rules whose incidents are about the log stream itself rather than about
+# hosts: without recorded hosts they get the tenant-wide error view.
+LOG_RULES = frozenset({
+    "syslog_spike", "log_anomaly", "fleet_wide_issue", "severity_trend", "content_anomaly",
+})
+
+
+async def _incident_log_scope(db: AsyncSession, incident) -> tuple[str | None, tuple[str, dict]]:
+    """Which syslog errors belong to an incident (#262).
+
+    Returns ``(scope, (sql_clause, params))``:
+    ``"hosts"`` — only messages of the affected hosts, matched like the host
+    timeline does (host id, source address = the host's target, hostname);
+    ``"tenant"`` — every error in the period, for log incidents without hosts;
+    ``None`` — nothing, e.g. a self-check or integration incident.
+    """
+    from services import host_state as hs
+
+    # 0 is the "no specific host" placeholder of the log rules.
+    ids = sorted({i for i in (hs.parse_host_ids(incident.host_ids) or []) if i > 0})
+    if ids:
+        hosts = (await db.execute(select(PingHost).where(PingHost.id.in_(ids)))).scalars().all()
+        sources = sorted({h.hostname for h in hosts if h.hostname})
+        names = sorted({n.lower() for h in hosts for n in (h.name, h.hostname) if n})
+        matchers = ["host_id IN {log_hids:Array(Int32)}"]
+        params: dict = {"log_hids": ids}
+        if sources:
+            matchers.append("source_ip IN {log_srcs:Array(String)}")
+            params["log_srcs"] = sources
+        if names:
+            matchers.append("lower(hostname) IN {log_names:Array(String)}")
+            params["log_names"] = names
+        return "hosts", (f" AND ({' OR '.join(matchers)})", params)
+    if incident.rule in LOG_RULES:
+        return "tenant", ("", {})
+    return None, ("", {})
+
+
 async def _analyze_incident_logs(
     db: AsyncSession, logs: list[dict], window_start, window_end,
+    scope: str = "tenant",
 ) -> dict:
     """Analyze related syslog messages and produce a structured summary."""
     from collections import Counter
@@ -1817,9 +1856,10 @@ async def _analyze_incident_logs(
     # Headline
     n_patterns = len(patterns)
     n_hosts = len(host_counts)
+    origin = "from the affected hosts " if scope == "hosts" else "across all hosts "
     summary_parts.append(
-        f"{total} error messages matching {n_patterns} distinct pattern{'s' if n_patterns != 1 else ''} "
-        f"from {n_hosts} host{'s' if n_hosts != 1 else ''}."
+        f"{total} error messages {origin}matching {n_patterns} distinct "
+        f"pattern{'s' if n_patterns != 1 else ''} from {n_hosts} host{'s' if n_hosts != 1 else ''}."
     )
 
     # Single source?
@@ -1944,40 +1984,45 @@ async def get_incident(
     from services import incident_view as iv
     host_summary = await iv.host_summaries(db, [incident], limit_per_item=None)
 
-    # Fetch related syslog entries around the incident timeframe
+    # Fetch related syslog entries around the incident timeframe: from the
+    # affected hosts, tenant-wide only for incidents about the logs (#262).
     related_logs = []
     log_analysis = None
-    try:
-        from services import live_metrics
-        from services.clickhouse_client import query as ch_query
-        start = incident.created_at - timedelta(minutes=5)
-        end = (incident.resolved_at or datetime.utcnow()) + timedelta(minutes=5)
-        # Optional: cut short and skipped while ClickHouse is unreachable (#203).
-        rows = await live_metrics.read(
-            "incident logs", ch_query,
-            "SELECT timestamp, hostname, severity, app_name, message, template_hash "
-            "FROM syslog_messages "
-            "WHERE tenant_id = {nodeglow_tenant:UInt32} AND timestamp >= {t0:DateTime64(3)} AND timestamp <= {t1:DateTime64(3)} "
-            "AND severity <= 3 "
-            "ORDER BY timestamp DESC LIMIT 100",
-            {"t0": start, "t1": end},
-        )
-        for r in rows:
-            ts = r.get("timestamp")
-            related_logs.append({
-                "timestamp": iso(ts) if hasattr(ts, "isoformat") else str(ts),
-                "hostname": r.get("hostname", ""),
-                "severity": r.get("severity", 0),
-                "app_name": r.get("app_name", ""),
-                "message": r.get("message", ""),
-                "template_hash": r.get("template_hash", ""),
-            })
+    log_scope, log_filter = await _incident_log_scope(db, incident)
+    if log_scope is not None:
+        try:
+            from services import live_metrics
+            from services.clickhouse_client import query as ch_query
+            start = incident.created_at - timedelta(minutes=5)
+            end = (incident.resolved_at or datetime.utcnow()) + timedelta(minutes=5)
+            # Optional: cut short and skipped while ClickHouse is unreachable (#203).
+            host_clause, host_params = log_filter
+            rows = await live_metrics.read(
+                "incident logs", ch_query,
+                "SELECT timestamp, hostname, severity, app_name, message, template_hash "
+                "FROM syslog_messages "
+                "WHERE tenant_id = {nodeglow_tenant:UInt32} AND timestamp >= {t0:DateTime64(3)} AND timestamp <= {t1:DateTime64(3)} "
+                f"AND severity <= 3{host_clause} "
+                "ORDER BY timestamp DESC LIMIT 100",
+                {"t0": start, "t1": end, **host_params},
+            )
+            for r in rows:
+                ts = r.get("timestamp")
+                related_logs.append({
+                    "timestamp": iso(ts) if hasattr(ts, "isoformat") else str(ts),
+                    "hostname": r.get("hostname", ""),
+                    "severity": r.get("severity", 0),
+                    "app_name": r.get("app_name", ""),
+                    "message": r.get("message", ""),
+                    "template_hash": r.get("template_hash", ""),
+                })
 
-        # Build automatic analysis
-        if related_logs:
-            log_analysis = await _analyze_incident_logs(db, related_logs, start, end)
-    except Exception:
-        pass
+            # Build automatic analysis
+            if related_logs:
+                log_analysis = await _analyze_incident_logs(db, related_logs, start, end,
+                                                            scope=log_scope)
+        except Exception:
+            pass
 
 
     from services import integration_alerts
@@ -2024,6 +2069,7 @@ async def get_incident(
         "events_total": events_total,
         "related_logs": related_logs,
         "log_analysis": log_analysis,
+        "log_scope": log_scope,
     }
 
 

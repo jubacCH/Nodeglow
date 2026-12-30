@@ -857,3 +857,57 @@ async def test_series_readers_over_rolled_up_ranges(ch, rollups_clean):
         assert all(p["tx_rate_avg"] == 10 for p in bw.points)
         total = await ch.get_bandwidth_total_history_ch(hours=24 * 7)
         assert any(r["agents_n"] == 1 for r in total)
+
+
+
+async def test_incident_error_analysis_reads_only_the_affected_hosts(ch):
+    """#262: a host-down incident does not list the errors of an unrelated
+    host that logged at the same time; its own hosts' errors are matched by
+    host id, by source address and by hostname."""
+    from contextlib import ExitStack
+    from unittest.mock import patch
+
+    from models.incident import Incident
+    from models.ping import PingHost
+    from tests.test_routers.conftest import make_client
+
+    uid = _uid()
+    now = datetime.utcnow()
+    # make_client mocks ClickHouse; this test needs the real one.
+    real = {name: getattr(ch, name) for name in ("query", "query_scalar", "get_client", "insert_batch")}
+
+    def row(**kw):
+        return {"tenant_id": 1, "timestamp": now, "received_at": now, "severity": 3,
+                "source_ip": "203.0.113.250", "hostname": "", **kw}
+
+    async with make_client() as (client, sf):
+        with ExitStack() as unmocked:
+            for name, fn in real.items():
+                unmocked.enter_context(patch.object(ch, name, fn))
+            async with sf() as db:
+                a = PingHost(name=f"sw-a-{uid}", hostname="198.51.100.21")
+                b = PingHost(name=f"sw-b-{uid}", hostname="198.51.100.22")
+                db.add_all([a, b])
+                await db.flush()
+                inc = Incident(rule="multi_host_down", title="Network issue: 2 hosts down",
+                               severity="critical", status="open", created_at=now - timedelta(minutes=1),
+                               host_ids_hash=f"h:{a.id},{b.id}", host_ids=f"[{a.id},{b.id}]")
+                db.add(inc)
+                await db.commit()
+                a_id, inc_id = a.id, inc.id
+
+            await ch.insert_batch([
+                row(host_id=a_id, source_ip="203.0.113.30", message=f"by-id-{uid}"),
+                row(source_ip="198.51.100.22", message=f"by-source-{uid}"),
+                row(hostname=f"SW-A-{uid}", message=f"by-name-{uid}"),
+                row(source_ip="203.0.113.99", hostname=f"shop-{uid}", message=f"unrelated-{uid}"),
+                row(source_ip="198.51.100.22", severity=6, message=f"info-{uid}"),
+            ])
+            r = await client.get(f"/api/v1/incidents/{inc_id}")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    messages = {log["message"] for log in body["related_logs"]}
+    assert {f"by-id-{uid}", f"by-source-{uid}", f"by-name-{uid}"} <= messages
+    assert f"unrelated-{uid}" not in messages
+    assert f"info-{uid}" not in messages
+    assert body["log_scope"] == "hosts"
