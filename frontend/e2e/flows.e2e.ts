@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { expectTitlesUncut, guard, login, pinTheme, shot, themeOf } from './helpers';
+import { expectPageTitleUncut, expectTitlesUncut, guard, login, pinTheme, shot, themeOf } from './helpers';
 
 // Main flows, once per project (desktop/phone × light/dark). The tests share
 // one signed-in page and run in order; each fails on a console error or a
@@ -45,6 +45,8 @@ test('overview', async ({}, testInfo) => {
 
 const TARGET_HOST = process.env.E2E_TARGET_HOST || 'target';
 const hostName = (project: string) => `e2e ${project}`;
+// Long enough to need two lines on a phone: the page title must wrap.
+const unreachableName = (project: string) => `${hostName(project)} unreachable on purpose`;
 
 test('add host', async ({}, testInfo) => {
   await page.goto('/hosts');
@@ -89,7 +91,7 @@ test('host with a failing first check', async ({}, testInfo) => {
   test.slow();
   // A typo in the address: the first result is a failure, and the open page
   // must show it without a reload instead of "no result yet".
-  const name = `${hostName(testInfo.project.name)} unreachable`;
+  const name = unreachableName(testInfo.project.name);
   await page.goto('/hosts');
   await page.getByRole('button', { name: 'Add host' }).first().click();
   const dialog = page.getByRole('dialog');
@@ -102,6 +104,7 @@ test('host with a failing first check', async ({}, testInfo) => {
   const hero = page.locator('main').getByText('Down', { exact: true }).first();
   await expect(hero).toBeVisible({ timeout: 150_000 });
   await page.waitForLoadState('networkidle');
+  await expectPageTitleUncut(page);
   await shot(page, testInfo, 'host-detail-down');
   unreachableUrl = page.url();
 });
@@ -144,7 +147,7 @@ test('overview with hosts', async ({}, testInfo) => {
 
 test('delete a host from its own page', async ({}, testInfo) => {
   // Last, so that "overview with hosts" still sees the down host.
-  const name = `${hostName(testInfo.project.name)} unreachable`;
+  const name = unreachableName(testInfo.project.name);
   expect(unreachableUrl, 'unreachable host was added').toBeTruthy();
   await page.goto(unreachableUrl);
   await expect(page.getByRole('heading', { name })).toBeVisible();

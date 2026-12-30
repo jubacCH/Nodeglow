@@ -24,6 +24,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   hosts list now names up to five selected hosts in its confirm dialog.
 
 ### Fixed
+- Long incident titles are readable again. In the incident list a title
+  takes up to two lines instead of one cut line ("Network issue: 5 hosts down
+  in 172.2…" lost the subnet), the Incident column gets more of the width, and
+  hovering a title shows it in full. Page titles (incident, host and other
+  detail pages) wrap instead of being cut, also on a phone.
 - The error analysis on an incident page no longer lists syslog errors of
   hosts the incident is not about. An incident with hosts shows only the
   errors those hosts sent (matched by host, source address or hostname);
