@@ -33,6 +33,8 @@ interface ProxmoxTotals {
 interface ProxmoxNode {
   name: string;
   online: boolean;
+  /** "unknown": a cluster member that sends no status (pvestatd not running). */
+  status?: string;
   uptime_s: number;
   cpu_pct: number;
   mem_used_gb: number;
@@ -132,7 +134,8 @@ function ratio(a: unknown, b: unknown): string | null {
   return isNum(a) && isNum(b) ? `${a}/${b}` : null;
 }
 
-function nodeState(online: boolean | null | undefined): HealthState {
+function nodeState(online: boolean | null | undefined, status?: string): HealthState {
+  if (status === 'unknown') return 'warning';
   if (online === true) return 'ok';
   if (online === false) return 'down';
   return 'unknown';
@@ -242,9 +245,9 @@ export function ProxmoxDetail({ data, configId }: { data: ProxmoxData; configId?
           {(nodes ?? []).map((node) => (
             <Card key={node.name} padding="sm" className="space-y-3">
               <div className="flex min-w-0 items-center gap-2">
-                <StatusDot status={nodeState(node.online)} />
+                <StatusDot status={nodeState(node.online, node.status)} />
                 <span className="truncate text-ui font-medium text-fg">{node.name}</span>
-                <span className="num ml-auto shrink-0 text-meta text-fg-3">{node.online ? uptime(node.uptime_s) ?? '—' : 'Offline'}</span>
+                <span className="num ml-auto shrink-0 text-meta text-fg-3">{node.online ? uptime(node.uptime_s) ?? '—' : node.status === 'unknown' ? 'No status' : 'Offline'}</span>
               </div>
               {/* An offline node reports zeros: show "not reported", not 0 %. */}
               <UsageBar label="CPU" pct={node.online ? node.cpu_pct : null} />
