@@ -23,6 +23,10 @@ _consecutive_matches: dict[int, int] = {}
 
 # ── Operators ────────────────────────────────────────────────────────────────
 
+# Channels a rule can be limited to (``AlertRule.notify_channels``).
+NOTIFY_CHANNEL_KEYS = ("telegram", "discord", "webhook", "email", "teams", "slack", "ntfy",
+                       "pagerduty", "opsgenie", "jsm")
+
 OPERATORS = {
     "gt":           ("greater than",     lambda v, t: _num(v) > _num(t)),
     "lt":           ("less than",        lambda v, t: _num(v) < _num(t)),
@@ -711,6 +715,41 @@ async def get_source_options(db: AsyncSession) -> list[dict]:
         })
 
     return sources
+
+
+async def source_display(db: AsyncSession, rules: list[AlertRule]) -> dict[int, dict]:
+    """Per rule id: ``source_label`` (the source type's display name, as in
+    the rule dialog) and ``source_name`` (the watched instance or host; None
+    when the rule watches every source of its type, or when the chosen one
+    no longer exists)."""
+    from integrations import get_registry
+    from models.ping import PingHost
+
+    registry = get_registry()
+    ping_ids = {r.source_id for r in rules if r.source_type == "ping" and r.source_id is not None}
+    int_ids = {r.source_id for r in rules if r.source_type not in ("ping", "syslog") and r.source_id is not None}
+    host_names: dict[int, str] = {}
+    int_names: dict[int, str] = {}
+    if ping_ids:
+        rows = (await db.execute(select(PingHost.id, PingHost.name).where(PingHost.id.in_(ping_ids)))).all()
+        host_names = {i: n for i, n in rows}
+    if int_ids:
+        rows = (await db.execute(
+            select(IntegrationConfig.id, IntegrationConfig.name).where(IntegrationConfig.id.in_(int_ids))
+        )).all()
+        int_names = {i: n for i, n in rows}
+
+    out: dict[int, dict] = {}
+    for r in rules:
+        if r.source_type == "ping":
+            label, name = "Ping", host_names.get(r.source_id)
+        elif r.source_type == "syslog":
+            label, name = "Syslog", None
+        else:
+            cls = registry.get(r.source_type)
+            label, name = (cls.display_name if cls else r.source_type), int_names.get(r.source_id)
+        out[r.id] = {"source_label": label, "source_name": name if r.source_id is not None else None}
+    return out
 
 
 async def get_fields_for_source(db: AsyncSession, source_type: str, source_id: int | None = None) -> list[dict]:

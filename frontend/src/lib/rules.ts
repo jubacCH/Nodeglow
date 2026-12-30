@@ -125,6 +125,31 @@ export function conditionLabel(rule: Pick<AlertRule, 'field_path' | 'operator' |
   return needsThreshold(rule.operator) ? `${rule.field_path} ${sym} ${rule.threshold ?? ''}`.trim() : `${rule.field_path} ${sym}`;
 }
 
+/** "Ping · printer-2og", "Syslog · all" for the rule list. */
+export function sourceText(rule: Pick<AlertRule, 'source_type' | 'source_id' | 'source_label' | 'source_name'>): string {
+  const label = rule.source_label || rule.source_type;
+  if (rule.source_id == null) return `${label} · all`;
+  return `${label} · ${rule.source_name ?? `removed (#${rule.source_id})`}`;
+}
+
+export interface RuleChannels {
+  notifications_enabled: boolean;
+  channels: { key: string; set_up: boolean }[];
+}
+
+/** Why the chosen channels would alert nobody; null when some will be alerted. */
+export function channelWarning(selected: string[], info: RuleChannels | undefined): string | null {
+  if (!info) return null;
+  const ready = new Set(info.channels.filter((c) => c.set_up).map((c) => c.key));
+  if (selected.length ? !selected.some((c) => ready.has(c)) : ready.size === 0) {
+    return selected.length
+      ? 'None of the selected channels is set up: this rule alerts nobody. Set them up in Settings → Notifications.'
+      : 'No channel is set up yet: this rule alerts nobody. Set one up in Settings → Notifications.';
+  }
+  if (!info.notifications_enabled) return 'Notifications are switched off in Settings → Notifications: this rule alerts nobody until they are on.';
+  return null;
+}
+
 /** What a negated operator means for each item of a `*` path. */
 const NEGATED_ITEM_TEXT: Record<string, string> = {
   ne: 'equals the threshold',

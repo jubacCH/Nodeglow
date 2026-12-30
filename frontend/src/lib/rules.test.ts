@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_RULE_FORM, conditionLabel, fieldOptionLabel, ruleFormData, ruleToForm, validateRule, wildcardHint } from './rules';
+import { DEFAULT_RULE_FORM, channelWarning, conditionLabel, fieldOptionLabel, ruleFormData, ruleToForm, sourceText, validateRule, wildcardHint } from './rules';
 import type { AlertRule } from '@/types';
 
 const valid = { ...DEFAULT_RULE_FORM, name: 'High CPU', source_type: 'proxmox', field_path: 'cpu_pct', threshold: '90' };
@@ -64,5 +64,34 @@ describe('wildcard fields', () => {
     expect(wildcardHint('vms.*.status', 'ne')).toBe('* checks every list item: triggers only when no item equals the threshold.');
     expect(wildcardHint('vms.*.name', 'not_contains')).toMatch(/no item contains/);
     expect(wildcardHint('vms.*.name', 'not_regex')).toMatch(/no item matches the pattern/);
+  });
+});
+
+describe('sourceText', () => {
+  const base = { source_type: 'ping', source_label: 'Ping' };
+  it('names the instance, all, or a removed one', () => {
+    expect(sourceText({ ...base, source_id: 4, source_name: 'printer-2og' })).toBe('Ping · printer-2og');
+    expect(sourceText({ source_type: 'syslog', source_label: 'Syslog', source_id: null, source_name: null })).toBe('Syslog · all');
+    expect(sourceText({ ...base, source_id: 99, source_name: null })).toBe('Ping · removed (#99)');
+    expect(sourceText({ source_type: 'prometheus', source_id: null })).toBe('prometheus · all');
+  });
+});
+
+describe('channelWarning', () => {
+  const info = (on: boolean, ...ready: string[]) => ({
+    notifications_enabled: on,
+    channels: ['webhook', 'pagerduty', 'email'].map((key) => ({ key, set_up: ready.includes(key) })),
+  });
+  it('warns when the selected channels alert nobody', () => {
+    expect(channelWarning(['pagerduty'], info(true, 'webhook'))).toMatch(/None of the selected/);
+    expect(channelWarning(['pagerduty', 'webhook'], info(true, 'webhook'))).toBeNull();
+    expect(channelWarning([], info(true, 'webhook'))).toBeNull();
+    expect(channelWarning([], info(true))).toMatch(/No channel is set up/);
+  });
+  it('warns when notifications are switched off', () => {
+    expect(channelWarning([], info(false, 'webhook'))).toMatch(/switched off/);
+  });
+  it('says nothing before the channels are known', () => {
+    expect(channelWarning(['pagerduty'], undefined)).toBeNull();
   });
 });

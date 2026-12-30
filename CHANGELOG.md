@@ -30,6 +30,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   `/api/v1/syslog/sources` lists the programs of the time range.
 
 ### Fixed
+- The alert rules list says what a rule watches: "Ping · printer-2og",
+  "Prometheus · exporter01 node", "Syslog · all", instead of "ping #4".
+  In the rule dialog the notify channels carry the names from Settings →
+  Notifications, channels that are not set up say so, and a warning shows
+  when the rule would alert nobody (only channels that are not set up, none
+  set up at all, or notifications switched off).
 - An alert rule's incident names the rule and leads to what it matched. It
   showed "Alert rule 2" instead of the rule's name, no host, and no way to
   the log lines. The Rule field and the subtitle now show the rule's name,

@@ -40,15 +40,11 @@ async def rules_list(
     _key: ApiKey = Depends(require_api_key),
 ):
     all_rules = await rules_svc.get_all_rules(db)
-    sources = await rules_svc.get_source_options(db)
-    operators = [
-        {"key": k, "label": v[0]}
-        for k, v in rules_svc.OPERATORS.items()
-    ]
+    shown = await rules_svc.source_display(db, all_rules)
     return JSONResponse([
         {
             "id": r.id, "name": r.name, "source_type": r.source_type,
-            "source_id": r.source_id, "field_path": r.field_path,
+            "source_id": r.source_id, **shown[r.id], "field_path": r.field_path,
             "operator": r.operator, "threshold": r.threshold,
             "severity": r.severity, "enabled": r.enabled,
             "notify_channels": r.notify_channels,
@@ -298,6 +294,21 @@ async def test_rule(request: Request, db: AsyncSession = Depends(get_db)):
         "matches": [{"path": p, "value": _plain(v)} for p, v in cond.hits[:20]] if cond.triggered else [],
         "items_checked": len(cond.candidates),
         "detail": cond.describe(operator, threshold),
+    })
+
+
+@router.get("/api/rules/channels")
+async def get_channels(db: AsyncSession = Depends(get_db)):
+    """The notification channels a rule can pick, and which of them are set
+    up (Settings → Notifications), so the dialog can warn about a rule whose
+    channels would alert nobody."""
+    from database import get_setting
+    from notifications import set_up_channels
+
+    ready = set(await set_up_channels(db))
+    return JSONResponse({
+        "notifications_enabled": await get_setting(db, "notify_enabled", "0") == "1",
+        "channels": [{"key": k, "set_up": k in ready} for k in rules_svc.NOTIFY_CHANNEL_KEYS],
     })
 
 
