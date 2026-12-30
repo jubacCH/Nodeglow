@@ -106,3 +106,34 @@ async def test_incident_without_hosts_reads_no_logs():
         assert body["log_scope"] is None
         assert body["log_analysis"] is None
         assert body["related_logs"] == []
+
+
+async def test_rule_incident_names_its_rule_and_log_filter():
+    """#276: the detail names the rule (not "Alert rule 2") and, for a
+    syslog rule, the Logs filter that shows its matching lines."""
+    async with make_client() as (client, sf):
+        from models.alert_rule import AlertRule
+        from models.incident import Incident
+
+        async with sf() as db:
+            rule = AlertRule(name="Disk errors on NAS", source_type="syslog", field_path="message",
+                             operator="contains", threshold="EXT4-fs error", severity="warning")
+            db.add(rule)
+            await db.flush()
+            inc = Incident(rule=f"alert_rule_{rule.id}", title="Rule: Disk errors on NAS",
+                           severity="warning", status="open", host_ids_hash="h:0", host_ids="[]")
+            gone = Incident(rule="alert_rule_999999", title="Rule: deleted", severity="warning",
+                            status="open", host_ids_hash="h:0", host_ids="[]")
+            db.add_all([inc, gone])
+            await db.commit()
+            rule_id, inc_id, gone_id = rule.id, inc.id, gone.id
+
+        with patch("services.clickhouse_client.query", new=_syslog_only([])):
+            body = (await client.get(f"/api/v1/incidents/{inc_id}")).json()
+            gone_body = (await client.get(f"/api/v1/incidents/{gone_id}")).json()
+
+        assert body["alert_rule"] == {
+            "id": rule_id, "name": "Disk errors on NAS", "source_type": "syslog",
+            "log_filter": {"search": "EXT4-fs error"},
+        }
+        assert gone_body["alert_rule"] is None

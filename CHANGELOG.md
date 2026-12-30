@@ -30,6 +30,15 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   `/api/v1/syslog/sources` lists the programs of the time range.
 
 ### Fixed
+- An alert rule's incident names the rule and leads to what it matched. It
+  showed "Alert rule 2" instead of the rule's name, no host, and no way to
+  the log lines. The Rule field and the subtitle now show the rule's name,
+  linked to its editor on the Alert rules page. A syslog rule's incident
+  lists the hosts whose messages matched, so it also shows on their host
+  pages, and "Show matching messages" opens the Logs page with the rule's
+  search and a time range from shortly before the incident opened. The Logs
+  page takes `search`, `hostname`, `app`, `severity` and `minutes` from its
+  URL, and the Alert rules page opens a rule's editor from `?edit=<id>`.
 - The alert rule dialog shows real data. "Current value" under Field was
   fixed sample data for Ping and Syslog rules ("true" for a host that is
   down); it is now the selected host's latest ping result, or the totals over

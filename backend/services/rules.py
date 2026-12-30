@@ -312,48 +312,109 @@ async def evaluate_rules(db: AsyncSession) -> int:
     return triggered
 
 
-async def _evaluate_syslog_rule(rule: AlertRule, now: datetime) -> int:
-    """Evaluate a syslog rule by querying ClickHouse. Returns match count."""
-    from services.clickhouse_client import query_scalar as ch_scalar
+SYSLOG_WINDOW_SECONDS = 60
 
-    window = now - timedelta(seconds=60)
 
+def _syslog_condition(rule) -> tuple[str, dict] | None:
+    """The ClickHouse condition of a syslog rule and its parameters, or None
+    when the rule can never match (a text operator on the severity)."""
     field_map = {"message": "message", "app_name": "app_name",
                  "hostname": "hostname", "severity": "severity"}
     ch_field = field_map.get(rule.field_path, "message")
 
-    # Build condition based on operator
     if rule.operator in ("contains", "not_contains"):
         if ch_field in ("severity",):
             # Numeric comparison doesn't use contains
-            return 0
+            return None
         negate = "= 0" if rule.operator == "not_contains" else "> 0"
-        condition = f"positionCaseInsensitive({ch_field}, {{pat:String}}) {negate}"
-        params = {"t": window, "pat": rule.threshold or ""}
-    elif rule.operator in ("regex", "not_regex"):
+        return (f"positionCaseInsensitive({ch_field}, {{pat:String}}) {negate}",
+                {"pat": rule.threshold or ""})
+    if rule.operator in ("regex", "not_regex"):
         if ch_field in ("severity",):
-            return 0
+            return None
         negate = "NOT " if rule.operator == "not_regex" else ""
-        condition = f"{negate}match({ch_field}, {{pat:String}})"
-        params = {"t": window, "pat": rule.threshold or ""}
-    elif rule.operator in ("gt", "lt", "gte", "lte", "eq", "ne"):
+        return f"{negate}match({ch_field}, {{pat:String}})", {"pat": rule.threshold or ""}
+    if rule.operator in ("gt", "lt", "gte", "lte", "eq", "ne"):
         op_map = {"gt": ">", "lt": "<", "gte": ">=", "lte": "<=", "eq": "=", "ne": "!="}
         sql_op = op_map[rule.operator]
         if ch_field == "severity":
-            condition = f"severity {sql_op} {{thr:Int8}}"
-            params = {"t": window, "thr": int(rule.threshold or 0)}
-        else:
-            condition = f"lower({ch_field}) {sql_op} lower({{pat:String}})"
-            params = {"t": window, "pat": rule.threshold or ""}
-    else:
-        condition = f"positionCaseInsensitive({ch_field}, {{pat:String}}) > 0"
-        params = {"t": window, "pat": rule.threshold or ""}
+            return f"severity {sql_op} {{thr:Int8}}", {"thr": int(rule.threshold or 0)}
+        return (f"lower({ch_field}) {sql_op} lower({{pat:String}})",
+                {"pat": rule.threshold or ""})
+    return (f"positionCaseInsensitive({ch_field}, {{pat:String}}) > 0",
+            {"pat": rule.threshold or ""})
+
+
+async def _evaluate_syslog_rule(rule: AlertRule, now: datetime) -> int:
+    """Evaluate a syslog rule by querying ClickHouse. Returns match count."""
+    from services.clickhouse_client import query_scalar as ch_scalar
+
+    cond = _syslog_condition(rule)
+    if cond is None:
+        return 0
+    condition, params = cond
+    params["t"] = now - timedelta(seconds=SYSLOG_WINDOW_SECONDS)
 
     count = int(await ch_scalar(
         f"SELECT count() FROM syslog_messages WHERE tenant_id = {{nodeglow_tenant:UInt32}} AND timestamp >= {{t:DateTime64(3)}} AND {condition}",
         params,
     ) or 0)
     return count
+
+
+# At most this many hosts are attached to a syslog rule's incident.
+MAX_SYSLOG_RULE_HOSTS = 50
+
+
+async def _syslog_rule_host_ids(rule: AlertRule, now: datetime) -> list[int]:
+    """The hosts whose messages matched a syslog rule in its window (#276).
+
+    The ids the syslog ingest attached to the messages; messages of senders
+    that are no host in Nodeglow have none and name no host."""
+    from services.clickhouse_client import query as ch_query
+
+    cond = _syslog_condition(rule)
+    if cond is None:
+        return []
+    condition, params = cond
+    params["t"] = now - timedelta(seconds=SYSLOG_WINDOW_SECONDS)
+    rows = await ch_query(
+        "SELECT DISTINCT assumeNotNull(host_id) AS host_id FROM syslog_messages "
+        "WHERE tenant_id = {nodeglow_tenant:UInt32} AND timestamp >= {t:DateTime64(3)} "
+        f"AND host_id IS NOT NULL AND host_id > 0 AND {condition} "
+        f"ORDER BY host_id LIMIT {MAX_SYSLOG_RULE_HOSTS}",
+        params,
+    )
+    return [int(r["host_id"]) for r in rows]
+
+
+def syslog_log_filter(rule) -> dict | None:
+    """Filters of the Logs page that show what a syslog rule matches (#276).
+
+    Keys as the page's URL takes them: ``search``, ``app``, ``hostname``,
+    ``severity`` (the highest severity shown). An empty dict: the condition
+    has no equivalent there, so only the time can be given. None for rules
+    that are not about logs.
+    """
+    if getattr(rule, "source_type", None) != "syslog":
+        return None
+    thr = str(rule.threshold or "").strip()
+    field, op = rule.field_path, rule.operator
+    if field in ("message", "app_name") and op == "contains" and thr:
+        # The page's search matches the message text and the program name.
+        return {"search": thr}
+    if field == "app_name" and op == "eq" and thr:
+        return {"app": thr}
+    if field == "hostname" and op == "eq" and thr:
+        return {"hostname": thr}
+    if field == "severity" and op in ("lte", "lt"):
+        try:
+            level = int(thr) - (1 if op == "lt" else 0)
+        except ValueError:
+            return {}
+        if 0 <= level <= 7:
+            return {"severity": str(level)}
+    return {}
 
 
 async def _fire_syslog_rule(db: AsyncSession, rule: AlertRule, match_count: int,
@@ -370,11 +431,43 @@ async def _fire_syslog_rule(db: AsyncSession, rule: AlertRule, match_count: int,
     else:
         summary = f"Rule '{rule.name}': {match_count} log messages matching {rule.field_path} {op_label} '{rule.threshold}'"
 
-    is_new = await _open_rule_incident(db, rule, summary, detail, "syslog_error", now)
+    is_new = await _open_rule_incident(
+        db, rule, summary, detail, "syslog_error", now,
+        affected_host_ids=await _syslog_hosts_so_far(db, rule, now),
+    )
     logger.log(logging.INFO if is_new else logging.DEBUG,
                "Syslog rule %s: %s (%d matches)",
                "triggered" if is_new else "still matching", rule.name, match_count)
     return is_new
+
+
+async def _syslog_hosts_so_far(db: AsyncSession, rule: AlertRule, now: datetime) -> list[int] | None:
+    """Hosts to record on a syslog rule's incident: those that sent matching
+    messages this cycle, added to the ones the open incident already names,
+    so a host whose lines stopped stays on it. Only hosts that exist. None
+    (leave the incident as it is) when ClickHouse could not be asked."""
+    from database import PingHost
+    from models.incident import Incident
+    from services import host_state as hs
+
+    try:
+        matched = await _syslog_rule_host_ids(rule, now)
+    except Exception as exc:  # noqa: BLE001 — the count was read; hosts are extra
+        logger.debug("Hosts of syslog rule %s not read: %s", rule.id, exc)
+        return None
+    open_hosts = (await db.execute(
+        select(Incident.host_ids).where(
+            Incident.rule == f"alert_rule_{rule.id}",
+            Incident.status.in_(["open", "acknowledged"]),
+        ).order_by(Incident.id).limit(1)
+    )).scalar()
+    ids = set(matched) | set(hs.parse_host_ids(open_hosts) or [])
+    if not ids:
+        return []
+    existing = (await db.execute(
+        select(PingHost.id).where(PingHost.id.in_(sorted(ids)))
+    )).scalars().all()
+    return sorted(existing)[:MAX_SYSLOG_RULE_HOSTS]
 
 
 async def _get_source_data(db: AsyncSession, rule: AlertRule) -> dict | None:

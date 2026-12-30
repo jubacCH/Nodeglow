@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   filtersFromParams, filtersToParams, formatDuration, hasActiveFilters, hostHealth,
-  incidentDurationMs, incidentNeedsGlow, incidentQueryString, parseServerDate, reinstallableAgentId, ruleLabel, severityState,
+  incidentDurationMs, incidentNeedsGlow, incidentQueryString, parseServerDate, reinstallableAgentId, ruleLabel, ruleLogsLink, severityState,
 } from './incidents';
 
 describe('incident filters', () => {
@@ -112,5 +112,25 @@ describe('reinstallableAgentId', () => {
     expect(reinstallableAgentId({ rule: 'agent_silent', status: 'resolved', agent_id: 7 })).toBeNull();
     expect(reinstallableAgentId({ rule: 'agent_silent', status: 'open', agent_id: null })).toBeNull();
     expect(reinstallableAgentId({ rule: 'agent_silent', status: 'open' })).toBeNull();
+  });
+});
+
+describe('ruleLogsLink (#276)', () => {
+  const NOW = Date.parse('2026-12-30T12:00:00Z');
+  const rule = { id: 2, name: 'Disk errors on NAS', source_type: 'syslog' };
+
+  it('links a syslog rule to its matching messages from shortly before it opened', () => {
+    const link = ruleLogsLink({ ...rule, log_filter: { search: 'EXT4-fs error' } }, '2026-12-30T11:20:00', NOW);
+    expect(link).toEqual({ href: '/syslog?search=EXT4-fs+error&minutes=60', label: 'Show matching messages' });
+  });
+
+  it('offers the logs of that time when the condition has no Logs filter', () => {
+    const link = ruleLogsLink({ ...rule, log_filter: {} }, '2026-12-30T11:58:00', NOW);
+    expect(link).toEqual({ href: '/syslog?minutes=15', label: 'Show logs of that time' });
+  });
+
+  it('is null for rules not about logs and for other incidents', () => {
+    expect(ruleLogsLink({ ...rule, source_type: 'ping', log_filter: null }, '2026-12-30T11:58:00', NOW)).toBeNull();
+    expect(ruleLogsLink(null, '2026-12-30T11:58:00', NOW)).toBeNull();
   });
 });
