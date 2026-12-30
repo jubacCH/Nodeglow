@@ -50,8 +50,7 @@ def test_rfc5424_basic():
     assert result is not None
     assert result["hostname"] == "myhost"
     assert result["app_name"] == "myapp"
-    # Nil SD "-" is included in message (parser doesn't strip it)
-    assert "Hello world" in result["message"]
+    assert result["message"] == "Hello world"
     assert result["facility"] == 20  # local4
     assert result["severity"] == 5   # notice
 
@@ -61,7 +60,47 @@ def test_rfc5424_nil_values():
     result = parse_syslog(raw, "10.0.0.1")
     assert result["hostname"] is None
     assert result["app_name"] is None
-    assert "Just a message" in result["message"]
+    assert result["message"] == "Just a message"
+
+
+def test_rfc5424_nil_structured_data():
+    raw = '<13>1 2026-12-28T17:59:00.123+01:00 sw-core-01 uxprobe 42 ID7 - valid rfc5424 nil sd'
+    result = parse_syslog(raw, "10.0.0.1")
+    assert result["hostname"] == "sw-core-01"
+    assert result["app_name"] == "uxprobe"
+    assert result["message"] == "valid rfc5424 nil sd"
+
+
+def test_rfc5424_all_nil():
+    result = parse_syslog('<14>1 - myhost myapp - - - hello', "10.0.0.1")
+    assert result["hostname"] == "myhost"
+    assert result["app_name"] == "myapp"
+    assert result["message"] == "hello"
+
+
+def test_rfc5424_nil_structured_data_without_message():
+    result = parse_syslog('<14>1 - myhost myapp - - -', "10.0.0.1")
+    assert result["hostname"] == "myhost"
+    assert result["message"] == ""
+
+
+def test_rfc5424_message_starting_with_dash_is_kept():
+    result = parse_syslog('<14>1 - myhost myapp - - - -v flag set', "10.0.0.1")
+    assert result["message"] == "-v flag set"
+
+
+def test_rfc5424_several_structured_data_elements():
+    raw = ('<165>1 2026-03-07T10:30:15Z host app - ID1 '
+           '[exampleSDID@32473 iut="3" eventID="1011"][examplePriority@32473 class="high"] '
+           'app started')
+    result = parse_syslog(raw, "10.0.0.1")
+    assert result["message"] == "app started"
+
+
+def test_rfc5424_structured_data_with_escaped_characters():
+    raw = r'<14>1 - host app - - [ex@32473 a="x\"y\]z" b="[]"] done'
+    result = parse_syslog(raw, "10.0.0.1")
+    assert result["message"] == "done"
 
 
 def test_rfc5424_with_structured_data():
@@ -69,7 +108,7 @@ def test_rfc5424_with_structured_data():
     result = parse_syslog(raw, "10.0.0.1")
     assert result["hostname"] == "fw1"
     assert result["app_name"] == "filterlog"
-    assert "blocked packet" in result["message"]
+    assert result["message"] == "blocked packet"
 
 
 def test_rfc5424_timezone_offset():

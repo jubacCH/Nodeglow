@@ -24,6 +24,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   hosts list now names up to five selected hosts in its confirm dialog.
 
 ### Fixed
+- RFC 5424 syslog messages without structured data no longer start with
+  "- ". Most senders (rsyslog, systemd, switches, firewalls) put the "-"
+  placeholder there; it stayed in the message, so the Logs page showed it and
+  Log patterns counted the same event twice. Messages with several
+  structured data elements lose all of them, not only the first. Messages
+  stored before the update keep their text, so their patterns change once.
 - The title of a syslog error spike incident keeps up with the spike: it
   used to keep the count of its first minute ("17 errors in 5min") while the
   summary and the timeline already said 31. Title and summary now show the
