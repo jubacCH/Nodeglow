@@ -139,7 +139,7 @@ window have state `maintenance`.
 | Method | Path | |
 |---|---|---|
 | GET | `/incidents` | List, see below |
-| GET | `/incidents/{id}` | Detail with event timeline and related syslog analysis |
+| GET | `/incidents/{id}` | Detail with event timeline and syslog error analysis: errors of the affected hosts, of every host for log incidents without hosts (`log_scope` `hosts` / `tenant`, `null` = none read) |
 | POST | `/incidents/{id}/acknowledge` | Acknowledge |
 | POST | `/incidents/{id}/resolve` | Resolve |
 | POST | `/incidents/{id}/feedback` | Label as real or noise (trains the predictor) |
