@@ -114,34 +114,34 @@ for longer but has not been through that test yet. Details are in the
 | Integration | What is monitored | Tested against |
 |---|---|---|
 | **Proxmox VE** | Nodes, VMs, LXC containers — CPU, RAM, disk, IO rates; last backup per guest (backup files and vzdump task logs, failed runs with the reason); VMs and LXCs imported as hosts (LXCs by their static address); an API token with the PVEAuditor role on / is enough | Proxmox VE 9.3.1, a single node (2026-12-29) and a two-node cluster: quorum lost, node powered off, node without status (2026-12-30); not yet: larger clusters, running VMs (no nested virtualisation here), HA, Ceph |
-| **UniFi** | APs, switches, clients, signal strength, PoE ports | UniFi Network Application 10.6.111, self-hosted, with an access point and a switch simulated over the inform protocol (2026-12-25); not yet: UniFi OS consoles, gateways (WAN, speed tests), clients |
+| **UniFi** | APs, switches, clients, signal strength, PoE ports | UniFi Network Application 10.6.111, self-hosted, with an access point and a switch simulated over the inform protocol (2026-12-25, retested 2026-12-30); not yet: UniFi OS consoles, gateways (WAN, speed tests), clients |
 | **UniFi NAS** | Storage, volumes, RAID | Not yet tested here |
-| **Pi-hole** | Query stats, blocking %, top domains and blocked domains, local DNS records, blocking on or off | Pi-hole 6 (FTL 6.9.1) and Pi-hole 5.18.3 (2026-12-24) |
-| **AdGuard Home** | Query stats, blocking %, top domains, filtering on or off | AdGuard Home 0.107.71 (2026-12-24) |
-| **Technitium DNS** | Queries, blocking, cluster health, available updates | Technitium DNS Server 15.6.2 (2026-12-24) |
-| **Portainer** | Containers per environment (unhealthy, restarting), stacks, environments Portainer cannot reach | Portainer CE 2.45.6 (2026-12-24) |
-| **TrueNAS** | Pool usage and health, disks with temperatures, TrueNAS's own alerts, system info; TrueNAS 25.04 and later over the WebSocket API with an API key and the user it belongs to (HTTPS only: TrueNAS revokes keys sent over plain HTTP), older versions over the REST API | Not yet tested here |
+| **Pi-hole** | Query stats, blocking %, top domains and blocked domains, local DNS records, blocking on or off | Pi-hole 6 (FTL 6.9.1; 2026-12-24, retested 2026-12-30) and Pi-hole 5.18.3 (2026-12-24) |
+| **AdGuard Home** | Query stats, blocking %, top domains, filtering on or off | AdGuard Home 0.107.71 (2026-12-24, retested 2026-12-30) |
+| **Technitium DNS** | Queries, blocking, cluster health, available updates | Technitium DNS Server 15.6.2 (2026-12-24, retested 2026-12-30) |
+| **Portainer** | Containers per environment (unhealthy, restarting), stacks, environments Portainer cannot reach | Portainer CE 2.45.6 (2026-12-24, retested 2026-12-30) |
+| **TrueNAS** | Pool usage and health, disks with temperatures, TrueNAS's own alerts, system info; TrueNAS 25.04 and later over the WebSocket API with an API key and the user it belongs to (HTTPS only: TrueNAS revokes keys sent over plain HTTP), older versions over the REST API | Not yet tested here; against TrueNAS 27.0.1 only the connection and a wrong API key were checked (2026-12-30), not yet the collected values |
 | **Synology DSM** | Volumes, shares, CPU, RAM, SMART | Not yet tested here |
 | **pfSense / OPNsense** | OPNsense: CPU, memory, uptime, version, assigned interfaces (link lost), gateways (down, packet loss, delay); a non-admin API user needs the privileges Lobby: Dashboard, Diagnostics: System Activity, Status: Interfaces and System: Gateways. pfSense (needs the REST API package, v2 or v1): CPU, memory, uptime, version, interfaces (link lost), gateways (down, packet loss, delay); a non-admin user needs the v2 privileges api-v2-status-system-get, api-v2-system-version-get, api-v2-system-hostname-get, api-v2-status-interfaces-get, api-v2-status-gateways-get and api-v2-interfaces-get (whether an interface is enabled; a disabled one does not alert); v1 has no CPU usage or uptime | OPNsense 26.7 (2026-12-29); pfSense CE 2.7.2 with REST API package v2.4.3 and v1.9.1 (2026-12-29) |
-| **Home Assistant** | Entities per domain, unavailable entities, pending updates, automations, recovery or safe mode | Home Assistant 2026.12.3 (2026-12-24) |
-| **Gitea** | Repos, users, organisations, open issues per repo, version | Gitea 1.25.3 (2026-12-24) |
-| **phpIPAM** | Subnets with usage and phpIPAM thresholds, addresses (Offline ones as inactive); import into Hosts with a button and an optional interval | phpIPAM 1.9.5 (2026-12-24) |
-| **Speedtest** | Download, upload, latency — Ookla CLI if bundled (`BUNDLE_OOKLA=1`, own builds only), otherwise `speedtest-cli` (often reports no latency; [pin a close server](docs/OPERATIONS.md#speedtest)) | `speedtest-cli` 2.1.3 against the public speedtest.net servers (2026-12-25); the Ookla CLI not yet |
-| **UPS / NUT** | Battery charge, runtime, load, voltages, on battery, low battery, battery to replace, overload, forced shutdown | Network UPS Tools 2.8.2 (2026-12-24) |
-| **Redfish / iDRAC** | Server health (incl. rolled-up memory and CPU faults), temperatures, fans, power supplies, power draw, system info | DMTF Redfish Mockup Server 1.3.0 (public-rackmount1, simulated BMC, 2026-12-25); not yet against a real iDRAC, iLO or other BMC |
+| **Home Assistant** | Entities per domain, unavailable entities, pending updates, automations, recovery or safe mode | Home Assistant 2026.12.3 (2026-12-24, retested 2026-12-30) |
+| **Gitea** | Repos, users, organisations, open issues per repo, version | Gitea 1.25.3 (2026-12-24, retested 2026-12-30) |
+| **phpIPAM** | Subnets with usage and phpIPAM thresholds, addresses (Offline ones as inactive); import into Hosts with a button and an optional interval | phpIPAM 1.9.5 (2026-12-24, retested 2026-12-30) |
+| **Speedtest** | Download, upload, latency — Ookla CLI if bundled (`BUNDLE_OOKLA=1`, own builds only), otherwise `speedtest-cli` (often reports no latency; [pin a close server](docs/OPERATIONS.md#speedtest)) | `speedtest-cli` 2.1.3 against the public speedtest.net servers (2026-12-25, retested 2026-12-30); the Ookla CLI not yet |
+| **UPS / NUT** | Battery charge, runtime, load, voltages, on battery, low battery, battery to replace, overload, forced shutdown | Network UPS Tools 2.8.2 (2026-12-24, retested 2026-12-30) |
+| **Redfish / iDRAC** | Server health (incl. rolled-up memory and CPU faults), temperatures, fans, power supplies, power draw, system info | DMTF Redfish Mockup Server 1.3.0 (public-rackmount1, simulated BMC; 2026-12-25, retested 2026-12-30); not yet against a real iDRAC, iLO or other BMC |
 | **Swisscom Internet-Box** | WAN status, connected devices, device info | Not yet tested here |
 | **Cloudflare** | Zones, DNS records, analytics, security events | Not yet tested here |
-| **Nginx Proxy Manager** | Proxy hosts, certificates and their expiry, redirections, streams, hosts NPM cannot serve because nginx rejected their configuration | Nginx Proxy Manager 2.17.1 (2026-12-24) |
-| **Proxmox Backup Server** | Datastore usage, backup age per group (all namespaces), verification, failed tasks; the API token (and, with privilege separation, its user) needs the Audit role on `/` | Proxmox Backup Server 4.2.16 (2026-12-24) |
+| **Nginx Proxy Manager** | Proxy hosts, certificates and their expiry, redirections, streams, hosts NPM cannot serve because nginx rejected their configuration | Nginx Proxy Manager 2.17.1 (2026-12-24, retested 2026-12-30) |
+| **Proxmox Backup Server** | Datastore usage, backup age per group (all namespaces), verification, failed tasks; the API token (and, with privilege separation, its user) needs the Audit role on `/` | Proxmox Backup Server 4.2.16 (2026-12-24, retested 2026-12-30) |
 | **Veeam Backup & Replication** | Job results and age, repository capacity, sessions | Never ran against a real system |
 | **Synology Backup** | Hyper Backup and Active Backup for Business task results | Never ran against a real system |
-| **Prometheus exporter** | Any `/metrics` endpoint, with your own alert rules per series | node_exporter 1.10.2 (2026-12-24) |
-| **Domain expiry** | Registration expiry and hold status via RDAP; host names such as www.example.com are checked as their registered domain (registries without expiry data, such as .ch and .nl, are shown as not readable) | Public RDAP of .com, .org, .dev, .uk, .fr, .nl and .swiss (2026-12-25) |
+| **Prometheus exporter** | Any `/metrics` endpoint, with your own alert rules per series | node_exporter 1.10.2 (2026-12-24, retested 2026-12-30) |
+| **Domain expiry** | Registration expiry and hold status via RDAP; host names such as www.example.com are checked as their registered domain (registries without expiry data, such as .ch and .nl, are shown as not readable) | Public RDAP of .com, .org, .dev, .uk, .fr, .nl and .swiss (2026-12-25, retested 2026-12-30) |
 | **Microsoft 365 / Entra ID** | Service health, licence usage, expiring app secrets and certificates | Never ran against a real system |
 | **VMware vSphere** | Hosts, VMs, datastores, vCenter appliance health | Never ran against a real system |
 | **FortiGate** | CPU, memory, interfaces, IPsec tunnels, HA, FortiGuard licences | Never ran against a real system |
-| **Kubernetes** | Nodes, failing pods, stalled workloads, pending volume claims; trusts the cluster's own CA | k3s v1.37.4 API server, with nodes and pods simulated by kwok 0.8 (2026-12-24); not yet against a cluster with real kubelets |
-| **NetBox** | Sites, devices, VMs, prefixes, an incident per device marked failed, optional import into Hosts | NetBox 4.7.8 (2026-12-24) |
+| **Kubernetes** | Nodes, failing pods, stalled workloads, pending volume claims; trusts the cluster's own CA | k3s v1.37.4 API server, with nodes and pods simulated by kwok 0.8 (2026-12-24; the API server retested without nodes 2026-12-30); not yet against a cluster with real kubelets |
+| **NetBox** | Sites, devices, VMs, prefixes, an incident per device marked failed, optional import into Hosts | NetBox 4.7.8 (2026-12-24, retested 2026-12-30) |
 | **Hetzner Cloud** | Servers, volumes, load balancers, traffic quota | Never ran against a real system |
 | **Infomaniak** | Products, expiry, locked or in maintenance | Never ran against a real system |
 | **Exoscale** | Instances, SKS clusters, DBaaS, load balancers | Never ran against a real system |
