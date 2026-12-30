@@ -30,6 +30,9 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   `/api/v1/syslog/sources` lists the programs of the time range.
 
 ### Fixed
+- A refused login or permission of Home Assistant, phpIPAM or NUT no longer
+  ends with "No connection. Check the address …" on the integrations page
+  and in its incident. Only a refused connection gets that hint now.
 - The alert rules list says what a rule watches: "Ping · printer-2og",
   "Prometheus · exporter01 node", "Syslog · all", instead of "ping #4".
   In the rule dialog the notify channels carry the names from Settings →

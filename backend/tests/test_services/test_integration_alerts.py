@@ -430,6 +430,35 @@ def test_a_collection_error_reads_as_something_to_act_on():
     assert explain_failure(npm_denied) == npm_denied
 
 
+def test_a_refused_login_is_not_explained_as_no_connection():
+    """"Refused" alone is a credential or permission answer; only a refused
+    connection is a network problem. The named texts already say what to do."""
+    import httpx
+    from types import SimpleNamespace
+
+    from integrations import homeassistant, nut, phpipam
+    from services.integration_alerts import explain_failure
+
+    req = httpx.Request("GET", "http://system.test/api")
+    texts = []
+    with pytest.raises(homeassistant.HassError) as exc:
+        homeassistant._check(httpx.Response(403, request=req))
+    texts.append(str(exc.value))
+    with pytest.raises(phpipam.PhpIpamError) as exc:
+        phpipam._check(httpx.Response(403, request=req, json={
+            "code": 403, "success": False, "message": "Unauthorized"}), "nodeglow")
+    texts.append(str(exc.value))
+    client = SimpleNamespace(host="ups.test", port=3493, ups_name="rack2")
+    texts.append(nut._explain_error("ERR ACCESS-DENIED", client))
+
+    for text in texts:
+        assert "refused" in text
+        assert explain_failure(text) == text
+
+    assert "No connection" in explain_failure("[Errno 111] Connection refused")
+    assert "No connection" in explain_failure("Network is unreachable")
+
+
 async def test_the_title_does_not_repeat_a_name_it_already_carries(db):
     # NPM, 2026-12-30: "npm: Proxy host offline in NPM: ok2.example.test –
     # proxy host: ok2.example.test". The entity stays part of the dedup key.

@@ -379,7 +379,9 @@ def explain_failure(error: str | None) -> str:
                 "settings and the DNS server Nodeglow uses.")
     elif "timed out" in low or "timeout" in low:
         hint = "No answer in time. Check that the system is running and reachable from Nodeglow."
-    elif any(word in low for word in ("connect", "refused", "unreachable")):
+    elif "connect" in low or "unreachable" in low:
+        # "Connection refused" carries "connect"; "refused" alone is how
+        # integrations word a refused login or permission.
         hint = "No connection. Check the address and that the system is reachable from Nodeglow."
     else:
         hint = ""

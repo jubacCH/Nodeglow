@@ -63,7 +63,7 @@ class PiholeAPI:
                     "IP address in the Host URL, or set webserver.domain in Pi-hole to the name used here.")
         elif session.get("totp"):
             hint = "Two-factor authentication is on: use an app password instead."
-        # No status code and no "refused" in the text: the UI would add a
+        # No status code and no "connect" in the text: the UI would add a
         # generic login or connection hint to it (explain_failure).
         raise PiholeError(f"Pi-hole did not accept the login: {reason}. {hint}")
 
