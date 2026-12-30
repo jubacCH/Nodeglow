@@ -133,6 +133,17 @@ describe('integration detail views', () => {
     expect(t).toContain(`${totals.lxc_running}/${totals.lxc_total} | LXCs running`);
   });
 
+  it('proxmox tells a node without status from an offline one', () => {
+    const [node] = proxmox.nodes;
+    const nodes = [
+      { ...node, name: 'pve-quiet', online: false, status: 'unknown' },
+      { ...node, name: 'pve-down', online: false, status: 'offline' },
+    ];
+    const t = text(ProxmoxDetail, { ...proxmox, nodes });
+    expect(t).toMatch(/pve-quiet\W+No status/);
+    expect(t).toMatch(/pve-down\W+Offline/);
+  });
+
   it('proxmox does not claim "No backup" when the backups could not be read', () => {
     expect(text(ProxmoxDetail, { ...proxmox, backups: null })).not.toContain('No backup');
   });

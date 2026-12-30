@@ -24,6 +24,16 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   hosts list now names up to five selected hosts in its confirm dialog.
 
 ### Fixed
+- Proxmox VE clusters: a node that was offline, or sent no status, when
+  Nodeglow first imported it was added as a disabled host, and a disabled host
+  silences its alerts: "Node offline" never opened for that node, even when it
+  later went down for real. Node hosts are now always imported enabled. A
+  node that is a cluster member but sends no status (its `pvestatd` is not
+  running) is no longer reported as offline: it gets the warning "Node sends
+  no status" and shows "No status" on the detail page. Node hosts that an
+  earlier version imported disabled stay disabled after the update, because
+  Nodeglow cannot tell them from hosts an operator disabled: check Hosts for
+  disabled Proxmox nodes and enable them to get their alerts back.
 - An HTTP(S) host added with a URL (`https://…`) can be edited and saved
   again: the edit form refused the URL it was created with, and its hint
   asked for the address "without protocol". When all of a host's checks are
