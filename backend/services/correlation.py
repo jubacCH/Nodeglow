@@ -93,6 +93,51 @@ def _matched_this_cycle(db, rule: str, key_hash: str | None) -> bool:
     return (_hit_tenant(db), rule, key_hash) in _current_cycle_hits
 
 
+async def _adopt_legacy_incident(db, rule: str, key: str, host_ids) -> None:
+    """Give an open incident from before the subnet / parent keys the new key.
+
+    Up to 2.0.0, ``multi_host_down`` and ``upstream_failure`` incidents were
+    keyed by the hash of their host ids; now they are keyed by subnet
+    (``mhd:``) or failed parent (``uf:``). Without this, the first cycle after
+    the upgrade resolved the open incident as "hosts back" and the next one
+    opened a new incident for the same, still offline, hosts (#340).
+
+    Adopted is the oldest open incident of ``rule`` with an old-style key that
+    has the same host-id hash or shares a host with ``host_ids``. Runs before
+    the streak check, so auto-resolve in the same cycle finds it under ``key``.
+    """
+    prefix = key.split(":", 1)[0] + ":"
+    legacy = (await db.execute(
+        select(Incident).where(
+            Incident.rule == rule,
+            Incident.status.in_(["open", "acknowledged"]),
+            Incident.host_ids_hash.is_not(None),
+            Incident.host_ids_hash.notlike(f"{prefix}%"),
+        ).order_by(Incident.id)
+    )).scalars().all()
+    if not legacy:
+        return
+    if (await db.execute(
+        select(Incident.id).where(
+            Incident.rule == rule,
+            Incident.host_ids_hash == key,
+            Incident.status.in_(["open", "acknowledged"]),
+        ).limit(1)
+    )).scalar() is not None:
+        return
+    wanted = {int(h) for h in host_ids}
+    old_hash = _host_ids_hash(list(wanted))
+    for incident in legacy:
+        try:
+            recorded = {int(h) for h in json.loads(incident.host_ids or "[]")}
+        except (TypeError, ValueError):
+            recorded = set()
+        if incident.host_ids_hash == old_hash or recorded & wanted:
+            incident.host_ids_hash = key
+            await db.flush()
+            return
+
+
 def _prune_stale_hits():
     """Remove the current tenant's hit counters for combos that didn't match
     this cycle (without a tenant: everybody's)."""
@@ -641,6 +686,7 @@ async def _rule_host_down(
         # Keyed by the failed parents, not by the hosts behind them: the set
         # of affected hosts shifts while the outage is the same one.
         key = f"uf:{_host_ids_hash(sorted(parent_ids) or sorted(cascaded_ids))}"
+        await _adopt_legacy_incident(db, "upstream_failure", key, cascaded_ids)
         if not _track_rule_hit(db, "upstream_failure", list(cascaded_ids), min_cycles, key=key):
             return
         title = f"Upstream failure: {len(cascaded_ids)} hosts affected"
@@ -693,6 +739,7 @@ async def _rule_multi_host_down(
     up_hosts = await _up_hosts(db, offline_hosts)
     for key, subnet, hosts, network in _down_groups(primary_hosts, up_hosts):
         host_ids = [h.id for h in hosts]
+        await _adopt_legacy_incident(db, "multi_host_down", key, host_ids)
         if not _track_rule_hit(db, "multi_host_down", host_ids, min_cycles, key=key):
             continue
         names = ", ".join(h.name for h in hosts[:5])
