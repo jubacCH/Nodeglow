@@ -30,6 +30,14 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   `/api/v1/syslog/sources` lists the programs of the time range.
 
 ### Fixed
+- The alert rule dialog shows real data. "Current value" under Field was
+  fixed sample data for Ping and Syslog rules ("true" for a host that is
+  down); it is now the selected host's latest ping result, or the totals over
+  all hosts when no host is chosen, and Syslog rules show no value, since
+  they count matching messages. The result of "Test against current data"
+  is scrolled into view and focused instead of appearing below the fold.
+  Ping rules for all hosts now offer the fields they are checked against
+  (`total_hosts`, `online`, `offline`, `offline_pct`).
 - An integration can no longer be saved with a required field left empty.
   The add dialog marked fields such as "Host URL" as required, but nothing
   checked them: an instance without an address was created and then failed
