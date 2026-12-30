@@ -28,10 +28,11 @@ import asyncio
 import logging
 import os
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from services import metric_buffer
 from services import tenancy as _tenancy
 from services.rollups import ROLLUP_TABLES
 
@@ -754,7 +755,9 @@ async def _do_insert(client, table: str, data: list, columns: list[str]) -> None
 # ── Time-series writes ────────────────────────────────────────────────────────
 # Post-cutover: ClickHouse is the authoritative store for ping_checks,
 # agent_metrics, and bandwidth_metrics. Failures here are real failures and
-# must propagate so callers can decide whether to retry.
+# must propagate so callers can decide whether to retry. The exception are
+# agent_metrics and bandwidth_metrics while the app runs: they arrive in tiny
+# batches and wait in services.metric_buffer, which retries by itself.
 
 async def insert_ping_checks(rows: list[dict]) -> None:
     """Bulk-insert ping check results.
@@ -819,6 +822,8 @@ async def insert_agent_metrics(rows: list[dict]) -> None:
         ]
         for r in rows
     ]
+    if metric_buffer.offer("agent_metrics", data, columns):
+        return
     client = await get_client()
     await _do_insert(client, "agent_metrics", data, columns)
 
@@ -852,6 +857,8 @@ async def insert_bandwidth_metrics(rows: list[dict]) -> None:
         ]
         for r in rows
     ]
+    if metric_buffer.offer("bandwidth_metrics", data, columns):
+        return
     client = await get_client()
     await _do_insert(client, "bandwidth_metrics", data, columns)
 
@@ -1262,7 +1269,21 @@ async def get_latest_agent_metrics(agent_ids: list[int] | None = None) -> dict[i
     for r in rows:
         r["timestamp"] = r.pop("_ts")
         out[int(r["agent_id"])] = r
+    # Reports that still wait to be written are newer than anything stored.
+    ctx = _require_context()
+    wanted = set(agent_ids or ())
+    for r in metric_buffer.latest_rows("agent_metrics", None if ctx.system else int(ctx.tenant_id)):
+        aid = r["agent_id"]
+        if wanted and aid not in wanted:
+            continue
+        del r["tenant_id"]
+        if aid not in out or _naive_utc(r["timestamp"]) >= _naive_utc(out[aid]["timestamp"]):
+            out[aid] = r
     return out
+
+
+def _naive_utc(value: datetime) -> datetime:
+    return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
 
 
 async def get_agent_history(
@@ -1461,8 +1482,15 @@ async def get_previous_bandwidth_sample(
 
     ``source_id`` is not unique across tenants (a UniFi device MAC), so the
     tenant predicate is what keeps one customer's counter from becoming the
-    other's baseline.
+    other's baseline. A sample that still waits to be written counts: with
+    only the stored ones, the rate would span the flush interval as well.
     """
+    ctx = _require_context()
+    if not ctx.system:
+        waiting = metric_buffer.latest(
+            "bandwidth_metrics", int(ctx.tenant_id), source_type, source_id, interface_name)
+        if waiting:
+            return {k: waiting[k] for k in ("timestamp", "rx_bytes", "tx_bytes")}
     params: dict = {"st": source_type, "sid": source_id, "iface": interface_name}
     sql = f"""
         SELECT timestamp, rx_bytes, tx_bytes

@@ -99,6 +99,9 @@ async def lifespan(app: FastAPI):
     from services import agent_release as _agent_release
     await _agent_release.refresh_multi_tenant_mode()
     _mt_refresh = asyncio.create_task(_agent_release.run_multi_tenant_refresh())
+    # Before the scheduler: its jobs write metrics from the first run on.
+    from services import metric_buffer as _metric_buffer
+    await _metric_buffer.start()
     await start_scheduler()
     os.environ["NODEGLOW_START_TIME"] = str(time.time())
     from services.syslog import start_syslog_server, stop_syslog_server
@@ -112,6 +115,7 @@ async def lifespan(app: FastAPI):
     _mt_refresh.cancel()
     await stop_syslog_server()
     stop_scheduler()
+    await _metric_buffer.stop()
     from utils.ping import close_http_clients
     await close_http_clients()
 
