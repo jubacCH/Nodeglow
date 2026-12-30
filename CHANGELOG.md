@@ -30,6 +30,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   `/api/v1/syslog/sources` lists the programs of the time range.
 
 ### Fixed
+- Pi-hole 6 with two-factor authentication on: the web interface password
+  ended with "HTTP 400 from …/admin/api.php" and a generic login hint, as if
+  it were a Pi-hole 5. It now says that two-factor authentication needs an
+  app password and where Pi-hole creates one. Tested against Pi-hole 6
+  (FTL 6.9.1) over HTTPS with its self-signed certificate.
 - Updating from 2.0.0 no longer closes an open network or upstream incident
   and opens a new one for the same hosts a minute later. 2.1 keys these
   incidents by subnet or failed parent instead of by their hosts, and the

@@ -217,3 +217,80 @@ async def test_v5_wrong_token_says_so(serve):
     assert not result.success
     assert result.error.startswith("Pi-hole 5 did not accept the API token.")
     assert "wrong-token" not in result.error
+
+
+class FakePihole2FA(FakePihole):
+    """Pi-hole 6 (FTL 6.9.1) with two-factor authentication on: the web
+    password alone is answered with a 400 error object and no session, a
+    wrong password with an invalid session carrying ``totp: true``, and an
+    app password logs in without a code."""
+
+    def __init__(self):
+        super().__init__(password="secret")
+        self.app_password = "app-pw"
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth" and request.method == "POST":
+            self.requests.append(request)
+            given = json.loads(request.content or b"{}").get("password")
+            if given == self.app_password:
+                body = _session(True, "SID123", "app-password correct")
+                body["session"]["totp"] = True
+                return httpx.Response(200, json=body)
+            if given == self.password:
+                return httpx.Response(400, json={"error": {
+                    "key": "bad_request", "message": "No 2FA token found in JSON payload", "hint": None}})
+            body = _session(False, None, "password incorrect")
+            body["session"]["totp"] = True
+            return httpx.Response(401, json=body)
+        return super().__call__(request)
+
+
+async def test_v6_two_factor_web_password_asks_for_an_app_password(serve):
+    fake = serve(FakePihole2FA())
+    result = await _collect("secret")
+    assert not result.success
+    assert result.error.startswith("Pi-hole did not accept the login: No 2FA token found in JSON payload.")
+    assert "app password" in result.error
+    assert explain_failure(result.error) == result.error
+    assert "secret" not in result.error
+    # Not mistaken for a Pi-hole 5.
+    assert not any(r.url.path == "/admin/api.php" for r in fake.requests)
+
+
+async def test_v6_two_factor_wrong_password_says_check_it(serve):
+    serve(FakePihole2FA())
+    result = await _collect("not-the-password")
+    assert not result.success
+    assert result.error.startswith("Pi-hole did not accept the login: password incorrect.")
+    assert "Check the password" in result.error
+    assert "app password" in result.error
+
+
+async def test_v6_two_factor_app_password_collects(serve):
+    fake = serve(FakePihole2FA())
+    result = await _collect("app-pw")
+    assert result.success, result.error
+    assert result.data["queries_today"] == 93
+    assert any(r.method == "DELETE" and r.url.path == "/api/auth" for r in fake.requests)
+
+
+class FakePiholeRateLimited(FakePihole):
+    """Pi-hole 6 refusing a login because of too many attempts: an error
+    object that has nothing to do with the password itself."""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/auth" and request.method == "POST":
+            self.requests.append(request)
+            return httpx.Response(429, json={"error": {
+                "key": "rate_limiting", "message": "Rate-limiting login attempts", "hint": None}})
+        return super().__call__(request)
+
+
+async def test_v6_error_not_about_the_password_gets_no_password_hint(serve):
+    fake = serve(FakePiholeRateLimited(password="secret"))
+    result = await _collect("secret")
+    assert not result.success
+    assert result.error == "Pi-hole did not accept the login: Rate-limiting login attempts."
+    assert explain_failure(result.error) == result.error
+    assert not any(r.url.path == "/admin/api.php" for r in fake.requests)
