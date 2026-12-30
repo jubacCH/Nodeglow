@@ -166,6 +166,14 @@ async def require_api_key(request: Request, db: AsyncSession = Depends(get_db)) 
     raise HTTPException(status_code=401, detail="API key or session required.")
 
 
+def actor_name(api_key: ApiKey) -> str:
+    """Who acted, as people read it: the user name for a browser session
+    (its stand-in key is called ``session:<user>``), else ``API key <name>``."""
+    if not api_key.id and api_key.prefix == "session":
+        return api_key.name.removeprefix("session:")[:128]
+    return f"API key {api_key.name}"[:128]
+
+
 async def require_editor(api_key: ApiKey = Depends(require_api_key)) -> ApiKey:
     if api_key.role not in ("editor", "admin"):
         raise HTTPException(status_code=403, detail="Editor or admin role required.")
@@ -2091,7 +2099,7 @@ async def acknowledge_incident(
 
     body = await request.json()
     incident.status = "acknowledged"
-    incident.acknowledged_by = body.get("by", _key.name)
+    incident.acknowledged_by = (body or {}).get("by") or actor_name(_key)
     incident.updated_at = datetime.utcnow()
 
     db.add(IncidentEvent(
@@ -2127,7 +2135,7 @@ async def resolve_incident(
     db.add(IncidentEvent(
         incident_id=incident_id,
         event_type="resolved",
-        summary=f"Resolved via API by {_key.name}",
+        summary=f"Resolved by {actor_name(_key)}",
     ))
     await log_action(db, request, "incident.resolve", "incident", incident_id, incident.title)
     await db.commit()
@@ -2142,7 +2150,7 @@ async def resolve_incident(
         return {"ok": True, "status": "resolved"}
     try:
         from notifications import notify
-        await notify(f"✅ Resolved: {title}", f"Resolved by {_key.name}",
+        await notify(f"✅ Resolved: {title}", f"Resolved by {actor_name(_key)}",
                      severity="info", link_path=f"/incidents/{incident_id}")
     except Exception as exc:
         logger.warning("Failed to send resolve notification: %s", exc)
@@ -2175,13 +2183,13 @@ async def incident_feedback(
 
     incident.feedback = verdict
     incident.feedback_at = datetime.utcnow()
-    incident.feedback_by = _key.name
+    incident.feedback_by = actor_name(_key)
     incident.updated_at = datetime.utcnow()
 
     db.add(IncidentEvent(
         incident_id=incident_id,
         event_type="feedback",
-        summary=f"Labeled '{verdict}' by {_key.name}",
+        summary=f"Labeled '{verdict}' by {incident.feedback_by}",
     ))
 
     blacklisted = False

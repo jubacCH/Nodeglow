@@ -24,6 +24,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   hosts list now names up to five selected hosts in its confirm dialog.
 
 ### Fixed
+- Incidents acknowledged, resolved or labeled in the browser name the user
+  ("Acknowledged by admin") instead of an internal key name
+  ("session:admin"), on the incident page, in the list, in the timeline, in
+  the resolve notification and in the API's `acknowledged_by` and
+  `feedback_by`. An API key is named as "API key <name>". The upgrade
+  corrects incidents acknowledged before.
 - The error analysis on an incident page no longer lists syslog errors of
   hosts the incident is not about. An incident with hosts shows only the
   errors those hosts sent (matched by host, source address or hostname);
