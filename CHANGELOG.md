@@ -30,6 +30,8 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   log incidents without hosts ("Syslog error spike" and similar) show every
   error of the period and say that it comes from all hosts; other
   incidents without hosts, such as the self check, show no error analysis.
+  A message without a hostname is named by its source address there
+  instead of leaving the host empty.
 - "Discovered ports" on a host page no longer says "No open ports found"
   before any scan ran. Until the first scan it says "Not scanned yet" with
   the time of the next automatic scan; afterwards the card header shows when

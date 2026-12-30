@@ -1999,7 +1999,10 @@ async def get_incident(
             host_clause, host_params = log_filter
             rows = await live_metrics.read(
                 "incident logs", ch_query,
-                "SELECT timestamp, hostname, severity, app_name, message, template_hash "
+                # A message without a hostname is named by its source address,
+                # as the dashboard does, so the analysis never names "".
+                "SELECT timestamp, coalesce(nullIf(hostname, ''), source_ip) AS hostname, "
+                "severity, app_name, message, template_hash "
                 "FROM syslog_messages "
                 "WHERE tenant_id = {nodeglow_tenant:UInt32} AND timestamp >= {t0:DateTime64(3)} AND timestamp <= {t1:DateTime64(3)} "
                 f"AND severity <= 3{host_clause} "

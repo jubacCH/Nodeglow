@@ -911,3 +911,8 @@ async def test_incident_error_analysis_reads_only_the_affected_hosts(ch):
     assert f"unrelated-{uid}" not in messages
     assert f"info-{uid}" not in messages
     assert body["log_scope"] == "hosts"
+    # Without a hostname a message is named by its source address, so the
+    # analysis never says "All errors originate from  —".
+    names = {log["message"]: log["hostname"] for log in body["related_logs"]}
+    assert names[f"by-source-{uid}"] == "198.51.100.22"
+    assert "" not in {h["name"] for h in body["log_analysis"]["top_hosts"]}
