@@ -853,3 +853,95 @@ async def test_a_syslog_spike_title_follows_the_current_error_count(db):
             assert latest.summary.startswith(f"{recent} syslog errors in last 5 min")
 
     assert notify.await_count == 1, "a growing spike notifies once"
+
+
+async def _legacy_incident(db, rule, title, host_ids):
+    """An open incident as 2.0.0 wrote it: keyed by the hash of its host ids."""
+    from models.incident import Incident
+
+    incident = Incident(rule=rule, title=title, severity="critical", status="open",
+                        host_ids_hash=_host_ids_hash(host_ids),
+                        host_ids=json.dumps(sorted(host_ids)))
+    db.add(incident)
+    await db.commit()
+    return incident
+
+
+async def test_a_network_incident_from_2_0_stays_open_after_the_upgrade(db):
+    """#340: 2.0.0 keyed multi_host_down by its host ids, 2.1 by the subnet.
+
+    The first cycle after the upgrade did not find the old incident under the
+    new key, resolved it ("fewer than three ... still down") and a cycle
+    later opened a new one for the same hosts.
+    """
+    from services import correlation as corr
+
+    _reset_streaks()
+    hosts = [_host(i, hostname=f"192.0.2.{i}") for i in range(1, 7)]
+    old = await _legacy_incident(db, "multi_host_down",
+                                 "Network issue: 6 hosts down in 192.0.2.0/24", [1, 2, 3, 4, 5, 6])
+    notify = AsyncMock()
+    with patch.object(corr, "_get_topology", new=AsyncMock(return_value={})), \
+         patch("notifications.notify", new=notify):
+        for _cycle in range(3):
+            await corr._rule_multi_host_down(db, min_cycles=2, offline_hosts=hosts)
+            await db.commit()
+            await corr._auto_resolve(db, offline_hosts=hosts)
+            await db.commit()
+            corr._prune_stale_hits()
+
+    incidents = await _open(db, "multi_host_down")
+    assert [i.id for i in incidents] == [old.id]
+    assert incidents[0].host_ids_hash == "mhd:192.0.2.0/24"
+    assert notify.await_count == 0, "no resolve and no new incident"
+
+    # Once the hosts are back it resolves as any other.
+    with patch.object(corr, "_get_topology", new=AsyncMock(return_value={})), \
+         patch("notifications.notify", new=AsyncMock()):
+        await corr._rule_multi_host_down(db, min_cycles=2, offline_hosts=[])
+        await db.commit()
+        await corr._auto_resolve(db, offline_hosts=[])
+        await db.commit()
+    assert await _open(db, "multi_host_down") == []
+
+
+async def test_a_2_0_network_incident_whose_hosts_are_back_still_resolves(db):
+    from services import correlation as corr
+
+    _reset_streaks()
+    await _legacy_incident(db, "multi_host_down", "Network issue", [1, 2, 3])
+    other = [_host(i, hostname=f"10.9.9.{i}") for i in (7, 8, 9)]
+    with patch.object(corr, "_get_topology", new=AsyncMock(return_value={})), \
+         patch("notifications.notify", new=AsyncMock()):
+        await corr._rule_multi_host_down(db, min_cycles=2, offline_hosts=other)
+        await db.commit()
+        await corr._auto_resolve(db, offline_hosts=other)
+        await db.commit()
+    assert await _open(db, "multi_host_down") == []
+
+
+async def test_an_upstream_incident_from_2_0_stays_open_after_the_upgrade(db):
+    """The same for upstream_failure, which 2.0.0 keyed by the hosts behind the parent."""
+    from services import correlation as corr
+
+    _reset_streaks()
+    parent = _host(1, hostname="10.1.0.1")
+    behind = [_host(i, hostname=f"10.{i}.0.1") for i in (2, 3)]
+    offline = [parent, *behind]
+    topology = {1: None, 2: 1, 3: 1}
+    old = await _legacy_incident(db, "upstream_failure", "Upstream failure: 2 hosts affected", [2, 3])
+    notify = AsyncMock()
+    with patch("services.clickhouse_client.count_syslog_by_host", new=AsyncMock(return_value={})), \
+         patch.object(corr, "_get_topology", new=AsyncMock(return_value=topology)), \
+         patch("notifications.notify", new=notify):
+        for _cycle in range(3):
+            await corr._rule_host_down(db, min_cycles=2, offline_hosts=offline)
+            await db.commit()
+            await corr._auto_resolve(db, offline_hosts=offline)
+            await db.commit()
+            corr._prune_stale_hits()
+
+    incidents = await _open(db, "upstream_failure")
+    assert [i.id for i in incidents] == [old.id]
+    assert incidents[0].host_ids_hash.startswith("uf:")
+    assert not any("Upstream" in c.args[0] for c in notify.await_args_list)
