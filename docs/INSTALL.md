@@ -105,6 +105,21 @@ Options: `--version 1.2.0` (a specific release), `--dir /srv/nodeglow`,
 `--require-signature` (fail unless cosign verifies everything), `--no-start`,
 `--yes`. `sh install.sh --help` lists them all.
 
+**A release candidate** (or any release newer than the latest stable one):
+take `install.sh` from that release, not from `latest`, and name the version.
+Without `--version` it installs the latest stable release:
+
+```sh
+curl -fsSLO https://github.com/jubacCH/Nodeglow/releases/download/v1.3.0-rc.1/install.sh
+sudo sh install.sh --version 1.3.0-rc.1
+```
+
+The `install.sh` from `latest` also accepts a newer `--version`, but it
+writes the `.env` of its own, older release: the one of 2.0.0, for example,
+prints no setup token (the wizard still asks for it; see below where to find
+it). To be offered the next release candidates in the UI, set
+`NODEGLOW_UPDATE_CHANNEL=prerelease` in `.env` (see [Upgrading](#upgrading)).
+
 What it does:
 
 1. checks the prerequisites (Docker, Compose v2, daemon access, disk, RAM);
@@ -225,7 +240,10 @@ Nodeglow also tells you about its own problems, such as a channel that keeps
 failing ([Nodeglow tells you first](OPERATIONS.md#nodeglow-tells-you-first)).
 For the case that Nodeglow itself stops, set up an external monitor
 ([Who tells you when Nodeglow itself is down](OPERATIONS.md#who-tells-you-when-nodeglow-itself-is-down);
-not in 2.0.0).
+not in 2.0.0). Until you do, or choose to run without one, a new
+installation keeps a warning incident "Nobody is told when Nodeglow itself
+stops" open; it opens a few minutes after the start, so it is often the
+first alert your new channel receives.
 
 ---
 
