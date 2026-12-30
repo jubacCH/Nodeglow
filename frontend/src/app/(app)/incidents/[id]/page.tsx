@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronRight, Eye, RefreshCw, RotateCcw, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { ArrowUpRight, CheckCircle2, ChevronDown, ChevronRight, Eye, RefreshCw, RotateCcw, ScrollText, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { AffectedHostsCard } from '@/components/incidents/AffectedHostsCard';
@@ -24,7 +24,7 @@ import { useIncidentAction } from '@/hooks/queries/useAlerts';
 import { apiErrorMessage, get, post } from '@/lib/api';
 import {
   SEVERITY_LABEL, reinstallableAgentId, formatDateTime, formatDuration, incidentDurationMs, incidentNeedsGlow, parseServerDate, ruleLabel,
-  severityState, type IncidentItem,
+  ruleLogsLink, severityState, type IncidentAlertRule, type IncidentItem,
 } from '@/lib/incidents';
 import { cn } from '@/lib/utils';
 import type { Agent } from '@/types';
@@ -116,6 +116,19 @@ interface IncidentDetail extends IncidentItem {
   postmortem_generated_at?: string | null;
   /** Set for rule ``agent_silent``: the agent that stopped reporting. */
   agent_id?: number | null;
+  /** Set for ``alert_rule_<id>`` while the rule exists. */
+  alert_rule?: IncidentAlertRule | null;
+}
+
+/** The incident's rule: an alert rule by its name, linked to its editor. */
+function RuleName({ incident }: { incident: Pick<IncidentDetail, 'rule' | 'alert_rule'> }) {
+  const rule = incident.alert_rule;
+  if (!rule) return <span title={incident.rule}>{ruleLabel(incident.rule)}</span>;
+  return (
+    <Link href={`/rules?edit=${rule.id}`} prefetch={false} className="text-accent hover:underline" title="Open the alert rule">
+      {rule.name}
+    </Link>
+  );
 }
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
@@ -207,6 +220,7 @@ export default function IncidentDetailPage() {
     : liveHosts.length === 1
       ? { href: `/hosts/${liveHosts[0].id}`, label: 'Open host' }
       : null;
+  const logsLink = ruleLogsLink(data?.alert_rule, data?.created_at);
 
   return (
     <div>
@@ -224,7 +238,7 @@ export default function IncidentDetailPage() {
         ) : undefined}
         description={data ? (
           <>
-            <span title={data.rule}>{ruleLabel(data.rule)}</span>
+            <RuleName incident={data} />
             {' · '}{data.status === 'resolved' ? 'lasted' : 'open for'} {durationMs === null ? '—' : formatDuration(durationMs)}
           </>
         ) : undefined}
@@ -233,6 +247,11 @@ export default function IncidentDetailPage() {
             {jumpTarget && (
               <Link href={jumpTarget.href} prefetch={false} className={buttonClasses({ variant: 'secondary' })}>
                 <ArrowUpRight size={15} aria-hidden="true" /> {jumpTarget.label}
+              </Link>
+            )}
+            {logsLink && (
+              <Link href={logsLink.href} prefetch={false} className={buttonClasses({ variant: 'secondary' })}>
+                <ScrollText size={15} aria-hidden="true" /> {logsLink.label}
               </Link>
             )}
             {isAdmin && silentAgent && (
@@ -285,7 +304,7 @@ export default function IncidentDetailPage() {
                 {inc.summary && <p className="mb-4 text-ui text-fg-2">{inc.summary}</p>}
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 min-[760px]:grid-cols-4">
                   <Fact label="Severity"><SeverityIndicator severity={inc.severity} status={inc.status} glow={false} /></Fact>
-                  <Fact label="Rule"><span title={inc.rule}>{ruleLabel(inc.rule)}</span></Fact>
+                  <Fact label="Rule"><RuleName incident={inc} /></Fact>
                   <Fact label="Opened"><span title={inc.created_at}>{formatDateTime(inc.created_at)}</span></Fact>
                   <Fact label={inc.status === 'resolved' ? 'Duration' : 'Open for'}>
                     <span className="num">{durationMs === null ? '—' : formatDuration(durationMs)}</span>

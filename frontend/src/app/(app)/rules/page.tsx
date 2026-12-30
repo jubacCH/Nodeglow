@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -17,7 +18,7 @@ import { useConfirm } from '@/hooks/useConfirm';
 import { apiErrorMessage, get, post } from '@/lib/api';
 import { formatAgo, formatDateTime } from '@/lib/incidents';
 import { conditionLabel } from '@/lib/rules';
-import { useIsEditor } from '@/stores/auth';
+import { useAuthStore, useIsEditor } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 import type { AlertRule } from '@/types';
 
@@ -33,6 +34,14 @@ function SeverityBadge({ severity }: { severity: AlertRule['severity'] }) {
 }
 
 export default function RulesPage() {
+  return (
+    <Suspense fallback={null}>
+      <RulesView />
+    </Suspense>
+  );
+}
+
+function RulesView() {
   useEffect(() => { document.title = 'Alert rules | Nodeglow'; }, []);
   const qc = useQueryClient();
   const toast = useToastStore((s) => s.show);
@@ -49,6 +58,20 @@ export default function RulesPage() {
 
   const openAdd = () => { setEditing(null); setEditorOpen(true); };
   const openEdit = (rule: AlertRule) => { setEditing(rule); setEditorOpen(true); };
+
+  // `?edit=<id>` (the rule link of an incident, #276) opens that rule's
+  // editor once; the parameter is dropped so closing it stays closed.
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const editParam = params.get('edit');
+  const signedIn = useAuthStore((s) => s.user !== null);
+  useEffect(() => {
+    if (!editParam || !query.data || !signedIn) return;
+    const rule = query.data.find((r) => String(r.id) === editParam);
+    if (rule && canEdit) { setEditing(rule); setEditorOpen(true); }
+    router.replace(pathname, { scroll: false });
+  }, [editParam, query.data, signedIn, canEdit, router, pathname]);
 
   async function toggleRule(rule: AlertRule) {
     setBusyId(rule.id);

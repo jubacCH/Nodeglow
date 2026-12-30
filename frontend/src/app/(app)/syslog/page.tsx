@@ -1,7 +1,8 @@
 'use client';
 
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { ChevronDown, ChevronRight, MapPin, Radio, ScrollText, SearchX, SlidersHorizontal } from 'lucide-react';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { DetailItem, LogCards } from '@/components/syslog/LogCards';
@@ -21,6 +22,7 @@ import { TBody, THead, Table, TableContainer, Td, Th, Tr } from '@/components/ui
 import { useSyslog, useSyslogSources } from '@/hooks/queries/useSyslog';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { logPageStateFromParams } from '@/lib/logsLink';
 import { cn } from '@/lib/utils';
 import type { SyslogMessage } from '@/types';
 import { SearchInput } from '@/components/ui/SearchInput';
@@ -50,12 +52,25 @@ function rowKey(m: SyslogMessage, dup: number) {
 }
 
 export default function SyslogPage() {
+  return (
+    <Suspense fallback={null}>
+      <SyslogView />
+    </Suspense>
+  );
+}
+
+function SyslogView() {
   useEffect(() => { document.title = 'Logs | Nodeglow'; }, []);
-  const [search, setSearch] = useState('');
-  const [selectedSeverity, setSelectedSeverity] = useState<string | undefined>(undefined);
-  const [selectedHost, setSelectedHost] = useState<string>('');
-  const [selectedApp, setSelectedApp] = useState<string>('');
-  const [rangeMinutes, setRangeMinutes] = useState<number>(DEFAULT_RANGE);
+  // Links from elsewhere (an alert rule's incident) preset the filters (#276).
+  const params = useSearchParams();
+  const [initial] = useState(() => logPageStateFromParams(params));
+  const [search, setSearch] = useState(initial.search ?? '');
+  const [selectedSeverity, setSelectedSeverity] = useState<string | undefined>(initial.severity);
+  const [selectedHost, setSelectedHost] = useState<string>(initial.hostname ?? '');
+  const [selectedApp, setSelectedApp] = useState<string>(initial.app ?? '');
+  const [rangeMinutes, setRangeMinutes] = useState<number>(
+    initial.minutes !== undefined && RANGES.some((r) => r.minutes === initial.minutes) ? initial.minutes : DEFAULT_RANGE,
+  );
   const [liveEnabled, setLiveEnabled] = useState(false);
   const [expandedRow, setExpandedRow] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('timestamp');

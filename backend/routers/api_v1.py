@@ -1964,6 +1964,30 @@ def _silent_agent_id(incident) -> int | None:
         return None
 
 
+async def _incident_alert_rule(db: AsyncSession, incident) -> dict | None:
+    """The alert rule an ``alert_rule_<id>`` incident is about (#276): its
+    name for the page, and for syslog rules the Logs filter of its matches.
+    None for other incidents and for rules deleted since."""
+    from models.alert_rule import AlertRule
+    from services.rules import syslog_log_filter
+
+    if not incident.rule.startswith("alert_rule_"):
+        return None
+    try:
+        rule_id = int(incident.rule.removeprefix("alert_rule_"))
+    except ValueError:
+        return None
+    rule = await db.get(AlertRule, rule_id)
+    if rule is None:
+        return None
+    return {
+        "id": rule.id,
+        "name": rule.name,
+        "source_type": rule.source_type,
+        "log_filter": syslog_log_filter(rule),
+    }
+
+
 @router.get("/incidents/{incident_id}", summary="Incident detail with events timeline")
 async def get_incident(
     incident_id: int,
@@ -2056,6 +2080,7 @@ async def get_incident(
         "id": incident.id,
         "rule": incident.rule,
         "agent_id": _silent_agent_id(incident),
+        "alert_rule": await _incident_alert_rule(db, incident),
         "title": incident.title,
         "severity": incident.severity,
         "status": incident.status,

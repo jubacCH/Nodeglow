@@ -5,6 +5,7 @@
  */
 import type { Incident } from '@/types';
 import { toHealthState, type HealthState } from './status';
+import { logsHref, type LogFilter } from './logsLink';
 
 export type IncidentStatus = Incident['status'];
 export type IncidentSeverity = Incident['severity'];
@@ -265,4 +266,31 @@ export function reinstallableAgentId(
 ): number | null {
   if (incident.rule !== 'agent_silent' || incident.status === 'resolved') return null;
   return incident.agent_id ?? null;
+}
+
+/** The alert rule of an ``alert_rule_<id>`` incident, as its detail sends it (#276). */
+export interface IncidentAlertRule {
+  id: number;
+  name: string;
+  source_type: string;
+  /** Syslog rules: the Logs filter of its matches ({} = only the time); else null. */
+  log_filter: LogFilter | null;
+}
+
+/** How far before the incident opened the matching lines are shown: the
+ *  rule needs a few cycles of matches before it opens one. */
+const RULE_LOG_LEAD_MS = 5 * 60_000;
+
+/** The Logs link of a syslog rule's incident, or null for other incidents. */
+export function ruleLogsLink(
+  rule: IncidentAlertRule | null | undefined, createdAt: string | null | undefined, now: number = Date.now(),
+): { href: string; label: string } | null {
+  if (!rule?.log_filter) return null;
+  const opened = parseServerDate(createdAt);
+  const since = opened ? new Date(opened.getTime() - RULE_LOG_LEAD_MS) : null;
+  const exact = Object.values(rule.log_filter).some(Boolean);
+  return {
+    href: logsHref(rule.log_filter, since, now),
+    label: exact ? 'Show matching messages' : 'Show logs of that time',
+  };
 }
