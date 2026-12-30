@@ -886,15 +886,19 @@ async def _rule_syslog_spike(db, min_cycles: int = 2):
     if recent_errors >= baseline_5m * 5:
         if not _track_rule_hit(db, "syslog_spike", [0], min_cycles):
             return
-        await _find_or_create_incident(
+        title = f"Syslog error spike: {recent_errors} errors in 5 min"
+        incident = await _find_or_create_incident(
             db,
             rule="syslog_spike",
-            title=f"Syslog error spike: {recent_errors} errors in 5min",
+            title=title,
             severity="warning",
             host_ids=[0],  # no specific host
             event_type="syslog_error",
-            summary=f"{recent_errors} syslog errors in last 5min (baseline: ~{int(baseline_5m)}/5min)",
+            summary=f"{recent_errors} syslog errors in last 5 min (baseline: ~{int(baseline_5m)} per 5 min)",
         )
+        # The spike goes on under one incident: keep the count in the title
+        # as current as the summary, like the host outage rules do.
+        incident.title = title
 
 
 # ── Rule 5: Log Anomaly ────────────────────────────────────────────────

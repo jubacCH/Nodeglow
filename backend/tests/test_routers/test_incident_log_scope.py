@@ -66,7 +66,7 @@ async def test_log_incident_without_hosts_reads_the_period_labelled():
         from models.incident import Incident
 
         async with sf() as db:
-            inc = Incident(rule="syslog_spike", title="Syslog error spike: 80 errors in 5min",
+            inc = Incident(rule="syslog_spike", title="Syslog error spike: 80 errors in 5 min",
                            severity="warning", status="open", host_ids_hash="h:0", host_ids="[0]")
             db.add(inc)
             await db.commit()
