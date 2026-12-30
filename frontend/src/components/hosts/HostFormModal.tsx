@@ -13,7 +13,7 @@ import {
 import type { HttpOptions } from '@/types';
 import { HttpOptionsFields } from './HttpOptionsFields';
 import {
-  CHECK_TYPES, EMPTY_HOST_FORM, hasErrors, validateHostForm,
+  CHECK_TYPES, EMPTY_HOST_FORM, hasErrors, hostnameHint, latencyPlaceholder, onlyHttpChecks, validateHostForm,
   type HostFormErrors, type HostFormValues,
 } from './hostForm';
 import { probeOptionLabel, type ProbeAgent } from './probes';
@@ -25,6 +25,8 @@ export interface EditableHost {
   hostname: string;
   check_type: string;
   latency_threshold_ms: number | null;
+  /** What an empty threshold falls back to; null = no global threshold. */
+  global_latency_threshold_ms?: number | null;
   enabled: boolean;
   probe_id?: number | null;
   /** The site set on the host itself; null = automatic. */
@@ -152,13 +154,13 @@ export function HostFormModal({ open, onClose, mode, host, initialHostname, onSa
           <Field label="Name" required error={errors.name}>
             <Input type="text" autoComplete="off" placeholder="File server" value={form.name} onChange={(e) => set('name', e.target.value)} />
           </Field>
-          <Field label="Hostname or IP" required error={errors.hostname} hint="FQDN or IP address, without protocol">
+          <Field label="Hostname or IP" required error={errors.hostname} hint={hostnameHint(form.check_type)}>
             <Input
               type="text"
               autoComplete="off"
               spellCheck={false}
               className="font-mono"
-              placeholder="server.example.com"
+              placeholder={onlyHttpChecks(form.check_type) ? 'https://server.example.com' : 'server.example.com'}
               value={form.hostname}
               onChange={(e) => set('hostname', e.target.value)}
             />
@@ -181,7 +183,7 @@ export function HostFormModal({ open, onClose, mode, host, initialHostname, onSa
                 <Input
                   type="text"
                   inputMode="numeric"
-                  placeholder="200"
+                  placeholder={latencyPlaceholder(host?.global_latency_threshold_ms)}
                   value={form.latency_threshold_ms}
                   onChange={(e) => set('latency_threshold_ms', e.target.value)}
                 />

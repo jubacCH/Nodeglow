@@ -1,7 +1,6 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import type { EChartsOption } from 'echarts';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { QueryState } from '@/components/ui/QueryState';
@@ -9,9 +8,10 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { SegmentedControl } from '@/components/ui/Tabs';
 import { EChart } from '@/components/charts/LazyEChart';
 import { useHostHistory } from '@/hooks/queries/useHosts';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useChartTheme } from '@/lib/chart-theme';
 import type { PingResult } from '@/types';
-import { withGaps } from './latency';
+import { latencyChartOption, withGaps } from './latency';
 
 type Range = '1' | '6' | '24';
 const RANGES: { value: Range; label: string }[] = [
@@ -20,53 +20,15 @@ const RANGES: { value: Range; label: string }[] = [
   { value: '24', label: '24h' },
 ];
 
+/** Phone width: fewer time ticks on the x-axis. */
+const NARROW_QUERY = '(max-width: 639px)';
+
 function LatencyChart({ results, threshold }: { results: PingResult[]; threshold: number | null }) {
   const t = useChartTheme();
   const points = useMemo(() => withGaps(results), [results]);
   const failed = points.filter((p) => !p.ok).length;
-  const option = useMemo<EChartsOption>(() => ({
-    grid: { left: 8, right: 12, top: 28, bottom: 8, containLabel: true },
-    tooltip: {
-      trigger: 'axis',
-      formatter(params: unknown) {
-        const list = params as Array<{ seriesName: string; value: [number, number | null] }>;
-        const first = list[0];
-        if (!first) return '';
-        const time = new Date(first.value[0]).toLocaleString();
-        const lat = list.find((p) => p.seriesName === 'Latency')?.value[1];
-        const fail = list.some((p) => p.seriesName === 'Failed check');
-        return `${time}<br/>${fail ? 'Check failed' : lat == null ? 'No data' : `Latency ${lat.toFixed(1)} ms`}`;
-      },
-    },
-    // Axis runs to now, so a period without data at the end stays visible.
-    xAxis: { type: 'time', max: Date.now() },
-    yAxis: { type: 'value', name: 'ms', nameTextStyle: { color: t.text3 }, min: 0 },
-    series: [
-      {
-        name: 'Latency',
-        type: 'line',
-        showSymbol: false,
-        connectNulls: false,
-        color: t.accent,
-        lineStyle: { width: 1.5, color: t.accent },
-        areaStyle: { color: t.accentFill, opacity: 1 },
-        data: points.map((p) => [p.t, p.ok ? p.ms : null]),
-      },
-      {
-        name: 'Failed check',
-        type: 'line',
-        showSymbol: true,
-        symbol: 'circle',
-        symbolSize: 7,
-        color: t.status.down,
-        itemStyle: { color: t.status.down },
-        lineStyle: { width: 0, opacity: 0 },
-        connectNulls: false,
-        data: points.filter((p) => !p.ok).map((p) => [p.t, 0]),
-        z: 10,
-      },
-    ],
-  }), [points, t]);
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const option = useMemo(() => latencyChartOption(points, t, Date.now(), narrow), [points, t, narrow]);
   const valid = points.filter((p) => p.ok && p.ms != null).map((p) => p.ms as number);
   const avg = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null;
   const label = `Latency over time, ${points.length} checks${avg != null ? `, average ${avg.toFixed(1)} ms` : ''}${failed ? `, ${failed} failed` : ''}`;

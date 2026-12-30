@@ -302,6 +302,13 @@ export function DeviceSection({ host, device }: { host: HostDetailData; device: 
   );
 }
 
+/** The latency threshold in effect, and where it comes from. */
+export function thresholdFact(host: Pick<HostDetailData, 'latency_threshold_ms' | 'global_latency_threshold_ms'>): string {
+  if (host.latency_threshold_ms) return `${host.latency_threshold_ms} ms`;
+  if (host.global_latency_threshold_ms === undefined) return 'Global default';
+  return host.global_latency_threshold_ms ? `${host.global_latency_threshold_ms} ms (global)` : 'None';
+}
+
 /** Static facts about the host. */
 export function HostFactsCard({ host, checkedBy, className }: { host: HostDetailData; checkedBy: string; className?: string }) {
   return (
@@ -313,7 +320,7 @@ export function HostFactsCard({ host, checkedBy, className }: { host: HostDetail
           ['Port', host.port ? String(host.port) : null, true],
           ['Checks', (host.check_type || 'icmp').split(',').join(', '), true],
           ['Checked by', checkedBy],
-          ['Latency threshold', host.latency_threshold_ms ? `${host.latency_threshold_ms} ms` : 'Global default'],
+          ['Latency threshold', thresholdFact(host)],
           ['Source', host.source_detail ? `${host.source} · ${host.source_detail}` : host.source],
           ['MAC', host.mac_address, true],
           ['TLS certificate', host.ssl_expiry_days != null ? `expires in ${host.ssl_expiry_days} days` : null],

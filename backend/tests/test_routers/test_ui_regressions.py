@@ -51,6 +51,27 @@ async def test_host_detail_reports_uptime_per_window():
     assert resp.json()["uptime"] == {"h24": 99.5, "d7": 98.0, "d30": 97.25}
 
 
+async def test_host_detail_names_the_global_latency_threshold():
+    # The edit form showed a made-up "200" as placeholder for an empty
+    # threshold; the detail now says what an empty one falls back to.
+    from models.ping import PingHost
+    from models.settings import set_setting
+
+    async with make_client() as (client, session_factory):
+        async with session_factory() as db:
+            host = PingHost(name="web", hostname="web.example", check_type="icmp")
+            db.add(host)
+            await db.commit()
+            host_id = host.id
+
+        assert (await client.get(f"/api/v1/hosts/{host_id}")).json()["global_latency_threshold_ms"] is None
+
+        async with session_factory() as db:
+            await set_setting(db, "latency_threshold_ms", "300")
+            await db.commit()
+        assert (await client.get(f"/api/v1/hosts/{host_id}")).json()["global_latency_threshold_ms"] == 300
+
+
 async def test_integration_certs_use_latest_successful_snapshot_only():
     import json
 

@@ -36,3 +36,6 @@ backend/static/dist/
 
 # Website build output
 site/dist/
+
+# Backend test run data (DATA_DIR of tests/conftest.py, holds generated keys)
+backend/tests/.test_data/

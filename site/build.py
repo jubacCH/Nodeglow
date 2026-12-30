@@ -122,7 +122,7 @@ def page(name: str, title: str, desc: str, body: str) -> None:
 <meta name="description" content="{html.escape(desc)}">
 <meta property="og:title" content="{full}">
 <meta property="og:description" content="{html.escape(desc)}">
-<meta property="og:image" content="{URL}img/topology-dark.png">
+<meta property="og:image" content="{URL}img/overview-dark.png">
 <link rel="canonical" href="{URL}{'' if name == 'index.html' else name}">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="alternate" type="application/rss+xml" title="Nodeglow news" href="feed.xml">
@@ -165,13 +165,16 @@ def build() -> None:
     for f in ("figtree.woff2", "figtree-LICENSE.txt"):
         shutil.copy(SITE / "assets" / f, OUT / f)
     shutil.copy(ROOT / "frontend/public/favicon.svg", OUT / "favicon.svg")
-    # The topology card of the overview: the affected branch glows, the rest stays quiet.
+    # The top of the overview during an outage: headline, open incidents, "Needs a look". The screenshots
+    # are 1440 px wide and the layout is anchored at the top, so the boxes are fixed pixels.
+    hero, phone = (240, 136, 1428, 652), (252, 262, 1004, 642)
     for theme in ("dark", "light"):
         with Image.open(ROOT / f"docs/screenshots/overview-{theme}.png") as im:
-            w, h = im.size
-            im.crop((int(w * .0583), int(h * .3445), int(w * .6716), int(h * .6572))).save(OUT / f"img/topology-{theme}.png", optimize=True)
-            # Phones get the affected branch only; the whole card would be unreadable.
-            im.crop((int(w * .0675), int(h * .424), int(w * .2680), int(h * .5815))).save(OUT / f"img/branch-{theme}.png", optimize=True)
+            if im.width != 1440:
+                die(f"docs/screenshots/overview-{theme}.png must be 1440 px wide")
+            im.crop(hero).save(OUT / f"img/overview-{theme}.png", optimize=True)
+            # Phones get the open incidents card only; the whole top would be unreadable.
+            im.crop(phone).save(OUT / f"img/incidents-{theme}.png", optimize=True)
 
     states = "".join(f'<li><i class="dot {k}"></i><b>{n}</b><span>{t}</span></li>' for k, n, t in STATES)
     groups = "".join(f'<li><a href="features.html#{slug(t)}">{t}</a><span>{", ".join(html.escape(n) for n, _ in items)}</span></li>'
@@ -190,9 +193,9 @@ sudo sh install.sh</code></pre>
 (for {release['version']}, the version this installs).
 After the setup wizard: <a href="{REPO}/blob/main/docs/INSTALL.md#first-steps">first host and first alert</a>.</p></div>
 </div>
-<div class="wrap shot"><picture><source srcset="img/branch-light.png" media="(max-width: 560px) and (prefers-color-scheme: light)">
-<source srcset="img/branch-dark.png" media="(max-width: 560px)"><source srcset="img/topology-light.png" media="(prefers-color-scheme: light)">
-<img src="img/topology-dark.png" width="883" height="588" alt="Topology in Nodeglow: the branch below a failed switch glows red, seven affected hosts are listed under one incident, healthy branches stay quiet. Demo data."></picture></div>
+<div class="wrap shot"><picture><source srcset="img/incidents-light.png" media="(max-width: 560px) and (prefers-color-scheme: light)">
+<source srcset="img/incidents-dark.png" media="(max-width: 560px)"><source srcset="img/overview-light.png" media="(prefers-color-scheme: light)">
+<img src="img/overview-dark.png" width="{hero[2] - hero[0]}" height="{hero[3] - hero[1]}" alt="Overview in Nodeglow during an outage: a failed switch and the seven hosts behind it are one incident, an unrelated host that is down is another; healthy hosts stay quiet. Demo data."></picture></div>
 </section>
 <section><div class="wrap split">
 <div><h2>Six states, the same everywhere</h2>
