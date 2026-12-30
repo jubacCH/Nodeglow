@@ -158,7 +158,9 @@ _RFC5424_RE = re.compile(
     r"(\S+)\s+"                                      # app-name
     r"(\S+)\s+"                                      # procid
     r"(\S+)\s*"                                      # msgid
-    r"(?:\[.*?\]\s*)?"                               # structured data (skip)
+    # structured data (skipped): the NILVALUE "-" or one or more SD elements.
+    # Quoted param values may contain "]" and escaped quotes.
+    r"(?:-(?:\s+|$)|(?:\[(?:[^\]\"]|\"(?:[^\"\\]|\\.)*\")*\])+\s*)?"
     r"(.*)"                                           # message
 )
 
