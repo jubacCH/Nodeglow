@@ -30,6 +30,13 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   `/api/v1/syslog/sources` lists the programs of the time range.
 
 ### Fixed
+- Proxmox VE nodes imported as hosts are pinged at an address, not only by
+  their name. A node name that does not resolve from Nodeglow (common for a
+  homelab node) made the node read as "Host down" minutes after the first
+  collection, while the integration was collecting from it. A standalone
+  node now gets the address of the integration's URL (when that is an IP
+  address), cluster nodes the address each reports in `/cluster/status`.
+  Nodes imported earlier get their address on the next collection.
 - A refused login or permission of Home Assistant, phpIPAM or NUT no longer
   ends with "No connection. Check the address …" on the integrations page
   and in its incident. Only a refused connection gets that hint now.
