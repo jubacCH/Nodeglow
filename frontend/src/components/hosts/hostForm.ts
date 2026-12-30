@@ -1,5 +1,7 @@
 /** Form state and validation for adding and editing a host (pure, tested). */
 
+import { hasHttpCheck } from '@/lib/httpOptions';
+
 export const CHECK_TYPES: { value: string; label: string }[] = [
   { value: 'icmp', label: 'Ping (ICMP)' },
   { value: 'http', label: 'HTTP' },
@@ -42,6 +44,30 @@ function intInRange(raw: string, min: number, max: number): boolean {
   return n >= min && n <= max;
 }
 
+function isHttpUrl(raw: string): boolean {
+  if (/\s/.test(raw)) return false;
+  try {
+    const u = new URL(raw);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && !!u.hostname;
+  } catch {
+    return false;
+  }
+}
+
+/** Hint under the address field: HTTP(S) checks also take a URL. */
+export function hostnameHint(checkType: string): string {
+  return hasHttpCheck(checkType) ? 'Hostname, IP or URL (http:// or https://)' : 'FQDN or IP address, without protocol';
+}
+
+/**
+ * Placeholder of the empty per-host latency threshold: the global value it
+ * falls back to, or that there is none. `undefined` = not known (yet).
+ */
+export function latencyPlaceholder(globalMs: number | null | undefined): string {
+  if (globalMs === undefined) return '';
+  return globalMs ? `Global: ${globalMs} ms` : 'No threshold';
+}
+
 /**
  * Client-side checks; the backend validates again (SSRF rules, probes).
  * `mode` decides which fields exist: add has check type and port, edit has
@@ -55,8 +81,12 @@ export function validateHostForm(v: HostFormValues, mode: 'add' | 'edit'): HostF
   else if (name.length > 120) e.name = 'Use at most 120 characters.';
   if (!host) e.hostname = 'Enter a hostname or IP address.';
   else if (host.length > 253) e.hostname = 'Use at most 253 characters.';
-  else if (/^[a-z]+:\/\//i.test(host)) e.hostname = 'Enter the host only, without http:// (set the path in the HTTP options).';
-  else if (!HOSTNAME.test(host)) e.hostname = 'Only letters, digits, dots, hyphens and colons; no spaces or slashes.';
+  else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(host)) {
+    // HTTP(S) checks take a full URL (the backend requests it as written);
+    // every other check needs the bare host.
+    if (!hasHttpCheck(v.check_type)) e.hostname = 'Enter the host only, without http:// or another protocol.';
+    else if (!isHttpUrl(host)) e.hostname = 'Enter a URL starting with http:// or https://, without spaces.';
+  } else if (!HOSTNAME.test(host)) e.hostname = 'Only letters, digits, dots, hyphens and colons; no spaces or slashes.';
   if (mode === 'add') {
     if (v.port.trim() && !intInRange(v.port, 1, 65535)) e.port = 'Port must be 1–65535.';
     if (v.check_type === 'tcp' && !v.port.trim()) e.port = 'A TCP check needs a port.';

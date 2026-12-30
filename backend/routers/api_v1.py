@@ -556,6 +556,9 @@ async def get_host(
     from services import sites as site_svc
     _ctx = await site_svc.load_context(db)
     _site = {"site_id": _ctx.effective(host.site_id, host.probe_id), "site_set": _ctx.explicit(host.site_id)}
+    # What an empty per-host threshold falls back to (None = no threshold),
+    # so the UI can name the value in effect instead of guessing one.
+    _, _global_thr = await hs.thresholds(db)
 
     return {
         "id": host.id,
@@ -573,6 +576,7 @@ async def get_host(
         "source": host.source or "manual",
         "source_detail": host.source_detail,
         "latency_threshold_ms": host.latency_threshold_ms,
+        "global_latency_threshold_ms": _global_thr,
         "ssl_expiry_days": host.ssl_expiry_days,
         "mac_address": host.mac_address,
         "parent_id": host.parent_id,

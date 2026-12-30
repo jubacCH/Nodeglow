@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   hostStateRank, hostStatusProp, normalizeHostState, observedText, reasonText, stateFromLegacyParam,
 } from './hostState';
-import { EMPTY_HOST_FORM, hasErrors, validateHostForm } from './hostForm';
+import { EMPTY_HOST_FORM, hasErrors, hostnameHint, latencyPlaceholder, validateHostForm } from './hostForm';
+import { thresholdFact } from './detail/MetricSections';
 import { bulkUpdatesFor, describeBulkResult } from './bulk';
 import { withGaps } from './detail/latency';
 import { parseCheckTypes } from './detail/checks';
@@ -67,6 +68,31 @@ describe('host form validation', () => {
     expect(validateHostForm({ ...ok, port: '70000' }, 'add').port).toBeTruthy();
     expect(validateHostForm({ ...ok, check_type: 'tcp' }, 'add').port).toMatch(/needs a port/);
     expect(validateHostForm({ ...ok, hostname: '2001:db8::1' }, 'add').hostname).toBeUndefined();
+  });
+
+  it('takes a URL for HTTP(S) checks, as the check requests it (#259)', () => {
+    for (const check_type of ['http', 'https', 'icmp,https']) {
+      expect(validateHostForm({ ...ok, check_type, hostname: 'http://192.0.2.10/' }, 'edit').hostname).toBeUndefined();
+      expect(validateHostForm({ ...ok, check_type, hostname: 'https://x.example:8443/health' }, 'add').hostname).toBeUndefined();
+      expect(validateHostForm({ ...ok, check_type, hostname: 'ftp://x.example' }, 'edit').hostname).toMatch(/http:\/\/ or https:\/\//);
+      expect(validateHostForm({ ...ok, check_type, hostname: 'https://x .example' }, 'edit').hostname).toBeTruthy();
+    }
+    expect(validateHostForm({ ...ok, check_type: 'tcp', hostname: 'http://x.example' }, 'edit').hostname).toMatch(/without http/);
+  });
+
+  it('words the address hint after the check type (#259)', () => {
+    expect(hostnameHint('https')).toMatch(/URL/);
+    expect(hostnameHint('icmp,http')).toMatch(/URL/);
+    expect(hostnameHint('icmp')).toMatch(/without protocol/);
+  });
+
+  it('names the threshold an empty field falls back to, never a made-up one (#259)', () => {
+    expect(latencyPlaceholder(300)).toBe('Global: 300 ms');
+    expect(latencyPlaceholder(null)).toBe('No threshold');
+    expect(latencyPlaceholder(undefined)).toBe('');
+    expect(thresholdFact({ latency_threshold_ms: 150, global_latency_threshold_ms: 300 })).toBe('150 ms');
+    expect(thresholdFact({ latency_threshold_ms: null, global_latency_threshold_ms: 300 })).toBe('300 ms (global)');
+    expect(thresholdFact({ latency_threshold_ms: null, global_latency_threshold_ms: null })).toBe('None');
   });
 
   it('validates the latency threshold in edit mode', () => {
