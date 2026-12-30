@@ -30,6 +30,11 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   `/api/v1/syslog/sources` lists the programs of the time range.
 
 ### Fixed
+- Pi-hole 6 with two-factor authentication on: the web interface password
+  ended with "HTTP 400 from …/admin/api.php" and a generic login hint, as if
+  it were a Pi-hole 5. It now says that two-factor authentication needs an
+  app password and where Pi-hole creates one. Tested against Pi-hole 6
+  (FTL 6.9.1) over HTTPS with its self-signed certificate.
 - A refused login or permission of Home Assistant, phpIPAM or NUT no longer
   ends with "No connection. Check the address …" on the integrations page
   and in its incident. Only a refused connection gets that hint now.

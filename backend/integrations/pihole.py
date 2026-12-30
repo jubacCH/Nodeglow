@@ -47,9 +47,22 @@ class PiholeAPI:
         """
         resp = await client.post(f"{self.base}/api/auth", json={"password": self.api_key or ""})
         try:
-            session = resp.json().get("session")
+            body = resp.json()
         except Exception:
-            session = None
+            body = None
+        session = body.get("session") if isinstance(body, dict) else None
+        error = body.get("error") if isinstance(body, dict) else None
+        if not isinstance(session, dict) and isinstance(error, dict) and error.get("key"):
+            # Pi-hole 6's own error object: with two-factor authentication on,
+            # the web password alone is answered with 400 "No 2FA token found
+            # in JSON payload" and no session. Not a Pi-hole 5.
+            reason = str(error.get("message") or error["key"]).rstrip(".")
+            hint = "Check the password (the web interface password or an app password)."
+            if "2fa" in reason.lower():
+                hint = ("Two-factor authentication is on, so the web interface password alone is not "
+                        "enough: create an app password in Pi-hole (Settings > Web interface / API) "
+                        "and use it here.")
+            raise PiholeError(f"Pi-hole did not accept the login: {reason}. {hint}")
         if not isinstance(session, dict):
             log.debug("Pi-hole v6 auth returned %s without a session", resp.status_code)
             return NO_V6
@@ -62,7 +75,8 @@ class PiholeAPI:
             hint = ("Without a password Pi-hole accepts requests for its own names only: use its "
                     "IP address in the Host URL, or set webserver.domain in Pi-hole to the name used here.")
         elif session.get("totp"):
-            hint = "Two-factor authentication is on: use an app password instead."
+            hint = ("Check the password. Two-factor authentication is on, so only an app password "
+                    "works here (Settings > Web interface / API in Pi-hole).")
         # No status code and no "connect" in the text: the UI would add a
         # generic login or connection hint to it (explain_failure).
         raise PiholeError(f"Pi-hole did not accept the login: {reason}. {hint}")
