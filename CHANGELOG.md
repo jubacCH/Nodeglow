@@ -22,6 +22,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   once, naming the host, and warns when an integration may add it again on
   its next sync or when an agent keeps running on it. The bulk delete on the
   hosts list now names up to five selected hosts in its confirm dialog.
+- The Logs list shows the program (app name) of every message in its own
+  column, and the search finds it: searching "sshd" lists sshd's messages,
+  whose text rarely names the program. A new App filter, or a click on the
+  app in a row, shows only that program's messages, also in the live tail.
+  The `/api/v1/syslog` endpoint takes `app=` for an exact program name, and
+  `/api/v1/syslog/sources` lists the programs of the time range.
 
 ### Fixed
 - RFC 5424 syslog messages without structured data no longer start with

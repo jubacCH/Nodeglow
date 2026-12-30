@@ -498,6 +498,30 @@ def test_where_clauses_prunes_on_timestamp():
     assert "positionCaseInsensitive(message, {q0:String}) > 0" in where
 
 
+def test_where_clauses_search_covers_the_program_name():
+    """A search for "sshd" finds sshd's messages, whose text rarely names it (#270)."""
+    where, params = ch._where_clauses(datetime(2026, 4, 10, 12, 0), q="sshd")
+
+    assert ("(positionCaseInsensitive(message, {q0:String}) > 0 "
+            "OR positionCaseInsensitive(app_name, {q0:String}) > 0)") in where
+    assert params["q0"] == "sshd"
+
+
+async def test_query_syslog_messages_filters_app_exactly(fake_query):
+    await ch.query_syslog_messages(datetime(2026, 4, 10, 12, 0), app="sshd")
+
+    assert "app_name = {exact_app:String}" in fake_query.last_sql
+    assert fake_query.last_params["exact_app"] == "sshd"
+
+
+async def test_syslog_apps_leaves_out_messages_without_a_program(fake_query):
+    await ch.syslog_apps(datetime(2026, 4, 10, 12, 0), limit=3)
+
+    assert "app_name != ''" in fake_query.last_sql
+    assert "GROUP BY app_name" in fake_query.last_sql
+    assert "LIMIT 4" in fake_query.last_sql
+
+
 async def test_get_syslog_events_for_host_prunes_on_timestamp(fake_query):
     since = datetime(2026, 4, 10, 0, 0)
     await ch.get_syslog_events_for_host(

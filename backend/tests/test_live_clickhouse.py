@@ -359,6 +359,39 @@ async def test_logs_search_reaches_past_the_newest_page(ch):
     assert truncated is False
 
 
+async def test_logs_search_and_filter_cover_the_program(ch):
+    """The Logs page (#270): a search for the program name finds its messages
+    although their text never names it; the app filter is exact; the app list
+    counts per program and leaves out messages without one."""
+    uid = _uid()
+    now = datetime.utcnow()
+    app, other = f"sshd{uid}", f"sshd{uid}-x"
+    rows = [
+        {"tenant_id": A, "timestamp": now, "received_at": now, "source_ip": "10.0.0.4",
+         "hostname": "h", "app_name": app, "message": "Accepted publickey for root", "severity": 6},
+        {"tenant_id": A, "timestamp": now, "received_at": now, "source_ip": "10.0.0.4",
+         "hostname": "h", "app_name": other, "message": "Connection closed", "severity": 6},
+        {"tenant_id": A, "timestamp": now, "received_at": now, "source_ip": "10.0.0.4",
+         "hostname": "h", "app_name": "", "message": f"no tag {uid}", "severity": 6},
+        {"tenant_id": B, "timestamp": now, "received_at": now, "source_ip": "10.0.0.4",
+         "hostname": "h", "app_name": app, "message": "Accepted publickey for root", "severity": 6},
+    ]
+    await ch.insert_batch(rows)
+
+    with tenant_scope(A):
+        hour = now - timedelta(hours=1)
+        found = await ch.query_syslog_messages(hour, q=app.upper())
+        assert sorted(r["app_name"] for r in found) == [app, other]
+        exact = await ch.query_syslog_messages(hour, app=app)
+        assert [r["message"] for r in exact] == ["Accepted publickey for root"]
+        apps, truncated = await ch.syslog_apps(hour)
+    counts = {r["app_name"]: r["messages"] for r in apps}
+    assert counts[app] == 1
+    assert counts[other] == 1
+    assert "" not in counts
+    assert truncated is False
+
+
 async def _page_all(ch, since, page_size, **filters):
     """Page through query_syslog_messages the way the Logs page does: the
     cursor is the last row's received_at plus how many rows received so far

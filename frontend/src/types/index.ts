@@ -313,10 +313,19 @@ export interface SyslogSource {
   messages: number;
 }
 
+export interface SyslogApp {
+  app_name: string;
+  messages: number;
+}
+
 export interface SyslogSources {
   sources: SyslogSource[];
   /** More senders exist than the list holds. */
   truncated: boolean;
+  /** Program names that logged in the range, for the app filter. */
+  apps: SyslogApp[];
+  /** More program names exist than `apps` holds. */
+  apps_truncated: boolean;
 }
 
 export interface LogTemplate {
