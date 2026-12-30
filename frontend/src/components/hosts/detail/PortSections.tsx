@@ -11,7 +11,10 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { QueryState } from '@/components/ui/QueryState';
 import { StatusDot } from '@/components/ui/StatusDot';
 import { Table, TableContainer, TBody, Td, Th, THead, Tr } from '@/components/ui/Table';
+import { LogCards } from '@/components/syslog/LogCards';
+import { formatLogStamp, formatLogTime } from '@/components/syslog/severity';
 import { useHostsV1 } from '@/hooks/queries/useHosts';
+import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { apiErrorMessage, get, patch, post } from '@/lib/api';
 import { cn, timeAgo } from '@/lib/utils';
 import { portScanEmpty, type PortScanState } from '@/lib/portScan';
@@ -346,13 +349,20 @@ export function HostSyslog({ hostId }: { hostId: number }) {
     queryFn: () => get<SyslogEntry[]>(`/api/v1/syslog?host_id=${hostId}&limit=100&hours=168`),
     enabled: hostId > 0,
   });
+  const narrow = useMediaQuery('(max-width: 759px)');
   return (
     <Card padding="none">
       <QueryState
         query={query}
         empty={<EmptyState title="No syslog from this host" description="Nothing received in the last 7 days. Point the device's syslog at Nodeglow to see its messages here." />}
       >
-        {(logs) => (
+        {(logs) => narrow ? (
+          <LogCards
+            label="Syslog messages"
+            showHost={false}
+            items={logs.map((e, i) => ({ key: `${e.timestamp}-${i}`, msg: e }))}
+          />
+        ) : (
           <TableContainer>
             <Table density="compact" aria-label="Syslog messages">
               <THead>
@@ -361,10 +371,12 @@ export function HostSyslog({ hostId }: { hostId: number }) {
               <TBody>
                 {logs.map((e, i) => (
                   <Tr key={`${e.timestamp}-${i}`}>
-                    <Td muted className="whitespace-nowrap font-mono text-meta">{new Date(e.timestamp).toLocaleString()}</Td>
+                    <Td muted className="whitespace-nowrap font-mono text-meta">
+                      <time dateTime={e.timestamp} title={formatLogTime(e.timestamp).full}>{formatLogStamp(e.timestamp)}</time>
+                    </Td>
                     <Td className={cn('text-meta font-medium', SEV[e.severity]?.tone ?? 'text-fg-2')}>{SEV[e.severity]?.label ?? e.severity}</Td>
                     <Td muted className="font-mono text-meta max-[759px]:hidden">{e.app_name || '—'}</Td>
-                    <Td className="max-w-[640px] truncate text-meta">{e.message}</Td>
+                    <Td className="max-w-[640px] truncate text-meta" title={e.message}>{e.message}</Td>
                   </Tr>
                 ))}
               </TBody>
