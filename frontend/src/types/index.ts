@@ -347,6 +347,10 @@ export interface AlertRule {
   enabled: boolean;
   source_type: string;
   source_id: number | null;
+  /** Display name of the source type ("Proxmox VE"). */
+  source_label?: string;
+  /** The watched instance or host; null for every source of the type or a removed one. */
+  source_name?: string | null;
   field_path: string;
   operator: string;
   threshold: string | null;

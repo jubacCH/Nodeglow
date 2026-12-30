@@ -17,7 +17,7 @@ import { Table, TableContainer, TBody, Td, Th, THead, Tr } from '@/components/ui
 import { useConfirm } from '@/hooks/useConfirm';
 import { apiErrorMessage, get, post } from '@/lib/api';
 import { formatAgo, formatDateTime } from '@/lib/incidents';
-import { conditionLabel } from '@/lib/rules';
+import { conditionLabel, sourceText } from '@/lib/rules';
 import { useAuthStore, useIsEditor } from '@/stores/auth';
 import { useToastStore } from '@/stores/toast';
 import type { AlertRule } from '@/types';
@@ -158,7 +158,7 @@ function RulesView() {
                       <Th className="w-[96px]">Enabled</Th>
                       <Th>Rule</Th>
                       <Th className="w-[110px]">Severity</Th>
-                      <Th className="w-[150px]">Source</Th>
+                      <Th className="w-[200px]">Source</Th>
                       <Th numeric className="w-[140px]">Last triggered</Th>
                       {canEdit && <Th className="w-[96px]"><span className="sr-only">Actions</span></Th>}
                     </Tr>
@@ -179,7 +179,7 @@ function RulesView() {
                           <PatternError rule={rule} className="truncate" />
                         </Td>
                         <Td><SeverityBadge severity={rule.severity} /></Td>
-                        <Td muted className="truncate">{rule.source_type}{rule.source_id != null && <span className="text-fg-3"> #{rule.source_id}</span>}</Td>
+                        <Td muted className="max-w-0 truncate" title={sourceText(rule)}>{sourceText(rule)}</Td>
                         <Td numeric><LastTriggered at={rule.last_triggered_at} /></Td>
                         {canEdit && (
                           <Td>
@@ -209,7 +209,7 @@ function RulesView() {
                       <SeverityBadge severity={rule.severity} />
                     </div>
                     <p className="mt-1.5 text-meta text-fg-2">
-                      {rule.source_type} · last triggered <LastTriggered at={rule.last_triggered_at} />
+                      <span className="wrap-anywhere">{sourceText(rule)}</span> · last triggered <LastTriggered at={rule.last_triggered_at} />
                     </p>
                     {canEdit && (
                       <div className="mt-2 flex items-center gap-1 border-t border-border pt-2">

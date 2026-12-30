@@ -2,17 +2,18 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Play } from 'lucide-react';
+import { Play, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Checkbox, Field, Input, Select, Textarea } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { api, apiErrorMessage, get, post } from '@/lib/api';
 import {
-  DEFAULT_RULE_FORM, NOTIFY_CHANNELS, OPERATORS, SEVERITIES, fieldOptionLabel, needsThreshold, ruleFormData, ruleToForm,
-  validateRule, wildcardHint,
-  type RuleFormState,
+  DEFAULT_RULE_FORM, NOTIFY_CHANNELS, OPERATORS, SEVERITIES, channelWarning, fieldOptionLabel, needsThreshold, ruleFormData,
+  ruleToForm, validateRule, wildcardHint,
+  type RuleChannels, type RuleFormState,
 } from '@/lib/rules';
+import { channelLabel } from '@/lib/overview';
 import type { AlertRule } from '@/types';
 
 interface SourceOption {
@@ -80,6 +81,12 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
     enabled: open,
     staleTime: 60_000,
   });
+  const channels = useQuery({
+    queryKey: ['rule-channels'],
+    queryFn: () => get<RuleChannels>('/api/rules/channels'),
+    enabled: open,
+    staleTime: 30_000,
+  });
   const fields = useQuery({
     queryKey: ['rule-fields', form.source_type, form.source_id],
     queryFn: () => {
@@ -98,6 +105,8 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
   const selectedField = fieldOptions.find((f) => f.path === form.field_path);
   const anyItemHint = wildcardHint(form.field_path, form.operator);
   const thresholdOn = needsThreshold(form.operator);
+  const setUp = new Set(channels.data?.channels.filter((c) => c.set_up).map((c) => c.key));
+  const noAlertWarning = channelWarning(form.notify_channels, channels.data);
 
   function update<K extends keyof RuleFormState>(key: K, value: RuleFormState[K]) {
     setTestResult(null);
@@ -247,12 +256,24 @@ export function RuleEditor({ open, rule, onClose, onSaved }: {
 
         <fieldset>
           <legend className="ng-label">Notify channels</legend>
-          <p className="mb-2 text-meta text-fg-3">None selected = all configured channels.</p>
-          <div className="grid grid-cols-2 gap-2 min-[480px]:grid-cols-4">
+          <p className="mb-2 text-meta text-fg-3">None selected = all channels that are set up.</p>
+          <div className="grid grid-cols-2 gap-2 min-[640px]:grid-cols-3">
             {NOTIFY_CHANNELS.map((ch) => (
-              <Checkbox key={ch} checked={form.notify_channels.includes(ch)} onChange={() => toggleChannel(ch)} label={ch} />
+              <Checkbox
+                key={ch}
+                checked={form.notify_channels.includes(ch)}
+                onChange={() => toggleChannel(ch)}
+                label={channelLabel(ch)}
+                description={channels.data && !setUp.has(ch) ? 'Not set up' : undefined}
+              />
             ))}
           </div>
+          {noAlertWarning && (
+            <p role="status" className="mt-2 flex items-start gap-1.5 text-meta text-warning">
+              <TriangleAlert size={13} aria-hidden="true" className="mt-[0.15em] shrink-0" />
+              <span>{noAlertWarning}</span>
+            </p>
+          )}
         </fieldset>
 
         <Field label="Message template" hint="Optional. Placeholders: {name}, {field}, {path} (matching item, e.g. disks.2.temp), {value}, {threshold}, {source}.">
