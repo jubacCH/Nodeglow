@@ -49,9 +49,10 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   host nginx rejected read "npm: Proxy host offline in NPM: a.example – proxy
   host: a.example"; now the suffix is left out when the title already names
   it. This applies to every integration, and open incidents stay the same.
-  A name that is only a word of the title's own wording keeps its suffix: the
-  domain entry "domain" reads "Invalid domain entry – invalid domain: domain",
-  not "Invalid domain entry" without the entry.
+  A name made of plain words only keeps its suffix, because it cannot be told
+  apart from the title's own wording: the Veeam job "Backup" reads "Backup job
+  failed – Backup" and the domain entry "domain" reads "Invalid domain entry –
+  invalid domain: domain", instead of dropping which job or entry is meant.
 - The alert rule dialog shows real data. "Current value" under Field was
   fixed sample data for Ping and Syslog rules ("true" for a host that is
   down); it is now the selected host's latest ping result, or the totals over

@@ -468,3 +468,16 @@ def test_alert_title_keeps_an_entity_whose_name_is_a_word_of_its_kind():
     cfg = type("Cfg", (), {"name": "x"})()
     alert = Alert(severity="warning", title="Invalid domain entry", entity="invalid domain: domain")
     assert ia._alert_title(cfg, alert) == "x: Invalid domain entry – invalid domain: domain"
+
+
+@pytest.mark.parametrize("title, entity", [
+    # Review of #339: Veeam job and repository names that are words of the title.
+    ("Backup job failed", "Backup"),
+    ("Repository nearly full", "Repository"),
+    ("Backup job failed", "Backup job"),
+    ("Datastore offline", "datastore: Datastore"),
+])
+def test_alert_title_keeps_a_plain_word_name_the_title_wording_contains(title, entity):
+    cfg = type("Cfg", (), {"name": "veeam"})()
+    alert = Alert(severity="warning", title=title, entity=entity)
+    assert ia._alert_title(cfg, alert) == f"veeam: {title} – {entity}"
