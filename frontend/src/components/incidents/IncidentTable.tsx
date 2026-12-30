@@ -66,11 +66,11 @@ export function IncidentTable({ items, sort, onSort, actions, now }: {
               <Tr>
                 <Th className="w-[120px]" sort={sort === 'severity' ? 'desc' : 'none'} onSort={() => onSort('severity')}>Severity</Th>
                 <Th>Incident</Th>
-                <Th className="w-[130px]">Status</Th>
-                <Th className="w-[260px]">Affected hosts</Th>
+                <Th className="w-[124px]">Status</Th>
+                <Th className="w-[220px]">Affected hosts</Th>
                 <Th numeric className="w-[110px]" sort={sort === 'created' ? 'desc' : 'none'} onSort={() => onSort('created')}>Age</Th>
-                <Th numeric className="w-[110px]" sort={sort === 'updated' ? 'desc' : 'none'} onSort={() => onSort('updated')}>Updated</Th>
-                {actions.canEdit && <Th className="w-[170px]"><span className="sr-only">Actions</span></Th>}
+                <Th numeric className="w-[96px]" sort={sort === 'updated' ? 'desc' : 'none'} onSort={() => onSort('updated')}>Updated</Th>
+                {actions.canEdit && <Th className="w-[164px]"><span className="sr-only">Actions</span></Th>}
               </Tr>
             </THead>
             <TBody>
@@ -78,10 +78,12 @@ export function IncidentTable({ items, sort, onSort, actions, now }: {
                 <Tr key={inc.id} className="hover:bg-hover">
                   <Td><SeverityIndicator severity={inc.severity} status={inc.status} /></Td>
                   <Td className="max-w-0 py-2">
-                    <Link href={`/incidents/${inc.id}`} className="block truncate font-medium text-fg hover:text-accent">
+                    {/* Two lines before the cut: the end of a title (the subnet of a
+                        network issue, a host name) is often its most useful part. */}
+                    <Link href={`/incidents/${inc.id}`} title={inc.title} className="line-clamp-2 font-medium text-fg wrap-anywhere hover:text-accent">
                       {inc.title}
                     </Link>
-                    <p className="truncate text-meta text-fg-3">
+                    <p className="truncate text-meta text-fg-3" title={inc.summary ? `${ruleLabel(inc.rule)} · ${inc.summary}` : undefined}>
                       <span title={inc.rule}>{ruleLabel(inc.rule)}</span>
                       {inc.summary && <> · {inc.summary}</>}
                     </p>

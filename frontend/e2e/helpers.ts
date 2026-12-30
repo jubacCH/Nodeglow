@@ -78,3 +78,14 @@ export async function expectTitlesUncut(page: Page) {
   );
   expect(cut, 'card titles cut off').toEqual([]);
 }
+
+/**
+ * The page title (h1) is shown in full: it wraps instead of being cut, also
+ * on a phone (#263).
+ */
+export async function expectPageTitleUncut(page: Page) {
+  const h1 = page.locator('main h1').first();
+  await expect(h1).toBeVisible();
+  const clipped = await h1.evaluate((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1);
+  expect(clipped, 'page title cut off').toBe(false);
+}
