@@ -100,6 +100,31 @@ async def test_an_address_set_on_a_node_is_kept(db):
     assert await _nodes(db) == [("pve1", "pve1", "198.51.100.7")]
 
 
+async def test_a_standalone_node_follows_a_changed_integration_url(db):
+    """The node was re-addressed and the operator updated the integration URL.
+
+    Collection reaches the node at the new URL, so the host follows it. Kept
+    at the old address, it would read "Host down" for good while the
+    integration collects from that very node.
+    """
+    old = _integration("https://198.51.100.7:8006")
+    await old.on_snapshot(parse_cluster_data([NODE], _standalone_status()), old.config, db)
+    new = _integration("https://198.51.100.8:8006")
+    await new.on_snapshot(parse_cluster_data([NODE], _standalone_status()), new.config, db)
+    assert await _nodes(db) == [("pve1", "pve1", "198.51.100.8")]
+
+
+async def test_an_address_entered_for_a_standalone_node_beats_the_url(db):
+    """What the operator entered as "Hostname or IP" stays, URL or not."""
+    db.add(PingHost(name="pve1", hostname="192.0.2.77", ip_address="192.0.2.77",
+                    check_type="icmp", enabled=True, source="proxmox",
+                    source_detail="proxmox-config:7:node:pve1"))
+    await db.commit()
+    p = _integration("https://198.51.100.7:8006")
+    await p.on_snapshot(parse_cluster_data([NODE], _standalone_status()), p.config, db)
+    assert await _nodes(db) == [("pve1", "192.0.2.77", "192.0.2.77")]
+
+
 async def test_a_node_given_another_name_is_not_refilled(db):
     """The operator entered a name for the node host: it is pinged by that name."""
     db.add(PingHost(name="pve1", hostname="pve1.lan.example", check_type="icmp",

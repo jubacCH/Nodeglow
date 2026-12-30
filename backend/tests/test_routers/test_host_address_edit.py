@@ -75,3 +75,21 @@ def test_address_after_hostname_edit():
     assert address_after_hostname_edit("[2001:db8::5]") == "2001:db8::5"
     assert address_after_hostname_edit("pve1.lan") is None
     assert address_after_hostname_edit("") is None
+
+
+async def test_patch_records_the_address_change_in_the_timeline():
+    import json
+
+    from sqlalchemy import select
+
+    from models.audit import AuditLog
+
+    async with make_client() as (client, sf):
+        host_id = await _seed(sf)
+        resp = await client.patch(f"/api/v1/hosts/{host_id}", json={"hostname": "192.0.2.50"})
+        assert resp.status_code == 200, resp.text
+        async with sf() as db:
+            log = (await db.execute(
+                select(AuditLog).where(AuditLog.action == "host.update"))).scalars().one()
+        changes = json.loads(log.details)["changes"]
+        assert changes["ip_address"] == {"from": "10.0.2.15", "to": "192.0.2.50"}

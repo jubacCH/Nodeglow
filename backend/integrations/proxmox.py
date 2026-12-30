@@ -729,9 +729,13 @@ async def import_proxmox_hosts(cluster_name: str, data: dict, db,
             # about whether it answers from here (NAT, a separate cluster
             # network). It only fills a blank, and not once the operator has
             # given the node host another target ("Hostname or IP"): what
-            # they entered stays.
-            keep_stored = bool(g.get("_is_node")
-                               and (host.ip_address or host.hostname != hostname))
+            # they entered stays. A standalone node's address taken from the
+            # integration's URL is different again: collection reaches the
+            # node there, so it follows a changed URL (node re-addressed)
+            # instead of leaving the host pinging the old address.
+            keep_stored = bool(g.get("_is_node") and (
+                host.hostname != hostname
+                or (host.ip_address and not g.get("_ip_from_url"))))
             if (host.source == "proxmox" and g.get("ip") and host.ip_address != g["ip"]
                     and not keep_stored):
                 logger.info(
@@ -924,7 +928,7 @@ class ProxmoxIntegration(BaseIntegration):
         nodes = data.get("nodes") or []
         reached_at = url_address(host)
         if not clustered and reached_at and len(nodes) == 1:
-            data = {**data, "nodes": [{**nodes[0], "ip": reached_at}]}
+            data = {**data, "nodes": [{**nodes[0], "ip": reached_at, "_ip_from_url": True}]}
         await import_proxmox_hosts(scope, data, db, adoptable)
 
         # Sync backup jobs from collected data.
