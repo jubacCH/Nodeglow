@@ -56,13 +56,17 @@ class PiholeAPI:
             # Pi-hole 6's own error object: with two-factor authentication on,
             # the web password alone is answered with 400 "No 2FA token found
             # in JSON payload" and no session. Not a Pi-hole 5.
+            # Other error objects (rate limiting, no free API session) are
+            # not about the password: show Pi-hole's reason without a hint.
             reason = str(error.get("message") or error["key"]).rstrip(".")
-            hint = "Check the password (the web interface password or an app password)."
+            hint = ""
+            if error["key"] in ("bad_request", "unauthorized"):
+                hint = " Check the password (the web interface password or an app password)."
             if "2fa" in reason.lower():
-                hint = ("Two-factor authentication is on, so the web interface password alone is not "
+                hint = (" Two-factor authentication is on, so the web interface password alone is not "
                         "enough: create an app password in Pi-hole (Settings > Web interface / API) "
                         "and use it here.")
-            raise PiholeError(f"Pi-hole did not accept the login: {reason}. {hint}")
+            raise PiholeError(f"Pi-hole did not accept the login: {reason}.{hint}")
         if not isinstance(session, dict):
             log.debug("Pi-hole v6 auth returned %s without a session", resp.status_code)
             return NO_V6
