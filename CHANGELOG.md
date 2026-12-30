@@ -24,6 +24,12 @@ Each release's section becomes its GitHub Release notes. Cut a release with
   hosts list now names up to five selected hosts in its confirm dialog.
 
 ### Fixed
+- "Discovered ports" on a host page no longer says "No open ports found"
+  before any scan ran. Until the first scan it says "Not scanned yet" with
+  the time of the next automatic scan; afterwards the card header shows when
+  the host was last scanned. Hosts with earlier scan results take the time
+  of their newest result on upgrade; the others show "Not scanned yet" until
+  their next scan.
 - An HTTP(S) host added with a URL (`https://…`) can be edited and saved
   again: the edit form refused the URL it was created with, and its hint
   asked for the address "without protocol". When all of a host's checks are
